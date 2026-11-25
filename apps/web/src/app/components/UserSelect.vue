@@ -8,7 +8,7 @@
 import { ref, watch } from 'vue';
 import { searchDirectoryUsersApi, type DirectoryUser } from '@/shared/services/business-service';
 
-const props = defineProps<{ value?: string | null; excludeIds?: string[]; placeholder?: string; allowClear?: boolean }>();
+const props = defineProps<{ value?: string | null; excludeIds?: string[]; placeholder?: string; allowClear?: boolean; size?: 'small' | 'middle' | 'large' }>();
 const emit = defineEmits<{ 'update:value': [value: string | undefined]; change: [value: string | undefined] }>();
 
 const options = ref<{ value: string; label: string }[]>([]);
@@ -66,6 +66,7 @@ watch(
     :loading="loading"
     :placeholder="props.placeholder ?? '輸入姓名或部門搜尋'"
     :allow-clear="props.allowClear"
+    :size="props.size"
     style="width: 100%"
     @search="onSearch"
     @change="onChange"

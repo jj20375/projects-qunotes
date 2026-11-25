@@ -13,8 +13,11 @@ import { useMe } from '@/app/composables/use-me';
 import { listDirectoryDepartmentsApi } from '@/shared/services/business-service';
 import {
   getDashboardApi,
+  getDashboardProjectStatusApi,
+  getDashboardRankingApi,
   listDashboardExpiringWarrantiesApi,
   listDashboardReceivablesApi,
+  type AgingFilterKey,
   type DashboardMetric,
   type DashboardReceivable,
   type DashboardWarranty,
@@ -24,26 +27,36 @@ import { PROJECT_STATUSES } from '@/shared/types/business';
 import { DATA_SCOPE_LABELS } from '@/shared/types/permissions';
 import { baseOption, categoryAxis, fullMoney, SERIES, TEXT_PRIMARY, valueAxis } from '@/shared/utils/chart-theme';
 import { withBasePath } from '@/shared/utils/base-path';
+import PendingApprovalsCard from './PendingApprovalsCard.vue';
+import TargetPerformanceCard from './TargetPerformanceCard.vue';
 
-const { me, canOption } = useMe();
+const { me, can, canOption } = useMe();
 const filters = reactive({ year: undefined as number | undefined, metric: 'accepted' as DashboardMetric, departmentId: undefined as string | undefined, ownerUserId: undefined as string | undefined });
 const summary = useQuery({ queryKey: ['dashboard', filters], queryFn: () => getDashboardApi({ ...filters }), placeholderData: keepPreviousData });
 const data = computed(() => summary.data.value);
+const canApproveQuotes = computed(() => can('quotes', 'update') && canOption('quotes', 'approve'));
+const canManageTargets = computed(() => can('company.settings', 'update'));
 
-// 兩張清單各自分頁，部門、負責業務篩選變動時回到第一頁。
+// 兩張清單各自分頁，部門、負責業務或帳齡篩選變動時回到第一頁。
 const receivablePaging = reactive({ page: 1, pageSize: 10 });
+const receivableAgingFilter = ref<AgingFilterKey | undefined>(undefined);
 const warrantyPaging = reactive({ page: 1, pageSize: 10 });
+watch(
+  () => [filters.departmentId, filters.ownerUserId, receivableAgingFilter.value],
+  () => {
+    receivablePaging.page = 1;
+  },
+);
 watch(
   () => [filters.departmentId, filters.ownerUserId],
   () => {
-    receivablePaging.page = 1;
     warrantyPaging.page = 1;
   },
 );
 const listFilter = computed(() => ({ departmentId: filters.departmentId, ownerUserId: filters.ownerUserId }));
 const receivables = useQuery({
-  queryKey: ['dashboard-receivables', listFilter, receivablePaging],
-  queryFn: () => listDashboardReceivablesApi({ ...listFilter.value, ...receivablePaging }),
+  queryKey: ['dashboard-receivables', listFilter, receivableAgingFilter, receivablePaging],
+  queryFn: () => listDashboardReceivablesApi({ ...listFilter.value, agingBucket: receivableAgingFilter.value, ...receivablePaging }),
   enabled: computed(() => !!data.value?.receivables),
   placeholderData: keepPreviousData,
 });
@@ -56,6 +69,51 @@ const warranties = useQuery({
 
 const showAllStaff = computed(() => canOption('dashboard', 'view_all_staff'));
 const canFilterDepartment = computed(() => ['company', 'department_tree'].includes(me.value?.scope.dataScope ?? ''));
+
+// 「案件狀態」與「業務排行」卡片各自獨立的局部篩選；未設定時直接沿用上方全域篩選與 Summary 結果，零額外請求。
+const statusDeptId = ref<string | undefined>(undefined);
+const statusOwnerId = ref<string | undefined>(undefined);
+const rankingDeptId = ref<string | undefined>(undefined);
+const rankingOwnerId = ref<string | undefined>(undefined);
+
+watch(
+  () => [filters.departmentId, filters.ownerUserId],
+  () => {
+    statusDeptId.value = undefined;
+    statusOwnerId.value = undefined;
+    rankingDeptId.value = undefined;
+    rankingOwnerId.value = undefined;
+  },
+);
+
+const hasStatusLocalFilter = computed(() => statusDeptId.value !== undefined || statusOwnerId.value !== undefined);
+const statusOverride = useQuery({
+  queryKey: computed(() => ['dashboard-project-status', filters.year, statusDeptId.value ?? filters.departmentId, statusOwnerId.value ?? filters.ownerUserId]),
+  queryFn: () =>
+    getDashboardProjectStatusApi({
+      year: filters.year,
+      departmentId: statusDeptId.value ?? filters.departmentId,
+      ownerUserId: statusOwnerId.value ?? filters.ownerUserId,
+    }),
+  enabled: computed(() => !!data.value && hasStatusLocalFilter.value),
+  placeholderData: keepPreviousData,
+});
+const effectiveProjects = computed(() => (hasStatusLocalFilter.value && statusOverride.data.value ? statusOverride.data.value : data.value?.projects));
+
+const hasRankingLocalFilter = computed(() => rankingDeptId.value !== undefined || rankingOwnerId.value !== undefined);
+const rankingOverride = useQuery({
+  queryKey: computed(() => ['dashboard-ranking', filters.year, filters.metric, rankingDeptId.value ?? filters.departmentId, rankingOwnerId.value ?? filters.ownerUserId]),
+  queryFn: () =>
+    getDashboardRankingApi({
+      year: filters.year,
+      metric: filters.metric,
+      departmentId: rankingDeptId.value ?? filters.departmentId,
+      ownerUserId: rankingOwnerId.value ?? filters.ownerUserId,
+    }),
+  enabled: computed(() => !!data.value && showAllStaff.value && hasRankingLocalFilter.value),
+  placeholderData: keepPreviousData,
+});
+const effectiveRanking = computed(() => (hasRankingLocalFilter.value && rankingOverride.data.value ? rankingOverride.data.value.items : data.value?.ranking ?? []));
 const departments = useQuery({ queryKey: ['directory-departments'], queryFn: listDirectoryDepartmentsApi, enabled: canFilterDepartment });
 const departmentTree = computed(() => {
   const rows = departments.data.value ?? [];
@@ -139,7 +197,7 @@ const trendOption = computed(() => {
   };
 });
 
-/** 季度：今年與去年並排長條，柱間留 2px 白縫。 */
+/** 季度：今年與去年並排長條，若有設定業績目標則疊加目標虛線。 */
 const quarterOption = computed(() => {
   const d = data.value;
   if (!d) return {};
@@ -151,14 +209,78 @@ const quarterOption = computed(() => {
     barGap: '8%',
     itemStyle: { color, borderRadius: [4, 4, 0, 0], borderColor: '#fff', borderWidth: 1 },
   });
+  const series: unknown[] = [bar(`${d.fiscalYear} 年度`, d.quarters.thisYear, SERIES[0]), bar(`${d.fiscalYear - 1} 年度`, d.quarters.lastYear, SERIES[1])];
+  if (d.target && d.canViewAmount && d.target.quarterTargets.some((value) => (value ?? 0) > 0)) {
+    series.push({
+      name: '季度目標',
+      type: 'line',
+      data: d.target.quarterTargets,
+      symbol: 'diamond',
+      symbolSize: 8,
+      lineStyle: { width: 2, type: 'dashed', color: '#fa8c16' },
+      itemStyle: { color: '#fa8c16' },
+    });
+  }
   return {
     ...baseOption,
     tooltip: { ...baseOption.tooltip, trigger: 'axis', axisPointer: { type: 'shadow' }, valueFormatter: (value: number | null) => fullMoney(value) },
     xAxis: categoryAxis(['第 1 季', '第 2 季', '第 3 季', '第 4 季']),
     yAxis: valueAxis,
-    series: [bar(`${d.fiscalYear} 年度`, d.quarters.thisYear, SERIES[0]), bar(`${d.fiscalYear - 1} 年度`, d.quarters.lastYear, SERIES[1])],
+    series,
   };
 });
+
+const AGING_COLORS: Record<string, string> = {
+  current: '#52c41a',
+  d1_30: '#faad14',
+  d31_60: '#fa8c16',
+  d61_90: '#f5222d',
+  d90_plus: '#a8071a',
+};
+
+/** 應收帳款 5 區間帳齡分布圖；點擊柱狀可切換篩選下方明細。 */
+const agingOption = computed(() => {
+  const buckets = data.value?.receivables?.aging ?? [];
+  const canAmount = data.value?.canViewAmount ?? false;
+  return {
+    ...baseOption,
+    legend: undefined,
+    grid: { ...baseOption.grid, top: 10, left: 10, right: 16, bottom: 26 },
+    tooltip: {
+      ...baseOption.tooltip,
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      formatter: (items: { dataIndex: number }[]) => {
+        const bucket = buckets[items[0]?.dataIndex ?? 0];
+        if (!bucket) return '';
+        return `${bucket.label}<br/>張數：${bucket.count} 張${canAmount ? `<br/>金額：${fullMoney(bucket.amount)}` : ''}`;
+      },
+    },
+    xAxis: categoryAxis(buckets.map((bucket) => bucket.label)),
+    yAxis: { ...valueAxis, axisLabel: canAmount ? valueAxis.axisLabel : { formatter: '{value} 張' } },
+    series: [
+      {
+        type: 'bar',
+        barMaxWidth: 34,
+        cursor: 'pointer',
+        data: buckets.map((bucket) => ({
+          value: canAmount ? (bucket.amount ?? 0) : bucket.count,
+          itemStyle: {
+            color: AGING_COLORS[bucket.key] ?? SERIES[0],
+            opacity: !receivableAgingFilter.value || receivableAgingFilter.value === bucket.key ? 1 : 0.35,
+            borderRadius: [4, 4, 0, 0],
+          },
+        })),
+      },
+    ],
+  };
+});
+
+function toggleAgingBucket(index: number) {
+  const bucket = data.value?.receivables?.aging[index];
+  if (!bucket) return;
+  receivableAgingFilter.value = receivableAgingFilter.value === bucket.key ? undefined : bucket.key;
+}
 
 /** 橫向單色長條（案件狀態、業務排行）：一個數列不需要圖例，數值直接標在柱尾。 */
 function horizontalBars(labels: string[], values: number[], formatter: (value: number) => string) {
@@ -182,13 +304,13 @@ function horizontalBars(labels: string[], values: number[], formatter: (value: n
 }
 
 const statusOption = computed(() => {
-  const counts = data.value?.projects.statusCounts ?? {};
+  const counts = effectiveProjects.value?.statusCounts ?? {};
   const statuses = PROJECT_STATUSES.filter((status) => counts[status.value]);
   return horizontalBars(statuses.map((status) => status.label), statuses.map((status) => counts[status.value]), (value) => `${value} 件`);
 });
 
 const rankingOption = computed(() => {
-  const ranking = data.value?.ranking ?? [];
+  const ranking = effectiveRanking.value;
   return horizontalBars(ranking.map((row) => row.name), ranking.map((row) => row.amount ?? 0), fullMoney);
 });
 
@@ -210,6 +332,8 @@ const growthText = computed(() => {
             v-if="canFilterDepartment"
             v-model:value="filters.departmentId"
             :tree-data="departmentTree"
+            show-search
+            tree-node-filter-prop="title"
             allow-clear
             tree-default-expand-all
             placeholder="全部部門"
@@ -221,9 +345,26 @@ const growthText = computed(() => {
       </div>
     </a-card>
 
-    <a-skeleton v-if="!data" active />
+    <a-alert
+      v-if="summary.isError.value"
+      type="error"
+      show-icon
+      message="無法載入戰情 Dashboard 資料"
+      :description="(summary.error.value as Error)?.message || '請確認後端 API 已重啟並完成資料庫遷移。'"
+    >
+      <template #action>
+        <a-button size="small" @click="summary.refetch()">重新載入</a-button>
+      </template>
+    </a-alert>
+    <a-skeleton v-else-if="!data" active />
     <template v-else>
       <a-alert v-if="!data.canViewAmount" type="info" show-icon message="您沒有檢視金額的權限，以下只顯示案件數。" />
+
+      <PendingApprovalsCard
+        v-if="canApproveQuotes && (data.pendingApprovalsCount ?? 0) > 0"
+        :department-id="filters.departmentId"
+        :owner-user-id="filters.ownerUserId"
+      />
 
       <div class="kpis">
         <template v-if="data.canViewAmount">
@@ -241,6 +382,27 @@ const growthText = computed(() => {
             <div class="kpi-sub">本月 {{ fullMoney(data.kpi.currentMonth) }}</div>
           </div>
         </template>
+        <div v-if="data.target" class="kpi">
+          <div class="kpi-label">年度目標達成（{{ data.target.scopeLabel }}）</div>
+          <div class="kpi-value">{{ data.target.annualRate }}%</div>
+          <a-progress
+            :percent="Math.min(100, data.target.annualRate)"
+            :show-info="false"
+            size="small"
+            :stroke-color="data.target.annualRate >= 100 ? '#52c41a' : '#1677ff'"
+            style="margin-bottom: 4px"
+          />
+          <div class="kpi-sub">
+            <template v-if="data.canViewAmount">目標 {{ fullMoney(data.target.annualTarget) }} · 尚差 {{ fullMoney(data.target.annualGap) }}</template>
+            <template v-if="data.target.currentQuarterRate !== null"> · 本季 {{ data.target.currentQuarterRate }}%</template>
+            <template v-if="data.target.projectedRate !== null"> · 預估年底 {{ data.target.projectedRate }}%</template>
+          </div>
+        </div>
+        <div v-else-if="canManageTargets" class="kpi">
+          <div class="kpi-label">年度業績目標</div>
+          <div class="kpi-value" style="font-size: 16px; color: #8c8c8c">尚未設定</div>
+          <div class="kpi-sub"><a :href="withBasePath('/admin/settings?tab=targets')">前往設定年度／季度目標</a></div>
+        </div>
         <div class="kpi">
           <div class="kpi-label">進行中案件</div>
           <div class="kpi-value">{{ data.projects.active }}</div>
@@ -258,6 +420,11 @@ const growthText = computed(() => {
             <span v-if="data.receivables.overdueCount" class="down">逾期 {{ data.receivables.overdueCount }} 張{{ data.canViewAmount ? ` · ${fullMoney(data.receivables.overdue)}` : '' }}</span>
             <span v-else>沒有逾期</span>
           </div>
+        </div>
+        <div v-if="canApproveQuotes && data.pendingApprovalsCount === 0" class="kpi">
+          <div class="kpi-label">待核准報價</div>
+          <div class="kpi-value">0</div>
+          <div class="kpi-sub">所有送審報價皆已處理</div>
         </div>
       </div>
 
@@ -280,30 +447,122 @@ const growthText = computed(() => {
         </a-col>
       </a-row>
 
+      <TargetPerformanceCard
+        :year="filters.year"
+        :metric="filters.metric"
+        :metric-label="metricLabel"
+        :department-id="filters.departmentId"
+        :owner-user-id="filters.ownerUserId"
+        :department-tree="departmentTree"
+        :can-filter-department="canFilterDepartment"
+        :can-manage-targets="canManageTargets"
+      />
+
       <a-row :gutter="[16, 16]">
         <a-col :xs="24" :lg="data.ranking && data.canViewAmount ? 12 : 24">
           <a-card :bordered="false" title="案件狀態">
-            <EChart v-if="Object.keys(data.projects.statusCounts).length" :option="statusOption" :height="240" label="各狀態案件數" />
-            <a-empty v-else description="還沒有專案" />
+            <template v-if="canFilterDepartment || showAllStaff" #extra>
+              <a-space wrap :size="6">
+                <a-tree-select
+                  v-if="canFilterDepartment"
+                  v-model:value="statusDeptId"
+                  :tree-data="departmentTree"
+                  show-search
+                  tree-node-filter-prop="title"
+                  allow-clear
+                  tree-default-expand-all
+                  size="small"
+                  placeholder="選擇或搜尋部門"
+                  style="width: 150px"
+                />
+                <div v-if="showAllStaff" style="width: 160px">
+                  <UserSelect v-model:value="statusOwnerId" allow-clear size="small" placeholder="選擇或搜尋業務" />
+                </div>
+              </a-space>
+            </template>
+            <a-spin :spinning="statusOverride.isFetching.value">
+              <EChart v-if="Object.keys(effectiveProjects?.statusCounts ?? {}).length" :option="statusOption" :height="240" label="各狀態案件數" />
+              <a-empty v-else description="沒有符合條件的專案" />
+            </a-spin>
           </a-card>
         </a-col>
         <a-col v-if="data.ranking && data.canViewAmount" :xs="24" :lg="12">
           <a-card :bordered="false" :title="`業務排行（${metricLabel}）`">
-            <EChart v-if="data.ranking.length" :option="rankingOption" :height="240" label="各負責人業績排行" />
-            <a-empty v-else description="本年度沒有業績" />
+            <template v-if="canFilterDepartment || showAllStaff" #extra>
+              <a-space wrap :size="6">
+                <a-tree-select
+                  v-if="canFilterDepartment"
+                  v-model:value="rankingDeptId"
+                  :tree-data="departmentTree"
+                  show-search
+                  tree-node-filter-prop="title"
+                  allow-clear
+                  tree-default-expand-all
+                  size="small"
+                  placeholder="選擇或搜尋部門"
+                  style="width: 150px"
+                />
+                <div v-if="showAllStaff" style="width: 160px">
+                  <UserSelect v-model:value="rankingOwnerId" allow-clear size="small" placeholder="選擇或搜尋業務" />
+                </div>
+              </a-space>
+            </template>
+            <a-spin :spinning="rankingOverride.isFetching.value">
+              <EChart v-if="effectiveRanking.length" :option="rankingOption" :height="240" label="各負責人業績排行" />
+              <a-empty v-else description="本年度沒有業績" />
+            </a-spin>
           </a-card>
         </a-col>
       </a-row>
 
       <a-row :gutter="[16, 16]">
-        <a-col v-if="data.receivables" :xs="24" :lg="12">
-          <a-card :bordered="false" :title="`應收帳款（${data.receivables.count} 張）`">
+        <a-col v-if="data.receivables" :xs="24" :xl="14">
+          <a-card :bordered="false" :title="`應收帳款與帳齡分析（${data.receivables.count} 張）`">
+            <template #extra>
+              <a-space wrap :size="4">
+                <a-tag :color="!receivableAgingFilter ? 'blue' : undefined" class="clickable-tag" @click="receivableAgingFilter = undefined">全部</a-tag>
+                <a-tag :color="receivableAgingFilter === 'overdue' ? 'red' : undefined" class="clickable-tag" @click="receivableAgingFilter = receivableAgingFilter === 'overdue' ? undefined : 'overdue'">
+                  全部逾期（{{ data.receivables.overdueCount }}）
+                </a-tag>
+                <a-tag
+                  v-for="bucket in data.receivables.aging ?? []"
+                  :key="bucket.key"
+                  :color="receivableAgingFilter === bucket.key ? 'processing' : undefined"
+                  class="clickable-tag"
+                  @click="receivableAgingFilter = receivableAgingFilter === bucket.key ? undefined : bucket.key"
+                >
+                  {{ bucket.label }}（{{ bucket.count }}）
+                </a-tag>
+              </a-space>
+            </template>
+
+            <a-row v-if="data.receivables.count > 0 && (data.receivables.aging?.length ?? 0) > 0" :gutter="[16, 12]" style="margin-bottom: 12px">
+              <a-col :xs="24" :md="14">
+                <EChart :option="agingOption" :height="190" label="應收帳款帳齡分布，點擊長條可篩選發票" @select="({ dataIndex }) => toggleAgingBucket(dataIndex)" />
+              </a-col>
+              <a-col :xs="24" :md="10">
+                <div class="risk-box">
+                  <div class="risk-title">逾期高風險客戶 Top 5</div>
+                  <div v-if="(data.receivables.topOverdueClients?.length ?? 0) > 0" class="risk-list">
+                    <div v-for="client in data.receivables.topOverdueClients ?? []" :key="client.clientId" class="risk-row">
+                      <div class="risk-name">
+                        <span>{{ client.clientName }}</span>
+                        <span class="muted">{{ client.overdueCount }} 張 · 最長 {{ client.maxOverdueDays }} 天</span>
+                      </div>
+                      <strong v-if="data.canViewAmount" class="down">{{ fullMoney(client.overdueAmount) }}</strong>
+                    </div>
+                  </div>
+                  <div v-else class="muted" style="padding: 16px 0; text-align: center">目前沒有逾期客戶</div>
+                </div>
+              </a-col>
+            </a-row>
+
             <DataTable
               :data="receivables.data.value?.items ?? []"
               :columns="receivableColumns"
               row-key="id"
               size="small"
-              :scroll-x="480"
+              :scroll-x="520"
               :loading="receivables.isFetching.value"
               :pagination="{ page: receivablePaging.page, pageSize: receivablePaging.pageSize, total: receivables.data.value?.total ?? 0 }"
               @change="(state) => Object.assign(receivablePaging, { page: state.page, pageSize: state.pageSize })"
@@ -314,15 +573,18 @@ const growthText = computed(() => {
                   <div class="muted">{{ record.clientName }}</div>
                 </template>
                 <template v-else-if="columnId === 'dueDate'">
-                  {{ record.dueDate ?? '—' }} <a-tag v-if="record.isOverdue" color="red">逾期</a-tag>
+                  {{ record.dueDate ?? '—' }}
+                  <a-tag v-if="record.isOverdue" :color="(record.overdueDays ?? 0) > 60 ? 'error' : 'warning'" style="margin-left: 4px">
+                    {{ record.overdueDays ? `逾期 ${record.overdueDays} 天` : '已逾期' }}
+                  </a-tag>
                 </template>
                 <template v-else-if="columnId === 'outstanding'">{{ fullMoney(record.outstanding) }}</template>
               </template>
-              <template #empty><a-empty description="沒有未收款的發票" /></template>
+              <template #empty><a-empty description="沒有符合條件的未收款發票" /></template>
             </DataTable>
           </a-card>
         </a-col>
-        <a-col v-if="data.expiringWarranties" :xs="24" :lg="12">
+        <a-col v-if="data.expiringWarranties" :xs="24" :xl="10">
           <a-card :bordered="false" :title="`90 天內到期的保固（${data.expiringWarranties.count} 件）`">
             <DataTable
               :data="warranties.data.value?.items ?? []"
@@ -398,5 +660,39 @@ const growthText = computed(() => {
 .muted {
   color: #999;
   font-size: 12px;
+}
+.clickable-tag {
+  cursor: pointer;
+  user-select: none;
+}
+.risk-box {
+  background: #fafafa;
+  border: 1px solid #f0f0f0;
+  border-radius: 6px;
+  padding: 10px 12px;
+  height: 100%;
+}
+.risk-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #262626;
+  margin-bottom: 8px;
+}
+.risk-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.risk-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.risk-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 </style>

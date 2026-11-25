@@ -28,7 +28,8 @@ export type PermissionCode =
   | 'company.departments'
   | 'company.users'
   | 'company.roles'
-  | 'company.settings';
+  | 'company.settings'
+  | 'company.audit_logs';
 
 /**
  * 後端簽發的有效權限條目（角色權限 ∪ 個人加權 − 個人禁止 ∩ 角色上限）

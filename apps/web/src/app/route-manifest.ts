@@ -23,7 +23,8 @@ export type RouteKey =
   | 'quotes'
   | 'quote-edit'
   | 'products'
-  | 'settings';
+  | 'settings'
+  | 'audit-logs';
 
 export interface RouteManifestItem {
   key: RouteKey;
@@ -53,6 +54,7 @@ export const routeManifest: RouteManifestItem[] = [
   { key: 'users', path: '/admin/users', title: '帳號與成員', scope: 'company', requirement: { code: 'company.users' } },
   { key: 'roles', path: '/admin/roles', title: '角色權限', scope: 'company', requirement: { code: 'company.roles' } },
   { key: 'settings', path: '/admin/settings', title: '公司參數', scope: 'company', requirement: { code: 'company.settings' } },
+  { key: 'audit-logs', path: '/admin/audit-logs', title: '稽核日誌', scope: 'company', requirement: { code: 'company.audit_logs' } },
 ];
 
 export const implementedPaths = new Set(routeManifest.map((route) => route.path));

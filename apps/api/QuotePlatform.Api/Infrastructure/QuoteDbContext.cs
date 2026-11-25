@@ -50,6 +50,9 @@ public sealed class QuoteDbContext(DbContextOptions<QuoteDbContext> options, Com
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<OfficeRoom> OfficeRooms => Set<OfficeRoom>();
     public DbSet<OfficeProfile> OfficeProfiles => Set<OfficeProfile>();
+    public DbSet<SalesTarget> SalesTargets => Set<SalesTarget>();
+    public DbSet<ProjectExpense> ProjectExpenses => Set<ProjectExpense>();
+    public DbSet<QuoteShareLink> QuoteShareLinks => Set<QuoteShareLink>();
 
     /// <summary>Global Query Filter 參考的公司；EF Core 每次查詢都會重新讀取這個屬性。</summary>
     public Guid? CurrentCompanyId => companyContext?.CompanyId;
@@ -213,6 +216,9 @@ public sealed class QuoteDbContext(DbContextOptions<QuoteDbContext> options, Com
         ConfigureOffice(modelBuilder);
         ConfigureFollowUps(modelBuilder);
         ConfigureNotifications(modelBuilder);
+        ConfigureSalesTargets(modelBuilder);
+        ConfigureExpenses(modelBuilder);
+        ConfigureQuoteShareLinks(modelBuilder);
 
         foreach (var entityType in modelBuilder.Model.GetEntityTypes().Where(value => typeof(ICompanyOwned).IsAssignableFrom(value.ClrType)))
         {
@@ -416,14 +422,14 @@ public sealed class QuoteDbContext(DbContextOptions<QuoteDbContext> options, Com
         {
             entity.ToTable("notifications", table =>
             {
-                table.HasComment("站內通知（跟進到期提醒）；同一收件人、類型、專案、到期日只有一則");
-                table.HasCheckConstraint("CK_notifications_Type", "Type IN ('followup_due')");
+                table.HasComment("站內通知（跟進到期與客戶線上簽回提醒）；同一收件人、類型、專案、日期只有一則");
+                table.HasCheckConstraint("CK_notifications_Type", "Type IN ('followup_due', 'quote_client_accepted', 'quote_client_rejected')");
             });
             entity.HasKey(value => value.Id);
             entity.Property(value => value.Id).HasComment("通知唯一識別碼");
             entity.Property(value => value.CompanyId).HasComment("所屬公司識別碼");
             entity.Property(value => value.UserId).HasComment("收件人使用者識別碼");
-            entity.Property(value => value.Type).HasMaxLength(30).IsRequired().HasComment("通知類型（followup_due 跟進到期）");
+            entity.Property(value => value.Type).HasMaxLength(30).IsRequired().HasComment("通知類型（followup_due 跟進到期 / quote_client_accepted 客戶簽回 / quote_client_rejected 客戶婉拒）");
             entity.Property(value => value.ProjectId).HasComment("相關專案識別碼");
             entity.Property(value => value.DueOn).HasComment("觸發通知的下次聯絡日（台灣日期）");
             entity.Property(value => value.CreatedAt).HasComment("通知產生時間戳記（UTC）");
@@ -433,6 +439,112 @@ public sealed class QuoteDbContext(DbContextOptions<QuoteDbContext> options, Com
             entity.HasOne<Company>().WithMany().HasForeignKey(value => value.CompanyId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<User>().WithMany().HasForeignKey(value => value.UserId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne<Project>().WithMany().HasForeignKey(value => value.ProjectId).OnDelete(DeleteBehavior.Restrict);
+        });
+    }
+
+    /// <summary>年度／季度業績目標。</summary>
+    private static void ConfigureSalesTargets(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<SalesTarget>(entity =>
+        {
+            entity.ToTable("sales_targets", table =>
+            {
+                table.HasComment("公司、部門與業務之年度／季度業績目標檔");
+                table.HasCheckConstraint("CK_sales_targets_Metric", "Metric IN ('accepted', 'orders', 'invoiced')");
+                table.HasCheckConstraint("CK_sales_targets_ScopeType", "ScopeType IN ('company', 'department', 'user')");
+            });
+            entity.HasKey(value => value.Id);
+            entity.Property(value => value.Id).HasComment("業績目標唯一識別碼");
+            entity.Property(value => value.CompanyId).HasComment("所屬公司識別碼");
+            entity.Property(value => value.FiscalYear).HasComment("會計年度（起始月所在西元年）");
+            entity.Property(value => value.Metric).HasMaxLength(20).IsRequired().HasDefaultValue("accepted").HasComment("衡量口徑（accepted 報價接受 / orders 接單 / invoiced 開票）");
+            entity.Property(value => value.ScopeType).HasMaxLength(20).IsRequired().HasComment("目標層級（company 全公司 / department 部門 / user 個人）");
+            entity.Property(value => value.TargetId).HasComment("目標對象識別碼；全公司層級固定為 00000000-0000-0000-0000-000000000000");
+            entity.Property(value => value.Q1).HasPrecision(18, 2).HasComment("第 1 季目標金額（未稅）");
+            entity.Property(value => value.Q2).HasPrecision(18, 2).HasComment("第 2 季目標金額（未稅）");
+            entity.Property(value => value.Q3).HasPrecision(18, 2).HasComment("第 3 季目標金額（未稅）");
+            entity.Property(value => value.Q4).HasPrecision(18, 2).HasComment("第 4 季目標金額（未稅）");
+            entity.Property(value => value.UpdatedBy).HasComment("最後修改者使用者識別碼");
+            entity.Property(value => value.UpdatedAt).HasComment("最後更新時間戳記（UTC）");
+            entity.HasIndex(value => new { value.CompanyId, value.FiscalYear, value.Metric, value.ScopeType, value.TargetId }).IsUnique();
+            entity.HasIndex(value => new { value.CompanyId, value.FiscalYear, value.Metric });
+            entity.HasOne<Company>().WithMany().HasForeignKey(value => value.CompanyId).OnDelete(DeleteBehavior.Cascade);
+        });
+    }
+
+    /// <summary>專案實際成本／費用支出紀錄。</summary>
+    private static void ConfigureExpenses(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<ProjectExpense>(entity =>
+        {
+            entity.ToTable("project_expenses", table =>
+            {
+                table.HasComment("專案實際成本與費用支出紀錄檔（供預估毛利與實際毛利對比）");
+                table.HasCheckConstraint("CK_project_expenses_Category", "Category IN ('material', 'subcontract', 'travel', 'other')");
+            });
+            entity.HasKey(value => value.Id);
+            entity.Property(value => value.Id).HasComment("支出紀錄唯一識別碼");
+            entity.Property(value => value.CompanyId).HasComment("所屬公司識別碼");
+            entity.Property(value => value.ProjectId).HasComment("所屬專案識別碼");
+            entity.Property(value => value.Category).HasMaxLength(20).IsRequired().HasDefaultValue("material").HasComment("支出類別（material 材料採購 / subcontract 外包施工 / travel 差旅交通 / other 其他成本）");
+            entity.Property(value => value.ExpenseDate).HasComment("支出發生日期（台灣業務日期）");
+            entity.Property(value => value.VendorName).HasMaxLength(200).HasComment("廠商或收款對象名稱");
+            entity.Property(value => value.Description).HasMaxLength(300).IsRequired().HasComment("支出項目摘要說明");
+            entity.Property(value => value.Amount).HasPrecision(18, 2).HasComment("未稅支出金額");
+            entity.Property(value => value.TaxAmount).HasPrecision(18, 2).HasComment("進項稅額");
+            entity.Property(value => value.TotalAmount).HasPrecision(18, 2).HasComment("含稅支出合計（由後端計算）");
+            entity.Property(value => value.InvoiceNo).HasMaxLength(50).HasComment("進項發票或憑證編號");
+            entity.Property(value => value.Note).HasColumnType("text").HasComment("備註說明");
+            entity.Property(value => value.IsDeleted).HasComment("是否已軟刪除");
+            entity.Property(value => value.DeletedAt).HasComment("軟刪除時間戳記（UTC）");
+            entity.Property(value => value.CreatedBy).HasComment("建立者使用者識別碼");
+            entity.Property(value => value.CreatedAt).HasComment("建立時間戳記（UTC）");
+            entity.Property(value => value.UpdatedBy).HasComment("最後修改者使用者識別碼");
+            entity.Property(value => value.UpdatedAt).HasComment("最後更新時間戳記（UTC）");
+            entity.HasIndex(value => new { value.CompanyId, value.ProjectId, value.IsDeleted, value.ExpenseDate });
+            entity.HasIndex(value => new { value.CompanyId, value.ExpenseDate });
+            entity.HasOne<Company>().WithMany().HasForeignKey(value => value.CompanyId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Project>().WithMany().HasForeignKey(value => value.ProjectId).OnDelete(DeleteBehavior.Restrict);
+        });
+    }
+
+    /// <summary>報價單客戶免登入檢視與線上簽回連結。</summary>
+    private static void ConfigureQuoteShareLinks(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<QuoteShareLink>(entity =>
+        {
+            entity.ToTable("quote_share_links", table =>
+            {
+                table.HasComment("報價單客戶免登入檢視與線上簽回連結紀錄檔（僅存權杖雜湊與簽核存證）");
+                table.HasCheckConstraint("CK_quote_share_links_RespondedAction", "RespondedAction IS NULL OR RespondedAction IN ('accepted', 'rejected')");
+            });
+            entity.HasKey(value => value.Id);
+            entity.Property(value => value.Id).HasComment("分享連結唯一識別碼");
+            entity.Property(value => value.CompanyId).HasComment("所屬公司識別碼");
+            entity.Property(value => value.QuoteId).HasComment("對應報價單識別碼");
+            entity.Property(value => value.TokenHash).HasMaxLength(64).IsFixedLength().IsRequired().HasComment("分享權杖 SHA-256 雜湊值");
+            entity.Property(value => value.TokenPrefix).HasMaxLength(12).IsRequired().HasComment("分享權杖前 8 碼識別前綴");
+            entity.Property(value => value.PinHash).HasMaxLength(160).HasComment("選填存取驗證碼之加鹽雜湊");
+            entity.Property(value => value.AllowRespond).HasDefaultValue(true).HasComment("是否允許客戶線上簽回或婉拒");
+            entity.Property(value => value.ExpiresAt).HasComment("連結到期時間戳記（UTC）");
+            entity.Property(value => value.RevokedAt).HasComment("手動撤銷時間戳記（UTC）");
+            entity.Property(value => value.ViewCount).HasComment("客戶開啟檢視累計次數");
+            entity.Property(value => value.FirstViewedAt).HasComment("首次開啟檢視時間戳記（UTC）");
+            entity.Property(value => value.LastViewedAt).HasComment("最後開啟檢視時間戳記（UTC）");
+            entity.Property(value => value.LastViewedIp).HasMaxLength(64).HasComment("最後開啟檢視之來源 IP 位址");
+            entity.Property(value => value.RespondedAction).HasMaxLength(20).HasComment("客戶回覆結果（accepted 簽回接受 / rejected 婉拒）");
+            entity.Property(value => value.RespondedAt).HasComment("客戶回覆時間戳記（UTC）");
+            entity.Property(value => value.ResponderName).HasMaxLength(100).HasComment("客戶簽核人姓名");
+            entity.Property(value => value.ResponderTitle).HasMaxLength(100).HasComment("客戶簽核人職稱或部門");
+            entity.Property(value => value.ResponderNote).HasColumnType("text").HasComment("客戶簽回備註或婉拒意見");
+            entity.Property(value => value.ResponderIp).HasMaxLength(64).HasComment("客戶簽核來源 IP 位址");
+            entity.Property(value => value.SignatureDataUrl).HasColumnType("mediumtext").HasComment("客戶手寫簽名 PNG Data URL");
+            entity.Property(value => value.CreatedBy).HasComment("建立連結之內部使用者識別碼");
+            entity.Property(value => value.CreatedAt).HasComment("建立時間戳記（UTC）");
+            entity.HasIndex(value => value.TokenHash).IsUnique();
+            entity.HasIndex(value => new { value.CompanyId, value.QuoteId, value.CreatedAt });
+            entity.HasOne<Company>().WithMany().HasForeignKey(value => value.CompanyId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Quote>().WithMany().HasForeignKey(value => value.QuoteId).OnDelete(DeleteBehavior.Restrict);
         });
     }
 

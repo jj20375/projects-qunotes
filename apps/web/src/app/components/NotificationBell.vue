@@ -44,7 +44,15 @@ function statusText(item: NotificationItem) {
 
 function openItem(item: NotificationItem) {
   if (!item.readAt) markRead.mutate(item.id);
-  window.location.assign(withBasePath(`/projects/detail?id=${item.projectId}&tab=followups`));
+  const tab = item.type === 'followup_due' ? 'followups' : 'quotes';
+  window.location.assign(withBasePath(`/projects/detail?id=${item.projectId}&tab=${tab}`));
+}
+
+function itemTitle(item: NotificationItem): string {
+  const projectText = `${item.project?.projectNo ?? ''} ${item.project?.name ?? ''}`.trim();
+  if (item.type === 'quote_client_accepted') return `客戶線上簽回接受報價：${projectText}`;
+  if (item.type === 'quote_client_rejected') return `客戶線上婉拒報價：${projectText}`;
+  return `跟進到期：${projectText}`;
 }
 </script>
 
@@ -65,10 +73,20 @@ function openItem(item: NotificationItem) {
         <li v-for="item in list.data.value.items" :key="item.id" :class="{ read: item.readAt }" @click="openItem(item)">
           <span v-if="!item.readAt" class="dot" />
           <div class="body">
-            <div class="title">跟進到期：{{ item.project?.projectNo }} {{ item.project?.name }}</div>
+            <div class="title">{{ itemTitle(item) }}</div>
             <div class="meta">
-              {{ item.project?.clientName }} ・ 下次聯絡 {{ item.dueOn }}
-              <a-tag color="red" class="tag">{{ statusText(item) }}</a-tag>
+              <template v-if="item.type === 'followup_due'">
+                {{ item.project?.clientName }} ・ 下次聯絡 {{ item.dueOn }}
+                <a-tag color="red" class="tag">{{ statusText(item) }}</a-tag>
+              </template>
+              <template v-else-if="item.type === 'quote_client_accepted'">
+                {{ item.project?.clientName }} ・ {{ item.dueOn }}
+                <a-tag color="green" class="tag">已簽回得標</a-tag>
+              </template>
+              <template v-else>
+                {{ item.project?.clientName }} ・ {{ item.dueOn }}
+                <a-tag color="volcano" class="tag">客戶婉拒</a-tag>
+              </template>
             </div>
           </div>
         </li>

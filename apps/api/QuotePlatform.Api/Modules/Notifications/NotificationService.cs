@@ -24,10 +24,12 @@ public sealed class NotificationService(QuoteDbContext db, ProjectAccessService 
     {
         var visible = access.VisibleProjects(scope);
         var inactive = FollowUpRules.InactiveProjectStatuses.ToList();
-        // 只留「仍待處理」的通知：專案目前的下次聯絡日還是這則通知的到期日，而且專案仍在進行。
-        // 刪除、改期、不用跟進之後的舊通知就不再顯示，也不算在未讀數裡。
+        // 跟進到期只留「仍待處理」的通知（專案下次聯絡日仍相符且專案未結案）；
+        // 客戶線上簽回／婉拒通知則只要專案仍在收件人資料範圍內就顯示。
         var mine = db.Notifications.AsNoTracking().Where(value => value.UserId == scope.UserId
-            && visible.Any(project => project.Id == value.ProjectId && project.NextFollowUpOn == value.DueOn && !inactive.Contains(project.Status)));
+            && (value.Type == NotificationTypes.FollowUpDue
+                ? visible.Any(project => project.Id == value.ProjectId && project.NextFollowUpOn == value.DueOn && !inactive.Contains(project.Status))
+                : visible.Any(project => project.Id == value.ProjectId)));
         var unreadCount = await mine.CountAsync(value => value.ReadAt == null, cancellationToken);
         var rows = query.Unread == true ? mine.Where(value => value.ReadAt == null) : mine;
 

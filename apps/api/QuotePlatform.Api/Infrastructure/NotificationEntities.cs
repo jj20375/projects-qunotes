@@ -40,6 +40,12 @@ public static class NotificationTypes
     /// <summary>跟進到期：專案的下次聯絡日已到或已逾期。</summary>
     public const string FollowUpDue = "followup_due";
 
+    /// <summary>客戶線上簽回接受報價。</summary>
+    public const string QuoteClientAccepted = "quote_client_accepted";
+
+    /// <summary>客戶線上婉拒報價。</summary>
+    public const string QuoteClientRejected = "quote_client_rejected";
+
     /// <summary>所有合法的通知類型。</summary>
-    public static readonly IReadOnlyList<string> All = [FollowUpDue];
+    public static readonly IReadOnlyList<string> All = [FollowUpDue, QuoteClientAccepted, QuoteClientRejected];
 }

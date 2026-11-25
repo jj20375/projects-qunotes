@@ -28,6 +28,7 @@ import { downloadFile } from '@/shared/utils/download';
 import { calculate } from '@/shared/utils/quote-calc';
 import QuoteItemsTable from './QuoteItemsTable.vue';
 import QuoteFitTotalModal from './QuoteFitTotalModal.vue';
+import QuoteShareModal from './QuoteShareModal.vue';
 import AttachmentList from '@/app/components/AttachmentList.vue';
 import TermsEditor from '@/app/components/TermsEditor.vue';
 import { withBasePath } from '@/shared/utils/base-path';
@@ -59,6 +60,8 @@ const totals = computed(() =>
 );
 
 const fitOpen = ref(false);
+const shareOpen = ref(false);
+const canShowShareLinks = computed(() => !!quote.value && !['draft', 'pending_approval'].includes(quote.value.status));
 const fitHeader = computed<QuoteHeader>(() => ({
   currency: header.currency,
   discountType: header.discountType,
@@ -275,6 +278,7 @@ const primaryActions = computed(() => (quote.value?.actions ?? []).filter((actio
             <a-button v-for="action in primaryActions" :key="action" :type="action === 'submit' || action === 'approve' || action === 'accept' ? 'primary' : 'default'" :danger="action === 'reject' || action === 'return'" @click="run(action)">
               {{ actionLabels[action] }}
             </a-button>
+            <a-button v-if="canShowShareLinks" @click="shareOpen = true">客戶簽回連結</a-button>
             <a-button v-if="canOption('quotes', 'export_pdf')" @click="download('pdf')">下載 PDF</a-button>
             <a-button v-if="canOption('quotes', 'export_excel')" @click="download('excel')">下載 Excel</a-button>
             <a-button v-if="quote.actions.includes('delete') && can('quotes', 'delete')" danger @click="run('delete')">刪除</a-button>
@@ -387,6 +391,14 @@ const primaryActions = computed(() => (quote.value?.actions ?? []).filter((actio
   </a-space>
 
   <QuoteFitTotalModal :open="fitOpen" :items="items" :header="fitHeader" :show-cost="showCost" @close="fitOpen = false" @apply="applyFit" />
+  <QuoteShareModal
+    v-if="quote"
+    :open="shareOpen"
+    :quote-id="quote.id"
+    :quote-status="quote.status"
+    @close="shareOpen = false"
+    @status-changed="load"
+  />
 
   <a-modal :open="!!reasonAction" :title="reasonAction === 'return' ? '退回報價' : '客戶拒絕'" ok-text="確認" @ok="submitReason" @cancel="reasonAction = null">
     <a-textarea v-model:value="reason" :rows="3" placeholder="請填寫原因（必填）" />

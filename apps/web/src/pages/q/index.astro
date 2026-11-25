@@ -1,0 +1,8 @@
+---
+import BaseLayout from '@/app/layouts/BaseLayout.astro';
+import PublicQuotePortalView from './_components/PublicQuotePortalView.vue';
+---
+
+<BaseLayout title="線上報價檢視與簽回">
+  <PublicQuotePortalView client:only="vue" />
+</BaseLayout>

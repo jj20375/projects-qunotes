@@ -713,7 +713,7 @@ namespace QuotePlatform.Api.Migrations
                         .IsRequired()
                         .HasMaxLength(30)
                         .HasColumnType("varchar(30)")
-                        .HasComment("通知類型（followup_due 跟進到期）");
+                        .HasComment("通知類型（followup_due 跟進到期 / quote_client_accepted 客戶簽回 / quote_client_rejected 客戶婉拒）");
 
                     b.Property<Guid>("UserId")
                         .HasColumnType("char(36)")
@@ -730,9 +730,9 @@ namespace QuotePlatform.Api.Migrations
 
                     b.ToTable("notifications", null, t =>
                         {
-                            t.HasComment("站內通知（跟進到期提醒）；同一收件人、類型、專案、到期日只有一則");
+                            t.HasComment("站內通知（跟進到期與客戶線上簽回提醒）；同一收件人、類型、專案、日期只有一則");
 
-                            t.HasCheckConstraint("CK_notifications_Type", "Type IN ('followup_due')");
+                            t.HasCheckConstraint("CK_notifications_Type", "Type IN ('followup_due', 'quote_client_accepted', 'quote_client_rejected')");
                         });
                 });
 
@@ -1101,6 +1101,108 @@ namespace QuotePlatform.Api.Migrations
                     b.HasIndex("CompanyId", "Status", "CreatedAt");
 
                     b.ToTable("projects", (string)null);
+                });
+
+            modelBuilder.Entity("QuotePlatform.Api.Infrastructure.ProjectExpense", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .HasComment("支出紀錄唯一識別碼");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)")
+                        .HasComment("未稅支出金額");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasDefaultValue("material")
+                        .HasComment("支出類別（material 材料採購 / subcontract 外包施工 / travel 差旅交通 / other 其他成本）");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("char(36)")
+                        .HasComment("所屬公司識別碼");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetime(6)")
+                        .HasComment("建立時間戳記（UTC）");
+
+                    b.Property<Guid>("CreatedBy")
+                        .HasColumnType("char(36)")
+                        .HasComment("建立者使用者識別碼");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("datetime(6)")
+                        .HasComment("軟刪除時間戳記（UTC）");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)")
+                        .HasComment("支出項目摘要說明");
+
+                    b.Property<DateOnly>("ExpenseDate")
+                        .HasColumnType("date")
+                        .HasComment("支出發生日期（台灣業務日期）");
+
+                    b.Property<string>("InvoiceNo")
+                        .HasMaxLength(50)
+                        .HasColumnType("varchar(50)")
+                        .HasComment("進項發票或憑證編號");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("tinyint(1)")
+                        .HasComment("是否已軟刪除");
+
+                    b.Property<string>("Note")
+                        .HasColumnType("text")
+                        .HasComment("備註說明");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("char(36)")
+                        .HasComment("所屬專案識別碼");
+
+                    b.Property<decimal>("TaxAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)")
+                        .HasComment("進項稅額");
+
+                    b.Property<decimal>("TotalAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)")
+                        .HasComment("含稅支出合計（由後端計算）");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetime(6)")
+                        .HasComment("最後更新時間戳記（UTC）");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("char(36)")
+                        .HasComment("最後修改者使用者識別碼");
+
+                    b.Property<string>("VendorName")
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)")
+                        .HasComment("廠商或收款對象名稱");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProjectId");
+
+                    b.HasIndex("CompanyId", "ExpenseDate");
+
+                    b.HasIndex("CompanyId", "ProjectId", "IsDeleted", "ExpenseDate");
+
+                    b.ToTable("project_expenses", null, t =>
+                        {
+                            t.HasComment("專案實際成本與費用支出紀錄檔（供預估毛利與實際毛利對比）");
+
+                            t.HasCheckConstraint("CK_project_expenses_Category", "Category IN ('material', 'subcontract', 'travel', 'other')");
+                        });
                 });
 
             modelBuilder.Entity("QuotePlatform.Api.Infrastructure.ProjectFollowUp", b =>
@@ -1898,6 +2000,127 @@ namespace QuotePlatform.Api.Migrations
                     b.ToTable("quote_items", (string)null);
                 });
 
+            modelBuilder.Entity("QuotePlatform.Api.Infrastructure.QuoteShareLink", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .HasComment("分享連結唯一識別碼");
+
+                    b.Property<bool>("AllowRespond")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(true)
+                        .HasComment("是否允許客戶線上簽回或婉拒");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("char(36)")
+                        .HasComment("所屬公司識別碼");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetime(6)")
+                        .HasComment("建立時間戳記（UTC）");
+
+                    b.Property<Guid>("CreatedBy")
+                        .HasColumnType("char(36)")
+                        .HasComment("建立連結之內部使用者識別碼");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("datetime(6)")
+                        .HasComment("連結到期時間戳記（UTC）");
+
+                    b.Property<DateTimeOffset?>("FirstViewedAt")
+                        .HasColumnType("datetime(6)")
+                        .HasComment("首次開啟檢視時間戳記（UTC）");
+
+                    b.Property<DateTimeOffset?>("LastViewedAt")
+                        .HasColumnType("datetime(6)")
+                        .HasComment("最後開啟檢視時間戳記（UTC）");
+
+                    b.Property<string>("LastViewedIp")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasComment("最後開啟檢視之來源 IP 位址");
+
+                    b.Property<string>("PinHash")
+                        .HasMaxLength(160)
+                        .HasColumnType("varchar(160)")
+                        .HasComment("選填存取驗證碼之加鹽雜湊");
+
+                    b.Property<Guid>("QuoteId")
+                        .HasColumnType("char(36)")
+                        .HasComment("對應報價單識別碼");
+
+                    b.Property<string>("RespondedAction")
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasComment("客戶回覆結果（accepted 簽回接受 / rejected 婉拒）");
+
+                    b.Property<DateTimeOffset?>("RespondedAt")
+                        .HasColumnType("datetime(6)")
+                        .HasComment("客戶回覆時間戳記（UTC）");
+
+                    b.Property<string>("ResponderIp")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasComment("客戶簽核來源 IP 位址");
+
+                    b.Property<string>("ResponderName")
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)")
+                        .HasComment("客戶簽核人姓名");
+
+                    b.Property<string>("ResponderNote")
+                        .HasColumnType("text")
+                        .HasComment("客戶簽回備註或婉拒意見");
+
+                    b.Property<string>("ResponderTitle")
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)")
+                        .HasComment("客戶簽核人職稱或部門");
+
+                    b.Property<DateTimeOffset?>("RevokedAt")
+                        .HasColumnType("datetime(6)")
+                        .HasComment("手動撤銷時間戳記（UTC）");
+
+                    b.Property<string>("SignatureDataUrl")
+                        .HasColumnType("mediumtext")
+                        .HasComment("客戶手寫簽名 PNG Data URL");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("char(64)")
+                        .IsFixedLength()
+                        .HasComment("分享權杖 SHA-256 雜湊值");
+
+                    b.Property<string>("TokenPrefix")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("varchar(12)")
+                        .HasComment("分享權杖前 8 碼識別前綴");
+
+                    b.Property<int>("ViewCount")
+                        .HasColumnType("int")
+                        .HasComment("客戶開啟檢視累計次數");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("QuoteId");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("CompanyId", "QuoteId", "CreatedAt");
+
+                    b.ToTable("quote_share_links", null, t =>
+                        {
+                            t.HasComment("報價單客戶免登入檢視與線上簽回連結紀錄檔（僅存權杖雜湊與簽核存證）");
+
+                            t.HasCheckConstraint("CK_quote_share_links_RespondedAction", "RespondedAction IS NULL OR RespondedAction IN ('accepted', 'rejected')");
+                        });
+                });
+
             modelBuilder.Entity("QuotePlatform.Api.Infrastructure.RefreshToken", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2027,6 +2250,84 @@ namespace QuotePlatform.Api.Migrations
                     b.HasIndex("PermissionId");
 
                     b.ToTable("role_permissions", (string)null);
+                });
+
+            modelBuilder.Entity("QuotePlatform.Api.Infrastructure.SalesTarget", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .HasComment("業績目標唯一識別碼");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("char(36)")
+                        .HasComment("所屬公司識別碼");
+
+                    b.Property<int>("FiscalYear")
+                        .HasColumnType("int")
+                        .HasComment("會計年度（起始月所在西元年）");
+
+                    b.Property<string>("Metric")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasDefaultValue("accepted")
+                        .HasComment("衡量口徑（accepted 報價接受 / orders 接單 / invoiced 開票）");
+
+                    b.Property<decimal>("Q1")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)")
+                        .HasComment("第 1 季目標金額（未稅）");
+
+                    b.Property<decimal>("Q2")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)")
+                        .HasComment("第 2 季目標金額（未稅）");
+
+                    b.Property<decimal>("Q3")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)")
+                        .HasComment("第 3 季目標金額（未稅）");
+
+                    b.Property<decimal>("Q4")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)")
+                        .HasComment("第 4 季目標金額（未稅）");
+
+                    b.Property<string>("ScopeType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasComment("目標層級（company 全公司 / department 部門 / user 個人）");
+
+                    b.Property<Guid>("TargetId")
+                        .HasColumnType("char(36)")
+                        .HasComment("目標對象識別碼；全公司層級固定為 00000000-0000-0000-0000-000000000000");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetime(6)")
+                        .HasComment("最後更新時間戳記（UTC）");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("char(36)")
+                        .HasComment("最後修改者使用者識別碼");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "FiscalYear", "Metric");
+
+                    b.HasIndex("CompanyId", "FiscalYear", "Metric", "ScopeType", "TargetId")
+                        .IsUnique();
+
+                    b.ToTable("sales_targets", null, t =>
+                        {
+                            t.HasComment("公司、部門與業務之年度／季度業績目標檔");
+
+                            t.HasCheckConstraint("CK_sales_targets_Metric", "Metric IN ('accepted', 'orders', 'invoiced')");
+
+                            t.HasCheckConstraint("CK_sales_targets_ScopeType", "ScopeType IN ('company', 'department', 'user')");
+                        });
                 });
 
             modelBuilder.Entity("QuotePlatform.Api.Infrastructure.User", b =>
@@ -2420,6 +2721,21 @@ namespace QuotePlatform.Api.Migrations
                     b.Navigation("Owner");
                 });
 
+            modelBuilder.Entity("QuotePlatform.Api.Infrastructure.ProjectExpense", b =>
+                {
+                    b.HasOne("QuotePlatform.Api.Infrastructure.Company", null)
+                        .WithMany()
+                        .HasForeignKey("CompanyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("QuotePlatform.Api.Infrastructure.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("QuotePlatform.Api.Infrastructure.ProjectFollowUp", b =>
                 {
                     b.HasOne("QuotePlatform.Api.Infrastructure.Company", null)
@@ -2568,6 +2884,21 @@ namespace QuotePlatform.Api.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("QuotePlatform.Api.Infrastructure.QuoteShareLink", b =>
+                {
+                    b.HasOne("QuotePlatform.Api.Infrastructure.Company", null)
+                        .WithMany()
+                        .HasForeignKey("CompanyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("QuotePlatform.Api.Infrastructure.Quote", null)
+                        .WithMany()
+                        .HasForeignKey("QuoteId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("QuotePlatform.Api.Infrastructure.RefreshToken", b =>
                 {
                     b.HasOne("QuotePlatform.Api.Infrastructure.User", null)
@@ -2600,6 +2931,15 @@ namespace QuotePlatform.Api.Migrations
                         .IsRequired();
 
                     b.Navigation("Permission");
+                });
+
+            modelBuilder.Entity("QuotePlatform.Api.Infrastructure.SalesTarget", b =>
+                {
+                    b.HasOne("QuotePlatform.Api.Infrastructure.Company", null)
+                        .WithMany()
+                        .HasForeignKey("CompanyId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("QuotePlatform.Api.Infrastructure.User", b =>

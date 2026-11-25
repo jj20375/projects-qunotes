@@ -65,6 +65,8 @@ public sealed partial class ClientTransferService(QuoteDbContext db, ClientAcces
         sheet.SheetView.FreezeRows(1);
         using var stream = new MemoryStream();
         workbook.SaveAs(stream);
+        audit.Add(scope.CompanyId, scope.UserId, "client", null, "export", after: new { count = rows.Count });
+        await db.SaveChangesAsync(cancellationToken);
         return stream.ToArray();
     }
 

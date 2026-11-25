@@ -830,8 +830,99 @@ CREATE TABLE notifications (
   CONSTRAINT FK_notifications_companies_CompanyId FOREIGN KEY (CompanyId) REFERENCES companies (Id) ON DELETE RESTRICT,
   CONSTRAINT FK_notifications_projects_ProjectId FOREIGN KEY (ProjectId) REFERENCES projects (Id) ON DELETE RESTRICT,
   CONSTRAINT FK_notifications_users_UserId FOREIGN KEY (UserId) REFERENCES users (Id) ON DELETE CASCADE,
-  CONSTRAINT CK_notifications_Type CHECK (Type IN ('followup_due'))
-) ENGINE=InnoDB COMMENT='站內通知（跟進到期提醒）；同一收件人、類型、專案、到期日只有一則';
+  CONSTRAINT CK_notifications_Type CHECK (Type IN ('followup_due', 'quote_client_accepted', 'quote_client_rejected'))
+) ENGINE=InnoDB COMMENT='站內通知（跟進到期與客戶線上簽回提醒）；同一收件人、類型、專案、日期只有一則';
+
+-- =========================================================
+-- 8.5 業績目標
+-- =========================================================
+
+CREATE TABLE sales_targets (
+  Id         CHAR(36)      NOT NULL COMMENT '業績目標唯一識別碼',
+  CompanyId  CHAR(36)      NOT NULL COMMENT '所屬公司識別碼',
+  FiscalYear INT           NOT NULL COMMENT '會計年度（起始月所在西元年）',
+  Metric     VARCHAR(20)   NOT NULL DEFAULT 'accepted' COMMENT '衡量口徑（accepted 報價接受 / orders 接單 / invoiced 開票）',
+  ScopeType  VARCHAR(20)   NOT NULL COMMENT '目標層級（company 全公司 / department 部門 / user 個人）',
+  TargetId   CHAR(36)      NOT NULL COMMENT '目標對象識別碼；全公司層級固定為 00000000-0000-0000-0000-000000000000',
+  Q1         DECIMAL(18,2) NOT NULL COMMENT '第 1 季目標金額（未稅）',
+  Q2         DECIMAL(18,2) NOT NULL COMMENT '第 2 季目標金額（未稅）',
+  Q3         DECIMAL(18,2) NOT NULL COMMENT '第 3 季目標金額（未稅）',
+  Q4         DECIMAL(18,2) NOT NULL COMMENT '第 4 季目標金額（未稅）',
+  UpdatedBy  CHAR(36)      NULL COMMENT '最後修改者使用者識別碼',
+  UpdatedAt  DATETIME(6)   NOT NULL COMMENT '最後更新時間戳記（UTC）',
+  PRIMARY KEY (Id),
+  UNIQUE KEY IX_sales_targets_CompanyId_FiscalYear_Metric_ScopeType_TargetId (CompanyId, FiscalYear, Metric, ScopeType, TargetId),
+  KEY IX_sales_targets_CompanyId_FiscalYear_Metric (CompanyId, FiscalYear, Metric),
+  CONSTRAINT FK_sales_targets_companies_CompanyId FOREIGN KEY (CompanyId) REFERENCES companies (Id) ON DELETE CASCADE,
+  CONSTRAINT CK_sales_targets_Metric CHECK (Metric IN ('accepted', 'orders', 'invoiced')),
+  CONSTRAINT CK_sales_targets_ScopeType CHECK (ScopeType IN ('company', 'department', 'user'))
+) ENGINE=InnoDB COMMENT='公司、部門與業務之年度／季度業績目標檔';
+
+-- =========================================================
+-- 8.6 專案實際成本支出
+-- =========================================================
+
+CREATE TABLE project_expenses (
+  Id          CHAR(36)      NOT NULL COMMENT '支出紀錄唯一識別碼',
+  CompanyId   CHAR(36)      NOT NULL COMMENT '所屬公司識別碼',
+  ProjectId   CHAR(36)      NOT NULL COMMENT '所屬專案識別碼',
+  Category    VARCHAR(20)   NOT NULL DEFAULT 'material' COMMENT '支出類別（material 材料採購 / subcontract 外包施工 / travel 差旅交通 / other 其他成本）',
+  ExpenseDate DATE          NOT NULL COMMENT '支出發生日期（台灣業務日期）',
+  VendorName  VARCHAR(200)  NULL COMMENT '廠商或收款對象名稱',
+  Description VARCHAR(300)  NOT NULL COMMENT '支出項目摘要說明',
+  Amount      DECIMAL(18,2) NOT NULL COMMENT '未稅支出金額',
+  TaxAmount   DECIMAL(18,2) NOT NULL COMMENT '進項稅額',
+  TotalAmount DECIMAL(18,2) NOT NULL COMMENT '含稅支出合計（由後端計算）',
+  InvoiceNo   VARCHAR(50)   NULL COMMENT '進項發票或憑證編號',
+  Note        TEXT          NULL COMMENT '備註說明',
+  IsDeleted   TINYINT(1)    NOT NULL DEFAULT 0 COMMENT '是否已軟刪除',
+  DeletedAt   DATETIME(6)   NULL COMMENT '軟刪除時間戳記（UTC）',
+  CreatedBy   CHAR(36)      NOT NULL COMMENT '建立者使用者識別碼',
+  CreatedAt   DATETIME(6)   NOT NULL COMMENT '建立時間戳記（UTC）',
+  UpdatedBy   CHAR(36)      NULL COMMENT '最後修改者使用者識別碼',
+  UpdatedAt   DATETIME(6)   NOT NULL COMMENT '最後更新時間戳記（UTC）',
+  PRIMARY KEY (Id),
+  KEY IX_project_expenses_CompanyId_ProjectId_IsDeleted_ExpenseDate (CompanyId, ProjectId, IsDeleted, ExpenseDate),
+  KEY IX_project_expenses_CompanyId_ExpenseDate (CompanyId, ExpenseDate),
+  CONSTRAINT FK_project_expenses_companies_CompanyId FOREIGN KEY (CompanyId) REFERENCES companies (Id) ON DELETE RESTRICT,
+  CONSTRAINT FK_project_expenses_projects_ProjectId FOREIGN KEY (ProjectId) REFERENCES projects (Id) ON DELETE RESTRICT,
+  CONSTRAINT CK_project_expenses_Category CHECK (Category IN ('material', 'subcontract', 'travel', 'other'))
+) ENGINE=InnoDB COMMENT='專案實際成本與費用支出紀錄檔（供預估毛利與實際毛利對比）';
+
+-- =========================================================
+-- 8.7 客戶免登入報價檢視與線上簽回連結
+-- =========================================================
+
+CREATE TABLE quote_share_links (
+  Id               CHAR(36)     NOT NULL COMMENT '分享連結唯一識別碼',
+  CompanyId        CHAR(36)     NOT NULL COMMENT '所屬公司識別碼',
+  QuoteId          CHAR(36)     NOT NULL COMMENT '對應報價單識別碼',
+  TokenHash        CHAR(64)     NOT NULL COMMENT '分享權杖 SHA-256 雜湊值',
+  TokenPrefix      VARCHAR(12)  NOT NULL COMMENT '分享權杖前 8 碼識別前綴',
+  PinHash          VARCHAR(160) NULL COMMENT '選填存取驗證碼之加鹽雜湊',
+  AllowRespond     TINYINT(1)   NOT NULL DEFAULT 1 COMMENT '是否允許客戶線上簽回或婉拒',
+  ExpiresAt        DATETIME(6)  NOT NULL COMMENT '連結到期時間戳記（UTC）',
+  RevokedAt        DATETIME(6)  NULL COMMENT '手動撤銷時間戳記（UTC）',
+  ViewCount        INT          NOT NULL DEFAULT 0 COMMENT '客戶開啟檢視累計次數',
+  FirstViewedAt    DATETIME(6)  NULL COMMENT '首次開啟檢視時間戳記（UTC）',
+  LastViewedAt     DATETIME(6)  NULL COMMENT '最後開啟檢視時間戳記（UTC）',
+  LastViewedIp     VARCHAR(64)  NULL COMMENT '最後開啟檢視之來源 IP 位址',
+  RespondedAction  VARCHAR(20)  NULL COMMENT '客戶回覆結果（accepted 簽回接受 / rejected 婉拒）',
+  RespondedAt      DATETIME(6)  NULL COMMENT '客戶回覆時間戳記（UTC）',
+  ResponderName    VARCHAR(100) NULL COMMENT '客戶簽核人姓名',
+  ResponderTitle   VARCHAR(100) NULL COMMENT '客戶簽核人職稱或部門',
+  ResponderNote    TEXT         NULL COMMENT '客戶簽回備註或婉拒意見',
+  ResponderIp      VARCHAR(64)  NULL COMMENT '客戶簽核來源 IP 位址',
+  SignatureDataUrl MEDIUMTEXT   NULL COMMENT '客戶手寫簽名 PNG Data URL',
+  CreatedBy        CHAR(36)     NOT NULL COMMENT '建立連結之內部使用者識別碼',
+  CreatedAt        DATETIME(6)  NOT NULL COMMENT '建立時間戳記（UTC）',
+  PRIMARY KEY (Id),
+  UNIQUE KEY IX_quote_share_links_TokenHash (TokenHash),
+  KEY IX_quote_share_links_CompanyId_QuoteId_CreatedAt (CompanyId, QuoteId, CreatedAt),
+  CONSTRAINT FK_quote_share_links_companies_CompanyId FOREIGN KEY (CompanyId) REFERENCES companies (Id) ON DELETE RESTRICT,
+  CONSTRAINT FK_quote_share_links_quotes_QuoteId FOREIGN KEY (QuoteId) REFERENCES quotes (Id) ON DELETE RESTRICT,
+  CONSTRAINT CK_quote_share_links_RespondedAction CHECK (RespondedAction IS NULL OR RespondedAction IN ('accepted', 'rejected'))
+) ENGINE=InnoDB COMMENT='報價單客戶免登入檢視與線上簽回連結紀錄檔（僅存權杖雜湊與簽核存證）';
 
 -- =========================================================
 -- 9. 循環關聯：表都建立後再補 FK

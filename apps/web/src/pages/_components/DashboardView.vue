@@ -5,18 +5,9 @@
  * 平台範圍顯示常用功能。
  */
 import { computed, defineAsyncComponent } from 'vue';
-import DataTable from '@/app/components/DataTable.vue';
 import { useMe } from '@/app/composables/use-me';
 import { routeManifest } from '@/app/route-manifest';
-import { dataColumns } from '@/shared/table/data-table';
-import { ACTION_LABELS, DATA_SCOPE_LABELS, meetsRequirement, type PermissionGrant } from '@/shared/types/permissions';
-
-const col = dataColumns<PermissionGrant>();
-const grantColumns = [
-  col.accessor('code', { header: '資源' }),
-  col.accessor('actions', { header: '動作' }),
-  col.accessor('options', { header: '子功能' }),
-];
+import { DATA_SCOPE_LABELS, meetsRequirement } from '@/shared/types/permissions';
 
 const CompanyDashboard = defineAsyncComponent(() => import('./CompanyDashboard.vue'));
 const TodayTodoCard = defineAsyncComponent(() => import('./TodayTodoCard.vue'));
@@ -53,21 +44,6 @@ const shortcuts = computed(() =>
         <a-button v-for="route in shortcuts" :key="route.key" :href="route.path">{{ route.title }}</a-button>
       </a-space>
     </a-card>
-
-    <a-collapse :bordered="false" ghost>
-      <a-collapse-panel key="grants" header="我的有效權限">
-      <DataTable :data="me!.grants" :columns="grantColumns" row-key="code" size="small" :scroll-x="560">
-        <template #cell="{ columnId, record }">
-          <template v-if="columnId === 'actions'">
-            <a-tag v-for="action in record.actions" :key="action">{{ ACTION_LABELS[action] }}</a-tag>
-          </template>
-          <template v-else-if="columnId === 'options'">
-            <a-tag v-for="option in record.options" :key="option" color="blue">{{ option }}</a-tag>
-          </template>
-        </template>
-      </DataTable>
-      </a-collapse-panel>
-    </a-collapse>
   </a-space>
 </template>
 

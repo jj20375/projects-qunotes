@@ -12,9 +12,11 @@ import TermsEditor from '@/app/components/TermsEditor.vue';
 import { useMe } from '@/app/composables/use-me';
 import { getCompanySettingsApi, previewNumberPattern, updateCompanySettingsApi, uploadCompanyLogoApi } from '@/shared/services/dashboard-service';
 import { withBasePath } from '@/shared/utils/base-path';
+import SalesTargetsPanel from './SalesTargetsPanel.vue';
 
 const { can } = useMe();
 const editable = computed(() => can('company.settings', 'update'));
+const activeTab = ref<'general' | 'targets'>(new URLSearchParams(window.location.search).get('tab') === 'targets' ? 'targets' : 'general');
 const queryClient = useQueryClient();
 const settings = useQuery({ queryKey: ['company-settings'], queryFn: getCompanySettingsApi });
 const form = reactive({
@@ -110,7 +112,9 @@ async function removeLogo() {
 </script>
 
 <template>
-  <a-form :model="form" layout="vertical" :disabled="!editable" @finish="save">
+  <a-tabs v-model:active-key="activeTab">
+    <a-tab-pane key="general" tab="基本參數與抬頭">
+      <a-form :model="form" layout="vertical" :disabled="!editable" @finish="save">
     <a-space direction="vertical" :size="16" style="width: 100%">
       <a-card :bordered="false" title="報價單抬頭" :loading="settings.isLoading.value">
         <a-row :gutter="24">
@@ -196,6 +200,11 @@ async function removeLogo() {
       <a-button v-if="editable" type="primary" html-type="submit" :loading="saving">儲存</a-button>
     </a-space>
   </a-form>
+    </a-tab-pane>
+    <a-tab-pane key="targets" tab="業績目標">
+      <SalesTargetsPanel :editable="editable" />
+    </a-tab-pane>
+  </a-tabs>
 </template>
 
 <style scoped>

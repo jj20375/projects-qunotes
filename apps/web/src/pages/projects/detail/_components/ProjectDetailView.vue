@@ -19,6 +19,7 @@ import ProjectShipmentsTab from './ProjectShipmentsTab.vue';
 import ProjectWarrantiesTab from './ProjectWarrantiesTab.vue';
 import ProjectInvoicesTab from './ProjectInvoicesTab.vue';
 import ProjectFollowUpsTab from './ProjectFollowUpsTab.vue';
+import ProjectProfitTab from './ProjectProfitTab.vue';
 import { followUpDue } from '@/shared/services/followup-service';
 import AttachmentList from '@/app/components/AttachmentList.vue';
 import { useMe } from '@/app/composables/use-me';
@@ -28,7 +29,7 @@ import { withBasePath } from '@/shared/utils/base-path';
 const projectId = new URLSearchParams(window.location.search).get('id') ?? '';
 // 總表的連結會帶 tab=followups，直接開到跟進紀錄頁籤。
 const requestedTab = ref(new URLSearchParams(window.location.search).get('tab') ?? 'members');
-const { can, me } = useMe();
+const { can, canOption, me } = useMe();
 // 網址的 tab 可能指向沒權限或不存在的頁籤；權限資料載入後會重新計算，所以用 computed 而不是在初始化時判斷一次。
 const tabVisible: Record<string, () => boolean> = {
   members: () => true,
@@ -38,6 +39,7 @@ const tabVisible: Record<string, () => boolean> = {
   orders: () => can('orders', 'read'),
   shipments: () => can('orders', 'read'),
   invoices: () => can('invoices', 'read'),
+  profit: () => can('projects', 'read') && canOption('quotes', 'view_cost'),
   warranties: () => can('warranties', 'read'),
   attachments: () => true,
 };
@@ -201,6 +203,9 @@ const roleLabel = computed(() => {
         </a-tab-pane>
         <a-tab-pane v-if="can('invoices', 'read')" key="invoices" tab="發票">
           <ProjectInvoicesTab :project="p" @changed="project.refetch()" />
+        </a-tab-pane>
+        <a-tab-pane v-if="canOption('quotes', 'view_cost')" key="profit" tab="成本與損益">
+          <ProjectProfitTab :project="p" />
         </a-tab-pane>
         <a-tab-pane v-if="can('warranties', 'read')" key="warranties" tab="保固單">
           <ProjectWarrantiesTab :project="p" @changed="project.refetch()" />

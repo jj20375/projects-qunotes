@@ -182,7 +182,8 @@ public sealed class QuotesController(QuoteService service, QuoteDocumentService 
 /// <param name="db">資料庫上下文實體。</param>
 /// <param name="quotes">報價核心領域服務實體。</param>
 /// <param name="logos">公司 Logo 快取服務實體。</param>
-public sealed class QuoteDocumentService(QuoteDbContext db, QuoteService quotes, CompanyLogoService logos)
+/// <param name="audit">稽核紀錄服務實體。</param>
+public sealed class QuoteDocumentService(QuoteDbContext db, QuoteService quotes, CompanyLogoService logos, AuditService audit)
 {
     /// <summary>
     /// 產生報價單 PDF 二進位資料與建議檔名。
@@ -198,6 +199,9 @@ public sealed class QuoteDocumentService(QuoteDbContext db, QuoteService quotes,
         var company = await db.Companies.AsNoTracking().SingleAsync(value => value.Id == scope.CompanyId, cancellationToken);
         var logo = await logos.GetBytesAsync(company.LogoFileId, cancellationToken);
         var bytes = QuotePdf.Render(new QuotePdfCompany(company.Name, company.TaxId, company.Phone, company.Address, company.EnglishName, logo), context.Quote);
+        audit.Add(scope.CompanyId, scope.UserId, "quote", context.Quote.Id, "export_pdf",
+            after: new { context.Quote.QuoteNo, context.Quote.RevisionNo });
+        await db.SaveChangesAsync(cancellationToken);
         return (bytes, $"{FileStem(context.Quote)}.pdf");
     }
 
@@ -213,7 +217,11 @@ public sealed class QuoteDocumentService(QuoteDbContext db, QuoteService quotes,
         var context = await quotes.LoadAsync(scope, quoteId, track: false, cancellationToken);
         if (context is null) return null;
         var companyName = await db.Companies.AsNoTracking().Where(value => value.Id == scope.CompanyId).Select(value => value.Name).SingleAsync(cancellationToken);
-        return (QuoteExcel.Write(companyName, context.Quote, scope.HasOption("quotes", "view_cost")), $"{FileStem(context.Quote)}.xlsx");
+        var bytes = QuoteExcel.Write(companyName, context.Quote, scope.HasOption("quotes", "view_cost"));
+        audit.Add(scope.CompanyId, scope.UserId, "quote", context.Quote.Id, "export_excel",
+            after: new { context.Quote.QuoteNo, context.Quote.RevisionNo, includeCost = scope.HasOption("quotes", "view_cost") });
+        await db.SaveChangesAsync(cancellationToken);
+        return (bytes, $"{FileStem(context.Quote)}.xlsx");
     }
 
     /// <summary>

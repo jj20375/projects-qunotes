@@ -57,6 +57,7 @@ public static class PermissionCatalog
         new("company.users", "帳號與成員", "company", "company.manager", "/admin/users", [("assign_role", "指派角色"), ("assign_permission", "設定個人權限"), ("reset_password", "重設密碼")]),
         new("company.roles", "角色權限", "company", "company.manager", "/admin/roles", []),
         new("company.settings", "公司參數", "company", "company.manager", "/admin/settings", [("numbering", "單號規則"), ("quote_template", "報價範本")]),
+        new("company.audit_logs", "稽核日誌", "company", "company.manager", "/admin/audit-logs", []),
     ];
 
     /// <summary>可授予的資源（排除純群組節點）。</summary>

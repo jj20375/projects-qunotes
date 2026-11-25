@@ -11,6 +11,41 @@ import { putToFileServer, type UploadSession } from '@/shared/services/document-
 export type DashboardMetric = 'accepted' | 'orders' | 'invoiced';
 type Money = number | null;
 
+/** 應收帳款帳齡區間代碼（5 區間加總逾期篩選）。 */
+export type AgingBucketKey = 'current' | 'd1_30' | 'd31_60' | 'd61_90' | 'd90_plus';
+/** 應收帳款帳齡篩選條件。 */
+export type AgingFilterKey = AgingBucketKey | 'overdue';
+
+/** 單一帳齡區間統計。 */
+export interface DashboardAgingBucket {
+  key: AgingBucketKey;
+  label: string;
+  count: number;
+  amount: Money;
+}
+
+/** 逾期應收高風險客戶摘要。 */
+export interface DashboardOverdueClient {
+  clientId: string;
+  clientName: string;
+  overdueCount: number;
+  overdueAmount: Money;
+  maxOverdueDays: number;
+}
+
+/** 業績目標達成進度摘要。 */
+export interface DashboardTargetSummary {
+  scopeType: 'company' | 'department' | 'user';
+  scopeLabel: string;
+  annualTarget: Money;
+  annualRate: number;
+  annualGap: Money;
+  quarterTargets: Money[];
+  currentQuarterTarget: Money;
+  currentQuarterRate: number | null;
+  projectedRate: number | null;
+}
+
 /**
  * 戰情儀表板彙整數據
  */
@@ -35,6 +70,10 @@ export interface DashboardSummary {
   quarters: { thisYear: Money[]; lastYear: Money[] };
   /** KPI 指標彙總 */
   kpi: { yearTotal: Money; yearToDate: Money; lastYearToDate: Money; growthRate: number | null; currentQuarter: Money; currentQuarterNo: number | null; currentMonth: Money };
+  /** 業績目標達成率（未設定目標時為 null） */
+  target: DashboardTargetSummary | null;
+  /** 待核准報價件數（不具核准權限時為 null） */
+  pendingApprovalsCount: number | null;
   /** 各衡量口徑之全年度總計 */
   totals: Record<DashboardMetric, Money>;
   /** 專案漏斗分析與贏率統計 */
@@ -43,12 +82,14 @@ export interface DashboardSummary {
   ranking: { ownerUserId: string; name: string; amount: Money; count: number }[] | null;
   /** 即將到期保固提醒 */
   expiringWarranties: { count: number } | null;
-  /** 應收未收與逾期發票提醒 */
+  /** 應收未收、帳齡分布與逾期高風險客戶 */
   receivables: {
     count: number;
     overdueCount: number;
     outstanding: Money;
     overdue: Money;
+    aging: DashboardAgingBucket[];
+    topOverdueClients: DashboardOverdueClient[];
   } | null;
 }
 
@@ -69,10 +110,33 @@ export interface DashboardReceivable {
   dueDate: string | null;
   outstanding: Money;
   isOverdue: boolean;
+  overdueDays: number;
+  agingBucket: AgingBucketKey;
   projectId: string;
   projectNo: string;
   projectName: string;
   clientName: string;
+}
+
+/** 待核准報價清單的一列 */
+export interface DashboardPendingApproval {
+  id: string;
+  quoteNo: string;
+  revisionNo: number;
+  title: string | null;
+  clientName: string;
+  currency: string;
+  netAmount: number;
+  discountAmount: number;
+  total: number;
+  grossMargin: Money;
+  grossMarginRate: number | null;
+  hasBelowCostItem: boolean;
+  submittedByName: string | null;
+  submittedAt: string | null;
+  projectId: string;
+  projectNo: string;
+  projectName: string;
 }
 
 /** 即將到期保固清單的一列 */
@@ -91,6 +155,7 @@ export interface DashboardWarranty {
 export type DashboardListQuery = {
   departmentId?: string;
   ownerUserId?: string;
+  keyword?: string;
   page: number;
   pageSize: number;
 };
@@ -102,14 +167,29 @@ interface DashboardPage<T> {
   items: T[];
 }
 
+/** 待核准報價分頁回應（含操作者是否具成本檢視權）。 */
+export interface DashboardPendingApprovalsPage extends DashboardPage<DashboardPendingApproval> {
+  canViewCost: boolean;
+}
+
 /**
  * 取得應收帳款（已開立且未收齊的發票）分頁清單
  *
- * @param query 部門、負責業務篩選與分頁
+ * @param query 部門、負責業務篩選、帳齡區間與分頁
  * @returns 傳回 { total, page, pageSize, items }
  */
-export function listDashboardReceivablesApi(query: DashboardListQuery): Promise<DashboardPage<DashboardReceivable>> {
+export function listDashboardReceivablesApi(query: DashboardListQuery & { agingBucket?: AgingFilterKey }): Promise<DashboardPage<DashboardReceivable>> {
   return apiRequest<DashboardPage<DashboardReceivable>>('/api/dashboard/receivables', { query });
+}
+
+/**
+ * 取得待核准報價單分頁清單（老闆首頁快捷工作台）
+ *
+ * @param query 部門、負責業務篩選與分頁
+ * @returns 傳回待核准報價分頁物件
+ */
+export function listDashboardPendingApprovalsApi(query: DashboardListQuery): Promise<DashboardPendingApprovalsPage> {
+  return apiRequest<DashboardPendingApprovalsPage>('/api/dashboard/pending-approvals', { query });
 }
 
 /**
@@ -120,6 +200,182 @@ export function listDashboardReceivablesApi(query: DashboardListQuery): Promise<
  */
 export function listDashboardExpiringWarrantiesApi(query: DashboardListQuery): Promise<DashboardPage<DashboardWarranty>> {
   return apiRequest<DashboardPage<DashboardWarranty>>('/api/dashboard/expiring-warranties', { query });
+}
+
+/** 單一業績目標季度金額 */
+export interface SalesTargetQuarters {
+  q1: number;
+  q2: number;
+  q3: number;
+  q4: number;
+  annual: number;
+}
+
+/** 部門業績目標列 */
+export interface DepartmentSalesTargetRow extends SalesTargetQuarters {
+  targetId: string;
+  parentId: string | null;
+  name: string;
+}
+
+/** 個人業務業績目標列 */
+export interface UserSalesTargetRow extends SalesTargetQuarters {
+  targetId: string;
+  name: string;
+  account: string;
+  departmentName: string | null;
+}
+
+/** 年度業績目標查詢結果 */
+export interface SalesTargetsResponse {
+  fiscalYear: number;
+  fiscalYearStartMonth: number;
+  metric: DashboardMetric;
+  company: SalesTargetQuarters;
+  departments: DepartmentSalesTargetRow[];
+  users: UserSalesTargetRow[];
+}
+
+/** 儲存單筆業績目標輸入 */
+export interface SalesTargetRowInput {
+  scopeType: 'company' | 'department' | 'user';
+  targetId?: string | null;
+  q1: number;
+  q2: number;
+  q3: number;
+  q4: number;
+}
+
+/**
+ * 取得指定年度與衡量口徑的全公司、部門與業務業績目標設定。
+ *
+ * @param query 年度與衡量口徑
+ * @returns 業績目標完整設定資料
+ */
+export function getSalesTargetsApi(query: { year?: number; metric: DashboardMetric }): Promise<SalesTargetsResponse> {
+  return apiRequest<SalesTargetsResponse>('/api/admin/sales-targets', { query });
+}
+
+/**
+ * 批次儲存指定年度與衡量口徑的業績目標設定。
+ *
+ * @param body 年度、口徑與各層級四季目標清單
+ * @returns Promise<void>
+ */
+export function saveSalesTargetsApi(body: { fiscalYear: number; metric: DashboardMetric; items: SalesTargetRowInput[] }): Promise<void> {
+  return apiRequest('/api/admin/sales-targets', { method: 'PUT', body });
+}
+
+/** 部門／個人業績目標達成總覽檢視維度 */
+export type TargetPerformanceDimension = 'department' | 'user';
+
+/** 單筆部門或個人業績目標達成列 */
+export interface TargetPerformanceRow {
+  /** 部門 ID 或使用者 ID */
+  targetId: string;
+  /** 部門名稱或業務顯示姓名 */
+  name: string;
+  /** 個人帳號（依部門時為 null） */
+  account: string | null;
+  /** 所屬部門名稱（依部門時為 null） */
+  departmentName: string | null;
+  /** 年度目標（無檢視金額權限或未設目標時為 null） */
+  annualTarget: number | null;
+  /** 年度實績（無檢視金額權限時為 null） */
+  annualActual: number | null;
+  /** 年度達成率（%）；未設目標為 null */
+  annualRate: number | null;
+  /** 尚差金額；未設目標或無金額權限為 null */
+  annualGap: number | null;
+  /** 本季目標 */
+  currentQuarterTarget: number | null;
+  /** 本季實績 */
+  currentQuarterActual: number | null;
+  /** 本季達成率（%） */
+  currentQuarterRate: number | null;
+  /** 預估年底達成率（%） */
+  projectedRate: number | null;
+  /** 符合口徑之成交／接單／開票筆數 */
+  count: number;
+}
+
+/** 部門或個人業績目標達成總覽分頁回應 */
+export interface TargetPerformanceResponse {
+  dimension: TargetPerformanceDimension;
+  fiscalYear: number;
+  metric: DashboardMetric;
+  isCurrentYear: boolean;
+  currentQuarterNo: number | null;
+  canViewAmount: boolean;
+  total: number;
+  withTargetCount: number;
+  achievedCount: number;
+  page: number;
+  pageSize: number;
+  items: TargetPerformanceRow[];
+}
+
+/**
+ * 查詢部門或個人業務之年度／本季業績目標達成總覽（支援後端搜尋、排序與分頁）。
+ *
+ * @param query 年度、口徑、維度、部門／業務篩選、關鍵字、排序與分頁條件
+ * @returns 目標達成總覽分頁回應
+ */
+export function listDashboardTargetPerformanceApi(query: {
+  year?: number;
+  metric?: DashboardMetric;
+  departmentId?: string;
+  ownerUserId?: string;
+  dimension: TargetPerformanceDimension;
+  keyword?: string;
+  sort?: string | null;
+  desc?: boolean;
+  page?: number;
+  pageSize?: number;
+}): Promise<TargetPerformanceResponse> {
+  return apiRequest<TargetPerformanceResponse>('/api/dashboard/target-performance', {
+    query: {
+      year: query.year,
+      metric: query.metric,
+      departmentId: query.departmentId,
+      ownerUserId: query.ownerUserId,
+      dimension: query.dimension,
+      keyword: query.keyword?.trim() || undefined,
+      sort: query.sort || undefined,
+      desc: query.desc,
+      page: query.page,
+      pageSize: query.pageSize,
+    },
+  });
+}
+
+/**
+ * 獨立取得案件狀態統計（供首頁「案件狀態」卡片局部篩選部門／業務）。
+ *
+ * @param query 年度、部門與負責業務篩選
+ * @returns 案件各狀態件數與成交統計
+ */
+export function getDashboardProjectStatusApi(query: {
+  year?: number;
+  departmentId?: string;
+  ownerUserId?: string;
+}): Promise<DashboardSummary['projects']> {
+  return apiRequest<DashboardSummary['projects']>('/api/dashboard/project-status', { query });
+}
+
+/**
+ * 獨立取得業務業績排行（供首頁「業務排行」卡片局部篩選部門／業務）。
+ *
+ * @param query 年度、衡量口徑、部門與負責業務篩選
+ * @returns 業務排行清單
+ */
+export function getDashboardRankingApi(query: {
+  year?: number;
+  metric?: DashboardMetric;
+  departmentId?: string;
+  ownerUserId?: string;
+}): Promise<{ items: NonNullable<DashboardSummary['ranking']> }> {
+  return apiRequest<{ items: NonNullable<DashboardSummary['ranking']> }>('/api/dashboard/ranking', { query });
 }
 
 /**

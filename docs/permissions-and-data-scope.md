@@ -79,6 +79,7 @@
 | company | `company.users` | `/admin/users` | `assign_role`：指派角色、`assign_permission`：設定個人權限、`reset_password`：重設密碼 |
 | company | `company.roles` | `/admin/roles` | — |
 | company | `company.settings` | `/admin/settings` | `numbering`：單號規則、`quote_template`：報價範本 |
+| company | `company.audit_logs` | `/admin/audit-logs` | —（預設僅授予 `company-admin`，查詢時強制限定本公司 `CompanyId`） |
 | company | `clients` | `/clients` | `import`：匯入、`export`：匯出 |
 | company | `products` | `/products` | `import`：匯入 |
 | company | `projects` | `/projects` | `assign_member`：指定成員、`close`：結案、`export`：匯出 |

@@ -27,6 +27,7 @@ const views: Record<RouteKey, () => Promise<{ default: Component }>> = {
   'quote-edit': () => import('@/pages/quotes/edit/_components/QuoteEditorView.vue'),
   products: () => import('@/pages/products/_components/ProductsView.vue'),
   settings: () => import('@/pages/admin/settings/_components/CompanySettingsView.vue'),
+  'audit-logs': () => import('@/pages/admin/audit-logs/_components/AuditLogsView.vue'),
 };
 
 const View = defineAsyncComponent(views[props.routeKey]);

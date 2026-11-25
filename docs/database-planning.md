@@ -187,6 +187,24 @@ erDiagram
 | `office_rooms` | 部門辦公室設定（目前只有主題）；unique(`CompanyId`,`DepartmentId`)；管理員第一次設定主題時建立，沒有資料列時主題視為 `wood` |
 | `office_profiles` | 成員的角色外觀、手動狀態、狀態文字與最後在線時間；unique(`MembershipId`)；`Status` CHECK 限五種值。走動、表情、聊天、上線狀態本身只存在 API 記憶體，不寫資料庫 |
 
+### 4.8 業績目標
+
+| 資料表 | 用途與主要約束 |
+|---|---|
+| `sales_targets` | 公司、部門與個人業務的年度／季度業績目標（Q1～Q4 未稅金額）；unique(`CompanyId`,`FiscalYear`,`Metric`,`ScopeType`,`TargetId`)，全公司層級 `TargetId` 固定為 `Guid.Empty`；`Metric` 限 `accepted`／`orders`／`invoiced`，`ScopeType` 限 `company`／`department`／`user` |
+
+### 4.9 專案實際成本支出
+
+| 資料表 | 用途與主要約束 |
+|---|---|
+| `project_expenses` | 專案實際支出／成本紀錄（材料採購、外包施工、差旅交通、其他成本），實作 `ICompanyOwned` 與 `ISoftDelete`；`Category` CHECK 限四種值，索引(`CompanyId`,`ProjectId`,`IsDeleted`,`ExpenseDate`) 供專案損益彙總與分頁清單使用 |
+
+### 4.10 客戶免登入報價分享與線上簽回
+
+| 資料表 | 用途與主要約束 |
+|---|---|
+| `quote_share_links` | 報價單對外分享連結與線上簽回存證；資料庫只存 `TokenHash`（SHA-256 唯一索引）與加鹽的 `PinHash`，記錄檢視次數、簽核人、來源 IP 與手寫簽名 PNG Data URL；`RespondedAction` 限 `accepted`／`rejected` |
+
 ## 5. Dashboard 查詢依據
 
 | 指標 | 來源 | 時間欄位 |

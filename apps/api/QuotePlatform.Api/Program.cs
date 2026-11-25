@@ -56,6 +56,10 @@ if (args.SequenceEqual(["--self-test"]))
     PresenceTracker.AssertExamples();
     QuoteSeeder.AssertExistingRoleDefaults();
     FollowUpRules.AssertExamples();
+    DashboardRules.AssertExamples();
+    ProjectProfitRules.AssertExamples();
+    AuditLogRules.AssertExamples();
+    QuoteShareRules.AssertExamples();
     Console.WriteLine("self-test passed");
     return;
 }
@@ -119,9 +123,11 @@ builder.Services.AddScoped<ProjectAccessService>();
 builder.Services.AddScoped<ClientAccessService>();
 builder.Services.AddScoped<ClientService>();
 builder.Services.AddScoped<ProjectService>();
+builder.Services.AddScoped<ProjectExpenseService>();
 builder.Services.AddScoped<ClientTransferService>();
 builder.Services.AddScoped<ProductService>();
 builder.Services.AddScoped<QuoteService>();
+builder.Services.AddScoped<QuoteShareService>();
 builder.Services.AddScoped<QuoteDocumentService>();
 builder.Services.AddScoped<QuoteImportService>();
 builder.Services.AddSingleton<IQuoteRecognizer, ClaudeQuoteRecognizer>();

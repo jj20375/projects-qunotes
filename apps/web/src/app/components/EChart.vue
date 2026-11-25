@@ -15,6 +15,7 @@ import type { EChartsCoreOption } from 'echarts/core';
 echarts.use([BarChart, LineChart, GridComponent, LegendComponent, TooltipComponent, SVGRenderer]);
 
 const props = defineProps<{ option: EChartsCoreOption; height?: number; label: string }>();
+const emit = defineEmits<{ select: [payload: { name: string; dataIndex: number }] }>();
 const root = ref<HTMLDivElement>();
 let chart: echarts.ECharts | undefined;
 let observer: ResizeObserver | undefined;
@@ -22,6 +23,9 @@ let observer: ResizeObserver | undefined;
 onMounted(() => {
   chart = echarts.init(root.value!, undefined, { renderer: 'svg' });
   chart.setOption(props.option);
+  chart.on('click', (params) => {
+    if (typeof params.dataIndex === 'number') emit('select', { name: String(params.name ?? ''), dataIndex: params.dataIndex });
+  });
   observer = new ResizeObserver(() => chart?.resize());
   observer.observe(root.value!);
 });
