@@ -60,6 +60,7 @@ if (args.SequenceEqual(["--self-test"]))
     ProjectProfitRules.AssertExamples();
     AuditLogRules.AssertExamples();
     QuoteShareRules.AssertExamples();
+    ExcelArchiveGuard.AssertExamples();
     Console.WriteLine("self-test passed");
     return;
 }
@@ -75,10 +76,13 @@ builder.Configuration.AddEnvironmentVariables();
 builder.Services.Configure<AiOptions>(builder.Configuration.GetSection("Ai"));
 builder.Services.AddSingleton<AiSettings>();
 
-if (Encoding.UTF8.GetByteCount(quoteOptions.JwtKey) < 32) throw new InvalidOperationException("Quote__JwtKey 未設定或長度不足 32 bytes。");
+if (Encoding.UTF8.GetByteCount(quoteOptions.JwtKey) < 32 || quoteOptions.JwtKey.Contains("change-me", StringComparison.OrdinalIgnoreCase))
+    throw new InvalidOperationException("Quote__JwtKey 未設定、長度不足 32 bytes，或仍為預設範例字串（change-me）。");
 // 檔案 token 與 file-server 共用；缺少時附件功能整個無法使用，因此啟動即失敗而不是等到上傳才發現。
-if (Encoding.UTF8.GetByteCount(quoteOptions.FileTokenKey) < 32) throw new InvalidOperationException("Quote__FileTokenKey 未設定或長度不足 32 bytes（需與 file-server 的 FILE_TOKEN_KEY 相同）。");
-if (quoteOptions.FileCallbackSecret.Length < 16) throw new InvalidOperationException("Quote__FileCallbackSecret 未設定或少於 16 字元（需與 file-server 的 FILE_CALLBACK_SECRET 相同）。");
+if (Encoding.UTF8.GetByteCount(quoteOptions.FileTokenKey) < 32 || quoteOptions.FileTokenKey.Contains("change-me", StringComparison.OrdinalIgnoreCase))
+    throw new InvalidOperationException("Quote__FileTokenKey 未設定、長度不足 32 bytes，或仍為預設範例字串（需與 file-server 的 FILE_TOKEN_KEY 相同）。");
+if (quoteOptions.FileCallbackSecret.Length < 16 || quoteOptions.FileCallbackSecret.Contains("change-me", StringComparison.OrdinalIgnoreCase))
+    throw new InvalidOperationException("Quote__FileCallbackSecret 未設定、少於 16 字元，或仍為預設範例字串（需與 file-server 的 FILE_CALLBACK_SECRET 相同）。");
 // 前綴會原樣寫進 Set-Cookie 的 Path；含分號、空白等字元時瀏覽器會整個忽略 cookie，表現成「登入後一換頁就被登出」，很難從症狀查回來。
 var publicBasePath = quoteOptions.PublicBasePath.Trim().Trim('/');
 if (publicBasePath.Length > 0 && !System.Text.RegularExpressions.Regex.IsMatch(publicBasePath, "^[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*$"))

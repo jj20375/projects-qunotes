@@ -171,7 +171,7 @@ public sealed partial class ClientTransferService(QuoteDbContext db, ClientAcces
     {
         using var buffer = new MemoryStream();
         stream.CopyTo(buffer);
-        buffer.Position = 0;
+        ExcelArchiveGuard.EnsureSafeXlsx(buffer);
         using var workbook = new XLWorkbook(buffer);
         var sheet = workbook.Worksheets.First();
         var lastColumn = sheet.LastColumnUsed()?.ColumnNumber() ?? 0;

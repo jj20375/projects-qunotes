@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using QuotePlatform.Api.Infrastructure;
 using QuotePlatform.Api.Modules.Common;
+using QuotePlatform.Api.Modules.Office;
 
 namespace QuotePlatform.Api.Modules.Quotes;
 
@@ -30,8 +31,9 @@ public sealed record MappingProfileInput(string? Name, string? SheetName, int? H
 /// </summary>
 /// <param name="service">報價匯入解析業務服務實體。</param>
 /// <param name="ocr">報價 OCR 圖文辨識服務實體。</param>
+/// <param name="rateGate">滑動時間窗限流器（防止短時間大量呼叫外部 AI 模型耗盡額度）。</param>
 [Route("api")]
-public sealed class QuoteImportController(QuoteImportService service, QuoteOcrService ocr) : ScopedControllerBase
+public sealed class QuoteImportController(QuoteImportService service, QuoteOcrService ocr, RateGate rateGate) : ScopedControllerBase
 {
     private const long MaxFileBytes = 10 * 1024 * 1024;
 
@@ -51,9 +53,20 @@ public sealed class QuoteImportController(QuoteImportService service, QuoteOcrSe
         if (!TryCompany("quotes", "create", out var scope, option)) return Forbidden();
         if (file is null || file.Length == 0) return BadRequest(new { message = "請選擇檔案。" });
         if (file.Length > MaxFileBytes) return BadRequest(new { message = "檔案不可超過 10 MB。" });
-        await using var stream = file.OpenReadStream();
-        if (kind == ImportKinds.Ocr) return ToResult(await service.UploadOcrAsync(scope, stream, file.FileName, cancellationToken));
+        if (kind == ImportKinds.Ocr)
+        {
+            if (!rateGate.TryPass($"ocr:user:{scope.UserId}", 6, TimeSpan.FromMinutes(1))
+                || !rateGate.TryPass($"ocr:company:{scope.CompanyId}", 60, TimeSpan.FromHours(1)))
+            {
+                return StatusCode(StatusCodes.Status429TooManyRequests, new { message = "圖像識別請求過於頻繁，請稍候再試。" });
+            }
+            await using var ocrStream = file.OpenReadStream();
+            return ToResult(await service.UploadOcrAsync(scope, ocrStream, file.FileName, cancellationToken));
+        }
+        if (!rateGate.TryPass($"excel-import:user:{scope.UserId}", 20, TimeSpan.FromMinutes(1)))
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { message = "匯入操作過於頻繁，請稍候再試。" });
         if (!file.FileName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase)) return BadRequest(new { message = "只支援 .xlsx；舊版 .xls 請先用 Excel 另存為 .xlsx。" });
+        await using var stream = file.OpenReadStream();
         return ToResult(await service.UploadAsync(scope, stream, file.FileName, kind ?? ImportKinds.ExcelTemplate, mappingProfileId, cancellationToken));
     }
 

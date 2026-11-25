@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using QuotePlatform.Api.Infrastructure;
 using QuotePlatform.Api.Modules.Common;
+using QuotePlatform.Api.Modules.Office;
 
 namespace QuotePlatform.Api.Modules.Identity;
 
@@ -12,15 +13,16 @@ namespace QuotePlatform.Api.Modules.Identity;
 /// </summary>
 /// <param name="identity">身分驗證核心服務實體。</param>
 /// <param name="captcha">圖形驗證碼服務實體。</param>
+/// <param name="rateGate">滑動時間窗限流器。</param>
 /// <param name="options">系統全域組態選項。</param>
 [Route("api/auth")]
-public sealed class AuthController(IdentityService identity, LoginCaptchaService captcha, IOptions<QuoteOptions> options) : ScopedControllerBase
+public sealed class AuthController(IdentityService identity, LoginCaptchaService captcha, RateGate rateGate, IOptions<QuoteOptions> options) : ScopedControllerBase
 {
     /// <summary>Refresh token cookie 名稱；Path 限縮在（部署前綴）/api/auth，其他業務 API 請求不攜帶。</summary>
     public const string RefreshCookieName = "qp_rt";
 
     /// <summary>
-    /// 取得圖形驗證碼狀態與圖片資料（匿名存取）。
+    /// 取得圖形驗證碼狀態與圖片資料（匿名存取，具來源 IP 與全域產生頻率保護）。
     /// </summary>
     /// <returns>傳回是否啟用驗證碼與圖片 Base64 資料。</returns>
     [AllowAnonymous]
@@ -28,6 +30,11 @@ public sealed class AuthController(IdentityService identity, LoginCaptchaService
     public IActionResult GetCaptcha()
     {
         if (!identity.CaptchaEnabled) return Ok(new { enabled = false });
+        if (!rateGate.TryPass($"captcha:ip:{ClientIp}", 30, TimeSpan.FromMinutes(1))
+            || !rateGate.TryPass("captcha:global", 600, TimeSpan.FromMinutes(1)))
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { message = "驗證碼請求過於頻繁，請稍候再試。" });
+        }
         var (captchaId, image) = captcha.Generate();
         return Ok(new { enabled = true, captchaId, image });
     }

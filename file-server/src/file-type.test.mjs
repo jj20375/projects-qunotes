@@ -28,4 +28,5 @@ test('token 簽章與 API 相同格式：base64(JSON).hex(HMAC-SHA256)', () => {
   assert.equal(verifyToken(token, key)?.fileId, 'x');
   assert.equal(verifyToken(token, 'w'.repeat(32)), null);
   assert.equal(verifyToken(`${body}.00`, key), null);
+  assert.equal(verifyToken(`${body}.${'中'.repeat(64)}`, key), null, '64 個多位元組字元應回 null 而非拋出例外');
 });

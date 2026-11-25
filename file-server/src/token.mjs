@@ -26,11 +26,13 @@ export function verifyToken(token, secret) {
   const [body, signature] = String(token || '').split('.');
   if (!body || !signature) return null;
   
+  if (!/^[0-9a-f]{64}$/i.test(signature)) return null;
+
   /** 使用指定的金鑰重新計算 HMAC 簽章 */
   const expected = createHmac('sha256', secret).update(body).digest('hex');
-  
+
   /** 採用防時序攻擊的安全比對 */
-  if (expected.length !== signature.length || !timingSafeEqual(Buffer.from(expected), Buffer.from(signature))) return null;
+  if (!timingSafeEqual(Buffer.from(expected, 'utf8'), Buffer.from(signature.toLowerCase(), 'utf8'))) return null;
   
   try {
     const payload = JSON.parse(Buffer.from(body, 'base64').toString('utf8'));

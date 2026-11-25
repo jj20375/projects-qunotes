@@ -254,6 +254,7 @@ public static partial class QuoteExcel
 
     public static ParsedQuote Parse(Stream stream, MappingProfileSpec? profile)
     {
+        ExcelArchiveGuard.EnsureSafeXlsx(stream);
         using var workbook = new XLWorkbook(stream);
         var sheet = profile?.SheetName is { Length: > 0 } name
             ? workbook.Worksheets.FirstOrDefault(value => value.Name == name) ?? throw new InvalidDataException($"找不到工作表「{name}」。")

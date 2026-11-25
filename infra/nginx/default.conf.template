@@ -20,8 +20,16 @@ map "$from_trusted_proxy:$http_x_forwarded_proto" $forwarded_proto {
 server {
     listen 80;
     server_name _;
+    server_tokens off;
     root /usr/share/nginx/html;
     client_max_body_size 20m;
+
+    # 全站資安回應標頭：防止 /q?t=<token> 透過 Referer 外洩、防點擊劫持，並限制外部腳本與連線來源。
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+    add_header Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:;" always;
     # 掛在子路徑下時，前置代理（IIS）已經剝掉前綴；nginx 自己產生的轉址若寫成絕對網址，
     # 會帶著容器內的 host:port 而且少了前綴。改成相對路徑，至少不會把使用者帶到別的主機。
     absolute_redirect off;
@@ -50,6 +58,9 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        # 由 file-server 自行附加檔案預覽專用的嚴格 CSP（含 PDF object-src 'self'），避免與 HTML 的 CSP 重複疊加。
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
     }
 
     # 圖像識別匯入會等 Claude 回應（API 端最多 150 秒、重試 1 次），預設 60 秒會先逾時。
@@ -89,6 +100,7 @@ server {
     }
 
     location /_astro/ {
-        add_header Cache-Control "public, max-age=31536000, immutable";
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        add_header X-Content-Type-Options "nosniff" always;
     }
 }

@@ -30,8 +30,12 @@ const tokenKey = process.env.FILE_TOKEN_KEY;
 const callbackSecret = process.env.FILE_CALLBACK_SECRET;
 const callbackUrl = process.env.FILE_CALLBACK_URL || 'http://127.0.0.1:5280/api/internal/files';
 
-if (!tokenKey || tokenKey.length < 32) throw new Error('FILE_TOKEN_KEY 未設定或少於 32 字元。');
-if (!callbackSecret || callbackSecret.length < 16) throw new Error('FILE_CALLBACK_SECRET 未設定或少於 16 字元。');
+if (!tokenKey || tokenKey.length < 32 || /change-me/i.test(tokenKey)) {
+  throw new Error('FILE_TOKEN_KEY 未設定、少於 32 字元，或仍為預設範例字串（change-me）。');
+}
+if (!callbackSecret || callbackSecret.length < 16 || /change-me/i.test(callbackSecret)) {
+  throw new Error('FILE_CALLBACK_SECRET 未設定、少於 16 字元，或仍為預設範例字串（change-me）。');
+}
 
 const storage = createStorage({
   driver: process.env.STORAGE_DRIVER || 'filesystem',
@@ -140,6 +144,9 @@ async function handleDownload(request, response, token) {
     'accept-ranges': 'bytes',
     'cache-control': 'private, no-store',
     'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
+    // 禁止同源預覽檔案執行任何腳本，同時保留瀏覽器內建 PDF 檢視器所需的 object-src 'self'。
+    'content-security-policy': "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; object-src 'self'; frame-ancestors 'none'",
     ...(range ? { 'content-range': range.contentRange } : {}),
   });
   await pipeline(object.stream(range ? { start: range.start, end: range.end } : undefined), response);
