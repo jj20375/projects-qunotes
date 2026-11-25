@@ -167,15 +167,15 @@ public sealed class OfficeHub(PresenceTracker tracker, RateGate gate, OfficeServ
         if (tracker.SetStatus(me.MembershipId, status, statusText) is { } changed) await Clients.Group(OfficeGroups.Company(me.CompanyId)).PresenceChanged(changed.Entry, null);
     }
 
-    /// <summary>更換角色外觀並持久化到 office_profiles。</summary>
-    /// <param name="avatarKey">角色代碼，須在 <see cref="OfficeRules.Avatars"/> 內。</param>
+    /// <summary>更換角色外觀（含手持道具／武器與坐騎）並持久化到 office_profiles。</summary>
+    /// <param name="avatarKey">角色代碼，須通過 <see cref="OfficeRules.IsValidAvatar"/> 驗證。</param>
     /// <returns>儲存並廣播完成的工作。</returns>
     /// <exception cref="HubException">角色不正確或操作太頻繁。</exception>
     public async Task SetAvatar(string avatarKey)
     {
         var me = Me();
-        if (!OfficeRules.Avatars.Contains(avatarKey)) throw new HubException("角色不正確。");
-        Limit("avatar", 5, TimeSpan.FromSeconds(10));
+        if (!OfficeRules.IsValidAvatar(avatarKey)) throw new HubException("角色不正確。");
+        Limit("avatar", 20, TimeSpan.FromSeconds(10));
         service.UseCompany(me.CompanyId);
         await service.SaveAvatarAsync(me.MembershipId, avatarKey, Context.ConnectionAborted);
         if (tracker.SetAvatar(me.MembershipId, avatarKey) && tracker.OfficeOf(me.MembershipId) is { } office)

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * @component OfficeView
- * 部門虛擬辦公室：上方工具列（部門切換、狀態、表情、角色、主題），左側 Phaser 地圖，右側成員與聊天。
+ * 部門虛擬辦公室：上方工具列（部門切換、狀態、表情、角色、主題），左側 Three.js 3D 場景，右側成員與聊天。
  * 所有互動都經過全域 hub 連線（use-presence）；後端驗證後才廣播，這裡只送意圖並依事件更新畫面。
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue';
@@ -9,14 +9,20 @@ import { message } from 'ant-design-vue';
 import { useMe } from '@/app/composables/use-me';
 import { answerKnock, connectionState, onOfficeReconnected, setOfficeKnockHandler, waitForOfficeConnection } from '@/app/composables/use-presence';
 import {
+  formatAvatarKey,
   hubErrorMessage,
   listOfficeRoomsApi,
   officeConnection,
+  parseAvatarKey,
   updateRoomThemeApi,
   OFFICE_AVATARS,
+  OFFICE_AVATAR_MOUNTS,
+  OFFICE_AVATAR_PROPS,
   OFFICE_EMOTES,
   OFFICE_STATUS_LABELS,
   OFFICE_THEMES,
+  type AvatarMountKey,
+  type AvatarPropKey,
   type Facing,
   type OfficeChatMessage,
   type OfficeKnock,
@@ -26,7 +32,7 @@ import {
   type OfficeStatus,
   type PresenceEntry,
 } from '@/shared/services/office-service';
-import { AVATAR_COLORS } from './office-textures';
+import { AVATAR_COLORS } from './office-themes';
 import { chatRecipients, zoneCenter } from './office-grid';
 import type { OfficeScene } from './office-scene';
 import OfficeSidePanel from './OfficeSidePanel.vue';
@@ -68,6 +74,7 @@ const roomOptions = computed(() => {
 });
 
 const occupantList = computed(() => [...occupants.values()]);
+const myAvatar = computed(() => parseAvatarKey(occupants.get(meId)?.avatarKey ?? snapshot.value?.me.avatarKey ?? 'a1'));
 const recipients = computed(() => {
   const map = snapshot.value?.map;
   if (!map) return [];
@@ -105,9 +112,13 @@ onMounted(async () => {
   rooms.value = await listOfficeRoomsApi();
   const wanted = params.get('dept') ?? me.value!.scope.departmentId ?? rooms.value[0]?.departmentId;
   const { createOfficeGame } = await import('./office-scene');
-  const created = await createOfficeGame(canvasHost.value!, { step: onStep }, () => message.warning('部分素材載入失敗，已改用簡易圖案。'));
-  scene = created.scene;
-  game = created.game;
+  try {
+    const created = await createOfficeGame(canvasHost.value!, { step: onStep }, () => message.error('無法啟動 3D 畫面，請確認瀏覽器已開啟 WebGL 硬體加速。'));
+    scene = created.scene;
+    game = created.game;
+  } catch {
+    return;
+  }
   subscriptions.forEach(([name, handler]) => hub.on(name, handler));
   setOfficeKnockHandler(goToKnock);
   window.addEventListener('keydown', wakeScene);
@@ -212,7 +223,37 @@ function saveStatusText() {
 const sendChat = (text: string) => invoke('SendChat', text);
 const emote = (key: string) => void invoke('Emote', key);
 const goToSeat = () => void invoke('GoToSeat');
-const setAvatar = (key: string) => void invoke('SetAvatar', key);
+const resetCamera = () => scene?.resetCamera();
+
+let warnedLegacyAvatarApi = false;
+
+async function setAvatar(patch: { base?: string; prop?: AvatarPropKey; mount?: AvatarMountKey }) {
+  const previousKey = occupants.get(meId)?.avatarKey ?? snapshot.value?.me.avatarKey ?? 'a1';
+  const current = parseAvatarKey(previousKey);
+  const next = formatAvatarKey(patch.base ?? current.base, patch.prop ?? current.prop, patch.mount ?? current.mount);
+  if (next === previousKey) return;
+
+  // 先在本地立即更新，避免連續點選「道具＋坐騎」時後一次覆蓋前一次，也讓 3D 畫面零延遲反應。
+  updateOccupant(meId, { avatarKey: next });
+  scene?.setAvatar(meId, next);
+
+  try {
+    await hub.invoke('SetAvatar', next);
+  } catch (error) {
+    const reason = hubErrorMessage(error);
+    // 若後端尚未重啟仍跑舊版白名單（只接受 a1~a8），保留本機預覽並明確提示重啟後端 API。
+    if (reason === '角色不正確。' && next.includes(':')) {
+      if (!warnedLegacyAvatarApi) {
+        warnedLegacyAvatarApi = true;
+        message.warning('後端 API 尚未重啟，目前僅本機預覽道具與坐騎；重啟 API 後即可儲存並同步給同事。');
+      }
+      return;
+    }
+    updateOccupant(meId, { avatarKey: previousKey });
+    scene?.setAvatar(meId, previousKey);
+    message.warning(reason);
+  }
+}
 
 async function knock(membershipId: string) {
   if (await invoke('Knock', membershipId, null)) message.success('已敲門，等對方回應');
@@ -259,13 +300,49 @@ async function changeTheme(theme: string) {
         <a-button v-for="item in OFFICE_EMOTES" :key="item.key" size="small" @click="emote(item.key)">{{ item.icon }}</a-button>
       </a-space>
       <a-button @click="goToSeat">回到座位</a-button>
-      <a-popover trigger="click" title="選擇角色">
+      <a-button @click="resetCamera">重設視角</a-button>
+      <a-popover trigger="click" title="角色與裝備">
         <template #content>
-          <a-space wrap>
-            <a-button v-for="key in OFFICE_AVATARS" :key="key" shape="circle" :style="{ background: avatarColor(key) }" @click="setAvatar(key)" />
-          </a-space>
+          <div class="avatar-picker">
+            <div class="picker-label">外觀</div>
+            <a-space wrap :size="6">
+              <a-button
+                v-for="key in OFFICE_AVATARS"
+                :key="key"
+                shape="circle"
+                size="small"
+                :class="{ 'avatar-active': myAvatar.base === key }"
+                :style="{ background: avatarColor(key) }"
+                @click="setAvatar({ base: key })"
+              />
+            </a-space>
+            <div class="picker-label">手持道具／武器</div>
+            <a-space wrap :size="4">
+              <a-button
+                v-for="item in OFFICE_AVATAR_PROPS"
+                :key="item.key || 'none'"
+                size="small"
+                :type="myAvatar.prop === item.key ? 'primary' : 'default'"
+                @click="setAvatar({ prop: item.key })"
+              >
+                {{ item.icon }} {{ item.label }}
+              </a-button>
+            </a-space>
+            <div class="picker-label">坐騎</div>
+            <a-space wrap :size="4">
+              <a-button
+                v-for="item in OFFICE_AVATAR_MOUNTS"
+                :key="item.key || 'none'"
+                size="small"
+                :type="myAvatar.mount === item.key ? 'primary' : 'default'"
+                @click="setAvatar({ mount: item.key })"
+              >
+                {{ item.icon }} {{ item.label }}
+              </a-button>
+            </a-space>
+          </div>
         </template>
-        <a-button>角色</a-button>
+        <a-button>角色與裝備</a-button>
       </a-popover>
       <a-tooltip v-if="snapshot" :title="canEditTheme ? undefined : '只套用在你自己的畫面'">
         <a-select :value="snapshot.map.theme" :options="themeOptions" style="width: 130px" @change="(value: unknown) => { releaseFocus(); void changeTheme(String(value)); }" />
@@ -274,6 +351,7 @@ async function changeTheme(theme: string) {
     <a-alert v-if="connectionState === 'reconnecting' || connectionState === 'disconnected'" type="warning" show-icon banner message="連線中斷，重新連線中…" />
     <div v-show="!unavailableMessage" class="body">
       <div ref="canvasHost" class="canvas">
+        <div class="hint">左鍵點擊走動 · 拖曳平移 · 右鍵旋轉 · 滾輪縮放</div>
         <div v-if="replaced" class="overlay">
           <p>辦公室已在其他分頁開啟。</p>
           <a-button type="primary" @click="departmentId && join(departmentId)">在這裡繼續</a-button>
@@ -298,7 +376,11 @@ async function changeTheme(theme: string) {
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .body { display: flex; flex: 1; gap: 12px; min-height: 0; }
 .canvas { position: relative; flex: 1; min-width: 0; overflow: hidden; border-radius: 6px; background: #1b1f24; }
-.overlay { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: #fff; background: rgba(0, 0, 0, 0.6); }
+.hint { position: absolute; left: 10px; bottom: 8px; z-index: 1; padding: 3px 8px; border-radius: 4px; font-size: 11px; color: rgba(248, 250, 252, 0.85); background: rgba(15, 23, 42, 0.55); pointer-events: none; user-select: none; }
+.overlay { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: #fff; background: rgba(0, 0, 0, 0.6); }
+.avatar-picker { display: flex; flex-direction: column; gap: 8px; max-width: 280px; }
+.picker-label { font-size: 12px; font-weight: 600; color: #64748b; }
+.avatar-active { box-shadow: 0 0 0 2px #fff, 0 0 0 4px #1677ff; }
 @media (max-width: 960px) {
   .office { height: auto; }
   .body { flex-direction: column; }

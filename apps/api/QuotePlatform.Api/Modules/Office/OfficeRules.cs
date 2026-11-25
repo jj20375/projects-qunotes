@@ -11,8 +11,32 @@ public static class OfficeRules
     /// <summary>可送出的表情動作清單。</summary>
     public static readonly IReadOnlyList<string> Emotes = ["wave", "coffee", "thumbsup", "party", "question"];
 
-    /// <summary>可選的角色外觀清單；未自選時由 <see cref="DefaultAvatar"/> 依使用者 Id 固定指派。</summary>
+    /// <summary>可選的角色基礎外觀清單；未自選時由 <see cref="DefaultAvatar"/> 依使用者 Id 固定指派。</summary>
     public static readonly IReadOnlyList<string> Avatars = ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8"];
+
+    /// <summary>可選的手持道具／武器清單（空字串表示無裝備）。</summary>
+    public static readonly IReadOnlyList<string> AvatarProps = ["", "coffee", "laptop", "sword", "saber", "wand", "shield"];
+
+    /// <summary>可選的坐騎清單（空字串表示步行）。</summary>
+    public static readonly IReadOnlyList<string> AvatarMounts = ["", "chair", "skate", "hover", "cloud", "corgi", "dragon"];
+
+    /// <summary>
+    /// 驗證角色外觀鍵是否合法：支援純基礎外觀（如 <c>a1</c>）或含道具／坐騎的組合（如 <c>a1:sword:corgi</c>）。
+    /// 編碼結果最長 16 字元，直接沿用既有 <c>office_profiles.AvatarKey</c>（varchar(20)），不需變更資料表結構。
+    /// </summary>
+    /// <param name="avatarKey">前端傳入的角色外觀鍵。</param>
+    /// <returns>格式與白名單皆合法時為 <c>true</c>。</returns>
+    public static bool IsValidAvatar(string? avatarKey)
+    {
+        if (string.IsNullOrEmpty(avatarKey) || avatarKey.Length > 20) return false;
+        var parts = avatarKey.Split(':');
+        return parts.Length switch
+        {
+            1 => Avatars.Contains(parts[0]),
+            3 => Avatars.Contains(parts[0]) && AvatarProps.Contains(parts[1]) && AvatarMounts.Contains(parts[2]),
+            _ => false,
+        };
+    }
 
     /// <summary>地圖主題清單。</summary>
     public static readonly IReadOnlyList<string> Themes = ["wood", "carpet", "dark", "park", "space"];
@@ -124,6 +148,8 @@ public static class OfficeRules
 
         var avatar = DefaultAvatar(Id(7));
         Check(Avatars.Contains(avatar) && avatar == DefaultAvatar(Id(7)), "預設角色必須固定且在清單內");
+        Check(IsValidAvatar("a1") && IsValidAvatar("a2:sword:dragon") && IsValidAvatar("a3::corgi") && IsValidAvatar("a4:coffee:"), "合法角色與裝備組合應通過");
+        Check(!IsValidAvatar("") && !IsValidAvatar("a9") && !IsValidAvatar("a1:bazooka:") && !IsValidAvatar("a1::tank") && !IsValidAvatar("a1:sword"), "不合法角色或裝備組合應被拒");
 
         var clock = new ManualClock(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
         var gate = new RateGate(clock);
@@ -152,6 +178,7 @@ public sealed class RateGate(TimeProvider clock)
     public bool TryPass(string key, int limit, TimeSpan window)
     {
         var now = clock.GetUtcNow();
+        if (_hits.Count > 4096) PruneIdle(now, window);
         var hits = _hits.GetOrAdd(key, _ => new Queue<DateTimeOffset>());
         lock (hits)
         {
@@ -159,6 +186,20 @@ public sealed class RateGate(TimeProvider clock)
             if (hits.Count >= limit) return false;
             hits.Enqueue(now);
             return true;
+        }
+    }
+
+    private void PruneIdle(DateTimeOffset now, TimeSpan fallbackWindow)
+    {
+        foreach (var (key, queue) in _hits)
+        {
+            var remove = false;
+            lock (queue)
+            {
+                while (queue.Count > 0 && now - queue.Peek() >= fallbackWindow) queue.Dequeue();
+                remove = queue.Count == 0;
+            }
+            if (remove) _hits.TryRemove(key, out _);
         }
     }
 

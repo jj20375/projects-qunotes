@@ -19,11 +19,12 @@
     "astro": "7.4.4",
     "dayjs": "1.11.21",
     "echarts": "6.1.0",
-    "phaser": "3.90.0",
+    "three": "^0.187.0",
     "vue": "3.5.44"
   },
   "devDependencies": {
     "@astrojs/check": "0.9.12",
+    "@types/three": "^0.187.0",
     "typescript": "5.9.3",
     "vue-tsc": "3.3.14"
   },

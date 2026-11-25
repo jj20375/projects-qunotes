@@ -138,8 +138,59 @@ export const OFFICE_EMOTES = [
   { key: 'question', icon: '❓' },
 ] as const;
 
-/** 可選的角色造型 key。 */
+/** 可選的角色基礎造型 key。 */
 export const OFFICE_AVATARS = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8'] as const;
+
+/** 可選的手持道具與武器（與後端 OfficeRules.AvatarProps 一致）。 */
+export const OFFICE_AVATAR_PROPS = [
+  { key: '', label: '無', icon: '—' },
+  { key: 'coffee', label: '外帶咖啡', icon: '☕' },
+  { key: 'laptop', label: '筆電', icon: '💻' },
+  { key: 'sword', label: '騎士劍', icon: '⚔️' },
+  { key: 'saber', label: '光劍', icon: '🔦' },
+  { key: 'wand', label: '魔法杖', icon: '🪄' },
+  { key: 'shield', label: '盾牌', icon: '🛡️' },
+] as const;
+
+/** 可選的坐騎（與後端 OfficeRules.AvatarMounts 一致）。 */
+export const OFFICE_AVATAR_MOUNTS = [
+  { key: '', label: '步行', icon: '🚶' },
+  { key: 'chair', label: '滑輪椅', icon: '🪑' },
+  { key: 'skate', label: '滑板', icon: '🛹' },
+  { key: 'hover', label: '浮空板', icon: '🛸' },
+  { key: 'cloud', label: '筋斗雲', icon: '☁️' },
+  { key: 'corgi', label: '柯基犬', icon: '🐕' },
+  { key: 'dragon', label: '迷你飛龍', icon: '🐉' },
+] as const;
+
+/** 手持道具／武器代號。 */
+export type AvatarPropKey = (typeof OFFICE_AVATAR_PROPS)[number]['key'];
+/** 坐騎代號。 */
+export type AvatarMountKey = (typeof OFFICE_AVATAR_MOUNTS)[number]['key'];
+
+/**
+ * 解析角色外觀鍵（如 `a1` 或 `a1:sword:corgi`）為基礎外觀、手持道具與坐騎。
+ * @param avatarKey 後端保存的角色外觀鍵。
+ * @returns 拆解後的基礎外觀、道具與坐騎代號。
+ */
+export function parseAvatarKey(avatarKey: string): { base: string; prop: AvatarPropKey; mount: AvatarMountKey } {
+  const [rawBase, rawProp = '', rawMount = ''] = avatarKey.split(':');
+  const base = OFFICE_AVATARS.includes(rawBase as (typeof OFFICE_AVATARS)[number]) ? rawBase : 'a1';
+  const prop = OFFICE_AVATAR_PROPS.some((item) => item.key === rawProp) ? (rawProp as AvatarPropKey) : '';
+  const mount = OFFICE_AVATAR_MOUNTS.some((item) => item.key === rawMount) ? (rawMount as AvatarMountKey) : '';
+  return { base, prop, mount };
+}
+
+/**
+ * 將基礎外觀、手持道具與坐騎組合成符合後端長度的外觀鍵（無裝備時僅輸出基礎外觀以維持相容）。
+ * @param base 基礎角色代號（a1 至 a8）。
+ * @param prop 手持道具／武器代號。
+ * @param mount 坐騎代號。
+ * @returns 可直接傳給 SetAvatar 的外觀鍵。
+ */
+export function formatAvatarKey(base: string, prop: AvatarPropKey, mount: AvatarMountKey): string {
+  return !prop && !mount ? base : `${base}:${prop}:${mount}`;
+}
 
 /** 辦公室地圖風格主題。 */
 export const OFFICE_THEMES = [
