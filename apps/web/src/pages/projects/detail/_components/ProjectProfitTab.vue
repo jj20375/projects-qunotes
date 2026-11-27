@@ -56,10 +56,11 @@ const summary = computed(() => data.value?.summary);
 const sorting = computed(() => paramsToSorting(query.sort, query.desc, 'expenseDate'));
 
 const basisLabel = computed(() => {
-  const quote = data.value?.baselineQuote;
-  if (!quote) return '尚無報價單';
-  const rev = quote.revisionNo > 0 ? `${quote.quoteNo}-R${quote.revisionNo}` : quote.quoteNo;
-  return summary.value?.basis === 'accepted' ? `定案報價 ${rev}` : `最新報價 ${rev}（尚未定案）`;
+  const quotes = data.value?.baselineQuotes ?? [];
+  if (quotes.length === 0) return '尚無報價單';
+  const labels = quotes.map((quote) => (quote.revisionNo > 0 ? `${quote.quoteNo}-R${quote.revisionNo}` : quote.quoteNo));
+  if (summary.value?.basis !== 'accepted') return `最新報價 ${labels[0]}（尚未定案）`;
+  return quotes.length === 1 ? `定案報價 ${labels[0]}` : `${quotes.length} 份定案報價合計（${labels.join('、')}）`;
 });
 
 const marginDiff = computed(() => {

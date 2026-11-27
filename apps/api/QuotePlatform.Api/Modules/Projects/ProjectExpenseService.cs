@@ -102,9 +102,14 @@ public sealed class ProjectExpenseService(QuoteDbContext db, ProjectAccessServic
             })
             .ToListAsync(cancellationToken);
 
-        var acceptedQuote = projectQuotes.FirstOrDefault(value => value.Status == QuoteStatuses.Accepted);
-        var baselineQuote = acceptedQuote ?? projectQuotes.FirstOrDefault(value => value.Status != QuoteStatuses.Rejected) ?? projectQuotes.FirstOrDefault();
-        var basis = acceptedQuote is not null ? "accepted" : baselineQuote is not null ? "latest_quote" : "none";
+        // 有定案時以「所有已接受報價」合計為基準；尚未定案時只取一份最新有效報價當參考，不把多份草稿相加。
+        var baselineQuotes = projectQuotes.Where(value => value.Status == QuoteStatuses.Accepted).ToList();
+        if (baselineQuotes.Count == 0)
+        {
+            var fallback = projectQuotes.FirstOrDefault(value => value.Status != QuoteStatuses.Rejected) ?? projectQuotes.FirstOrDefault();
+            if (fallback is not null) baselineQuotes.Add(fallback);
+        }
+        var basis = baselineQuotes.Count == 0 ? "none" : baselineQuotes[0].Status == QuoteStatuses.Accepted ? "accepted" : "latest_quote";
 
         var invoiceTotals = await db.ProjectInvoices.AsNoTracking()
             .Where(value => value.ProjectId == projectId && value.Status != "void")
@@ -134,8 +139,8 @@ public sealed class ProjectExpenseService(QuoteDbContext db, ProjectAccessServic
 
         var summary = ProjectProfitRules.ComputeProfit(
             basis,
-            baselineQuote?.NetAmount ?? 0m,
-            baselineQuote?.CostTotal ?? 0m,
+            baselineQuotes.Sum(value => value.NetAmount),
+            baselineQuotes.Sum(value => value.CostTotal ?? 0m),
             invoiceTotals?.SalesAmount ?? 0m,
             invoiceTotals?.PaidAmount ?? 0m,
             actualCost);
@@ -194,18 +199,16 @@ public sealed class ProjectExpenseService(QuoteDbContext db, ProjectAccessServic
         {
             canWrite = access.CanWrite && access.Project.Status != ProjectStatuses.Closed,
             projectStatus = access.Project.Status,
-            baselineQuote = baselineQuote is null
-                ? null
-                : new
-                {
-                    baselineQuote.Id,
-                    baselineQuote.QuoteNo,
-                    baselineQuote.RevisionNo,
-                    baselineQuote.Status,
-                    baselineQuote.NetAmount,
-                    costTotal = baselineQuote.CostTotal ?? 0m,
-                    baselineQuote.Total,
-                },
+            baselineQuotes = baselineQuotes.Select(value => new
+            {
+                value.Id,
+                value.QuoteNo,
+                value.RevisionNo,
+                value.Status,
+                value.NetAmount,
+                costTotal = value.CostTotal ?? 0m,
+                value.Total,
+            }),
             summary = new
             {
                 summary.Basis,

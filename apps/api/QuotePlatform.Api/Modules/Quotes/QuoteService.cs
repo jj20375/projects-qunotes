@@ -11,16 +11,13 @@ namespace QuotePlatform.Api.Modules.Quotes;
 /// <remarks>
 /// 流程：草稿 → 送審 → 核准（或退回草稿）→ 已送出 → 客戶接受／拒絕。送審後內容鎖定，要修改只能改版。
 /// 改版時舊版 IsLatest=false 但狀態不變；新版送審時舊版才標為 superseded，刪除尚未送審的新版會把舊版恢復為最新。
-/// 客戶接受時：同專案其他進行中的報價改為 superseded，成交金額回寫專案，草稿／報價中的專案改為得標。
-/// 每個專案只能有一份定案（已接受）報價；訂單必須掛在這份定案報價下，出貨單、發票、保固單再掛在訂單下。
+/// 客戶接受時：專案成交金額回寫為所有已接受報價的合計，草稿／報價中的專案改為得標；同專案其他報價不受影響。
+/// 一個專案可以有多份定案（已接受）報價；訂單必須掛在其中一份定案報價下，出貨單、發票、保固單再掛在訂單下。
 /// </remarks>
 public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService access, ClientAccessService clientAccess, NumberSequenceService numbers, AuditService audit)
 {
     [GeneratedRegex(@"-R(\d{1,3})$", RegexOptions.IgnoreCase)]
     private static partial Regex RevisionSuffixPattern();
-
-    /// <summary>進行中的報價；用在 EF 查詢內，必須是 List（陣列在 C# 14 會綁到 ReadOnlySpan 多載而無法轉譯）。</summary>
-    private static readonly List<string> OpenStatuses = [QuoteStatuses.PendingApproval, QuoteStatuses.Approved, QuoteStatuses.Sent];
 
     /// <summary>專案底下的報價：看不到專案時回 404，與訂單、保固、發票等子資料一致（不透露專案是否存在）。</summary>
     public async Task<ServiceResult<object>> ListByProjectAsync(RequestScope scope, Guid projectId, QuoteSearchQuery query, CancellationToken cancellationToken) =>
@@ -216,15 +213,6 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
         if (quote.Status != from) return ServiceResult<object>.BadRequest("目前狀態不能執行此動作。");
         if (action is "return" or "reject" && string.IsNullOrWhiteSpace(reason)) return ServiceResult<object>.BadRequest("請填寫原因。");
         if (action == "submit" && !quote.Items.Any(value => value.LineType == QuoteLineTypes.Item)) return ServiceResult<object>.BadRequest("報價單至少要有一筆品項。");
-        if (action == "accept")
-        {
-            var accepted = await db.Quotes.AsNoTracking()
-                .Where(value => value.ProjectId == quote.ProjectId && value.Id != quote.Id && value.Status == QuoteStatuses.Accepted)
-                .Select(value => new { value.QuoteNo, value.RevisionNo })
-                .FirstOrDefaultAsync(cancellationToken);
-            if (accepted is not null) return ServiceResult<object>.BadRequest($"此專案已有定案報價 {(accepted.RevisionNo > 0 ? $"{accepted.QuoteNo}-R{accepted.RevisionNo}" : accepted.QuoteNo)}，不能再接受其他報價。");
-        }
-
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         quote.Status = to;
         quote.StatusReason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
@@ -322,12 +310,7 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
 
     private async Task AcceptAsync(RequestScope scope, Quote quote, Project project, CancellationToken cancellationToken)
     {
-        var others = await db.Quotes
-            .Where(value => value.ProjectId == quote.ProjectId && value.Id != quote.Id && OpenStatuses.Contains(value.Status))
-            .ToListAsync(cancellationToken);
-        foreach (var other in others) other.Status = QuoteStatuses.Superseded;
-        project.ContractAmount = quote.NetAmount;
-        project.ContractTotal = quote.Total;
+        await QuoteContractRules.ApplyAcceptedTotalsAsync(db, project, quote, cancellationToken);
         project.UpdatedBy = scope.UserId;
         project.UpdatedAt = DateTimeOffset.UtcNow;
         if (project.Status is ProjectStatuses.Draft or ProjectStatuses.Quoting or ProjectStatuses.Lost)

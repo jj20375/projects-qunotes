@@ -156,7 +156,7 @@ erDiagram
 
 1. `draft`、`rejected` 可修改；`pending_approval` 起鎖定。
 2. 改版：複製為新草稿，版次取同單號曾用過的最大版次 + 1（已刪除的版次不重複使用，因為有唯一索引）；`RevisionOfId` 指向前版，前版 `IsLatest = 0` 但狀態不變，等新版送審時才改為 `superseded`；刪除尚未送審的新版會把前版恢復為最新。
-3. 接受：同專案其他有效報價改 `superseded`；回寫 `projects.ContractAmount`、`ContractTotal`、`WonAt`，專案改 `won`。
+3. 接受：同專案可有多份已接受報價，其他報價狀態不變；`projects.ContractAmount`、`ContractTotal` 回寫為所有已接受報價的 `NetAmount`／`Total` 合計（不做匯率換算），首次接受時寫入 `WonAt`，專案改 `won`。資料庫沒有限制每專案只能一份已接受報價的唯一索引，規則完全在 API。
 4. 稅額計算：外加 `TaxAmount = round(未稅 × 稅率)`；含稅時 `未稅 = round(總額 ÷ (1 + 稅率))`、`稅額 = 總額 − 未稅`。新台幣算到元、其他幣別兩位小數，四捨五入採 AwayFromZero。前端編輯器以相同公式即時試算（`src/shared/utils/quote-calc.ts`），存檔以後端為準。
 5. 建立第一張報價時，草稿專案自動改為「報價中」。
 6. 沒有 `quotes:view_cost` 的人：API 不回傳成本與毛利，送來的成本也不會寫入。

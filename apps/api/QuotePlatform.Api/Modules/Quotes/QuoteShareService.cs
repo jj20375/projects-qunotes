@@ -59,7 +59,6 @@ public sealed class QuoteShareService(
     RateGate rateGate)
 {
     private static readonly string[] ShareableStatuses = [QuoteStatuses.Approved, QuoteStatuses.Sent, QuoteStatuses.Accepted, QuoteStatuses.Rejected];
-    private static readonly string[] OpenQuoteStatuses = [QuoteStatuses.Draft, QuoteStatuses.PendingApproval, QuoteStatuses.Approved, QuoteStatuses.Sent];
     private const int PublicRateLimitPerMinute = 40;
     private const int PinAttemptLimitPerIp15Min = 10;
     private const int PinAttemptLimitPerLink15Min = 25;
@@ -357,16 +356,6 @@ public sealed class QuoteShareService(
         if (!quote.IsLatest || quote.Status is not (QuoteStatuses.Sent or QuoteStatuses.Approved))
             return ServiceResult<object>.BadRequest("此報價單目前狀態已無法進行線上簽回，請聯繫業務窗口確認最新版本。");
 
-        if (action == "accept")
-        {
-            var existingAccepted = await db.Quotes.AsNoTracking()
-                .Where(value => value.ProjectId == quote.ProjectId && value.Id != quote.Id && value.Status == QuoteStatuses.Accepted)
-                .Select(value => new { value.QuoteNo, value.RevisionNo })
-                .FirstOrDefaultAsync(cancellationToken);
-            if (existingAccepted is not null)
-                return ServiceResult<object>.BadRequest("本專案已有其他定案報價，無法重複接受。");
-        }
-
         var project = await db.Projects.SingleOrDefaultAsync(value => value.Id == quote.ProjectId, cancellationToken);
         if (project is null) return ServiceResult<object>.NotFound("找不到對應專案。");
 
@@ -395,13 +384,7 @@ public sealed class QuoteShareService(
                 ? $"客戶線上簽回：{responderName}"
                 : $"客戶線上簽回：{responderName}（{note}）";
 
-            var otherQuotes = await db.Quotes
-                .Where(value => value.ProjectId == quote.ProjectId && value.Id != quote.Id && OpenQuoteStatuses.Contains(value.Status))
-                .ToListAsync(cancellationToken);
-            foreach (var other in otherQuotes) other.Status = QuoteStatuses.Superseded;
-
-            project.ContractAmount = quote.NetAmount;
-            project.ContractTotal = quote.Total;
+            await QuoteContractRules.ApplyAcceptedTotalsAsync(db, project, quote, cancellationToken);
             project.UpdatedBy = link.CreatedBy;
             project.UpdatedAt = now;
             if (project.Status is ProjectStatuses.Draft or ProjectStatuses.Quoting or ProjectStatuses.Lost)

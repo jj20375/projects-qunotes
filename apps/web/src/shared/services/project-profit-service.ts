@@ -46,7 +46,7 @@ export interface ProfitBaselineQuote {
 
 /** 專案損益彙總指標 */
 export interface ProjectProfitSummary {
-  /** 預估基準：accepted（定案報價）／latest_quote（最新有效報價）／none（無報價） */
+  /** 預估基準：accepted（所有定案報價合計）／latest_quote（最新有效報價）／none（無報價） */
   basis: 'accepted' | 'latest_quote' | 'none';
   /** 預估未稅收入 */
   estimatedRevenue: number;
@@ -56,7 +56,7 @@ export interface ProjectProfitSummary {
   estimatedProfit: number;
   /** 預估毛利率（%） */
   estimatedMarginRate: number | null;
-  /** 合約收入基準（定案報價未稅額；未定案時為已開票未稅收入） */
+  /** 合約收入基準（所有定案報價未稅額合計；未定案時為已開票未稅收入） */
   contractRevenue: number;
   /** 已開票未稅收入 */
   invoicedRevenue: number;
@@ -126,8 +126,8 @@ export interface ProjectProfitResponse {
   canWrite: boolean;
   /** 所屬專案狀態 */
   projectStatus: string;
-  /** 預估基準報價摘要 */
-  baselineQuote: ProfitBaselineQuote | null;
+  /** 預估基準報價清單：有定案時為所有已接受報價，尚未定案時最多一份最新報價，無報價時為空陣列 */
+  baselineQuotes: ProfitBaselineQuote[];
   /** 預估 vs. 實際損益彙總 */
   summary: ProjectProfitSummary;
   /** 各類別支出統計 */

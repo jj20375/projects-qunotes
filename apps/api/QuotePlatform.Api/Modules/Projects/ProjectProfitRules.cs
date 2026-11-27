@@ -3,12 +3,12 @@ namespace QuotePlatform.Api.Modules.Projects;
 /// <summary>
 /// 專案預估毛利與實際毛利計算結果。
 /// </summary>
-/// <param name="Basis">預估基準：<c>accepted</c>（定案報價）／<c>latest_quote</c>（最新有效報價）／<c>none</c>（尚無報價）。</param>
-/// <param name="EstimatedRevenue">預估未稅收入（來自基準報價 NetAmount）。</param>
-/// <param name="EstimatedCost">預估成本（來自基準報價 CostTotal）。</param>
+/// <param name="Basis">預估基準：<c>accepted</c>（所有定案報價合計）／<c>latest_quote</c>（最新有效報價）／<c>none</c>（尚無報價）。</param>
+/// <param name="EstimatedRevenue">預估未稅收入（基準報價 NetAmount 的合計）。</param>
+/// <param name="EstimatedCost">預估成本（基準報價 CostTotal 的合計）。</param>
 /// <param name="EstimatedProfit">預估毛利額（預估收入 − 預估成本）。</param>
 /// <param name="EstimatedMarginRate">預估毛利率（%）；預估收入為 0 時為 null。</param>
-/// <param name="ContractRevenue">合約未稅收入基準（定案報價未稅額；未定案時改以已開票未稅收入代替）。</param>
+/// <param name="ContractRevenue">合約未稅收入基準（所有定案報價未稅額合計；未定案時改以已開票未稅收入代替）。</param>
 /// <param name="InvoicedRevenue">已開立未作廢發票之未稅銷售額合計。</param>
 /// <param name="CollectedAmount">已開立未作廢發票之累計已收款金額。</param>
 /// <param name="ActualCost">實際未稅成本支出合計。</param>

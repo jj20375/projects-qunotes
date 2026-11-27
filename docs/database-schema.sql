@@ -388,7 +388,7 @@ CREATE TABLE projects (
   StartDate       DATE          NULL COMMENT '專案預計或實際開始日期',
   EndDate         DATE          NULL COMMENT '專案預計或實際結束日期',
   ExpectedAmount  DECIMAL(18,2) NULL COMMENT '預估專案金額',
-  ContractAmount  DECIMAL(18,2) NULL COMMENT '成交未稅金額（由接受的報價回寫）',
+  ContractAmount  DECIMAL(18,2) NULL COMMENT '成交未稅金額（由所有已接受的報價合計回寫）',
   ContractTotal   DECIMAL(18,2) NULL COMMENT '成交含稅總額',
   Currency        CHAR(3)       NOT NULL DEFAULT 'TWD' COMMENT '計價幣別代碼（預設 TWD）',
   Description     TEXT          NULL COMMENT '專案說明或目標描述',

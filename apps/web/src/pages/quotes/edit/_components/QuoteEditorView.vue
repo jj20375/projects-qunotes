@@ -197,7 +197,7 @@ async function run(action: QuoteAction) {
     const confirmed = await new Promise<boolean>((resolve) =>
       Modal.confirm({
         title: '確認客戶接受此報價？',
-        content: '成交金額會回寫到專案，專案改為「得標」，同專案其他進行中的報價會作廢。',
+        content: '專案成交金額會更新為所有已接受報價的合計，專案改為「得標」；同專案其他報價不受影響。',
         onOk: () => resolve(true),
         onCancel: () => resolve(false),
       }),
