@@ -22,6 +22,7 @@ import {
   type QuoteDetail,
   type QuoteHeader,
   type QuoteItem,
+  type QuotePaymentTerm,
 } from '@/shared/services/quote-service';
 import { formatDateTime, formatMoney, quoteNumber, quoteStatusColor, quoteStatusLabel } from '@/shared/types/business';
 import { downloadFile } from '@/shared/utils/download';
@@ -31,6 +32,7 @@ import QuoteFitTotalModal from './QuoteFitTotalModal.vue';
 import QuoteShareModal from './QuoteShareModal.vue';
 import AttachmentList from '@/app/components/AttachmentList.vue';
 import TermsEditor from '@/app/components/TermsEditor.vue';
+import PaymentScheduleEditor from '@/app/components/PaymentScheduleEditor.vue';
 import { withBasePath } from '@/shared/utils/base-path';
 
 const params = new URLSearchParams(window.location.search);
@@ -43,6 +45,7 @@ const project = ref<ProjectDetail | null>(null);
 const notFound = ref(false);
 const saving = ref(false);
 const items = ref<QuoteItem[]>([]);
+const schedule = ref<QuotePaymentTerm[]>([]);
 const header = reactive<QuoteHeader & { dates: Dayjs[] }>({ dates: [], currency: 'TWD', discountType: 'none', taxType: 'taxable', taxIncluded: false, taxRate: 5 });
 
 const isNew = computed(() => !quoteId.value);
@@ -58,6 +61,8 @@ const totals = computed(() =>
     taxRate: header.taxRate,
   }),
 );
+// 分期加總基準與後端 QuotePaymentSchedule.Base 同規則：含稅報價對含稅總計，其餘對未稅金額。
+const paymentBase = computed(() => (header.taxIncluded ? totals.value.total : totals.value.netAmount));
 
 const fitOpen = ref(false);
 const shareOpen = ref(false);
@@ -85,6 +90,8 @@ function fillFrom(detail: QuoteDetail) {
   headerFields.forEach((field) => ((header as Record<string, unknown>)[field] = detail[field]));
   header.dates = [dayjs(detail.quoteDate), ...(detail.validUntil ? [dayjs(detail.validUntil)] : [])];
   items.value = detail.items.map((item) => ({ ...item }));
+  // 比例列的 amount 是後端換算的結果：編輯時不使用，但唯讀顯示要靠它，所以原樣保留。
+  schedule.value = detail.paymentSchedule.map((row) => ({ ...row }));
 }
 
 async function load() {
@@ -116,6 +123,8 @@ function payload() {
     // 新報價的客戶快照留空，由後端依專案客戶帶入。
     ...(isNew.value ? { clientName: undefined, clientTaxId: undefined, clientAddress: undefined, contactName: undefined, contactPhone: undefined, contactEmail: undefined } : {}),
     items: items.value.filter((item) => item.name?.trim()),
+    // 完全空白的分期列直接略過；填了一半的交給後端回報缺哪一欄。
+    paymentSchedule: schedule.value.filter((row) => row.description.trim() || row.percent !== null || row.amount !== null || row.deliveryTerms?.trim()),
   } as Parameters<typeof updateQuoteApi>[1];
 }
 
@@ -154,7 +163,6 @@ async function refreshClientSnapshot() {
     contactName: contact?.name ?? null,
     contactPhone: contact?.mobile ?? contact?.phone ?? client.phone,
     contactEmail: contact?.email ?? client.email,
-    paymentTerms: header.paymentTerms ?? client.paymentTerms,
   });
   message.info('已帶入客戶資料，記得儲存');
 }
@@ -332,8 +340,24 @@ const primaryActions = computed(() => (quote.value?.actions ?? []).filter((actio
               </a-input-group>
             </a-form-item>
           </a-col>
-          <a-col :xs="24" :md="12"><a-form-item label="付款條件"><a-input v-model:value="header.paymentTerms" /></a-form-item></a-col>
-          <a-col :xs="24" :md="12"><a-form-item label="交貨條件"><a-input v-model:value="header.deliveryTerms" /></a-form-item></a-col>
+          <a-col :span="24">
+            <a-form-item label="付款與交貨條件（分期，一期一筆）">
+              <a-alert v-if="header.paymentTerms || header.deliveryTerms" type="info" show-icon class="legacy-terms">
+                <template #message>
+                  <div v-if="header.paymentTerms" class="legacy-line">
+                    舊版付款條件文字：{{ header.paymentTerms }}
+                    <a v-if="editable" @click="header.paymentTerms = null">清除</a>
+                  </div>
+                  <div v-if="header.deliveryTerms" class="legacy-line">
+                    舊版交貨條件文字：{{ header.deliveryTerms }}
+                    <a v-if="editable" @click="header.deliveryTerms = null">清除</a>
+                  </div>
+                </template>
+                <template v-if="editable" #description>這是改版前整張報價輸入的文字，儲存後仍會保留。請改用下方分期輸入；付款與交貨寫在同一期。</template>
+              </a-alert>
+              <PaymentScheduleEditor v-model="schedule" :base="paymentBase" :base-label="header.taxIncluded ? '含稅總計' : '未稅金額'" :currency="header.currency ?? 'TWD'" :readonly="!editable" />
+            </a-form-item>
+          </a-col>
           <a-col :span="24">
             <a-form-item label="備註條款（會印在報價單上，編號自動產生）">
               <TermsEditor v-model="header.terms" :readonly="!editable" empty-text="沒有條款" />
@@ -430,6 +454,12 @@ h2 {
 }
 .muted {
   color: #999;
+}
+.legacy-terms {
+  margin-bottom: 8px;
+}
+.legacy-line {
+  white-space: pre-wrap;
 }
 .totals {
   display: flex;

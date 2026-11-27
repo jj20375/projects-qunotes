@@ -320,8 +320,16 @@ function submitRespond() {
             <a-divider />
 
             <a-descriptions title="交易條件與條款" :column="{ xs: 1, md: 2 }" size="small">
-              <a-descriptions-item label="付款條件">{{ quote.paymentTerms || '—' }}</a-descriptions-item>
-              <a-descriptions-item label="交期／交貨條件">{{ quote.deliveryTerms || '—' }}</a-descriptions-item>
+              <a-descriptions-item label="付款條件">
+                <ol v-if="quote.paymentSchedule.length" class="schedule">
+                  <li v-for="(row, index) in quote.paymentSchedule" :key="index">
+                    {{ row.description }}<template v-if="row.inputMode === 'percent' && row.percent !== null"> {{ row.percent }}%</template>：{{ quote.currency }} {{ formatMoney(row.amount) }}
+                    <div v-if="row.deliveryTerms" class="pre-text">交貨：{{ row.deliveryTerms }}</div>
+                  </li>
+                </ol>
+                <div v-else class="pre-text">{{ quote.paymentTerms || '—' }}</div>
+              </a-descriptions-item>
+              <a-descriptions-item v-if="quote.deliveryTerms" label="交期／交貨條件"><div class="pre-text">{{ quote.deliveryTerms }}</div></a-descriptions-item>
               <a-descriptions-item v-if="quote.terms" label="報價條款" :span="2">
                 <div class="pre-text">{{ quote.terms }}</div>
               </a-descriptions-item>
@@ -568,6 +576,11 @@ function submitRespond() {
 }
 .pre-text {
   white-space: pre-wrap;
+  line-height: 1.6;
+}
+.schedule {
+  margin: 0;
+  padding-left: 1.6em;
   line-height: 1.6;
 }
 .cert-card.accepted {

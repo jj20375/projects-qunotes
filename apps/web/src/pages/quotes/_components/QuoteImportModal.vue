@@ -223,7 +223,7 @@ const fieldNames: Record<string, string> = { ItemCode: '品號', Name: '品名',
               <a-col :xs="24" :md="12"><a-form-item label="案名"><a-input v-model:value="header.title" /></a-form-item></a-col>
               <a-col :xs="12" :md="6"><a-form-item label="報價日期"><a-input v-model:value="header.quoteDate" placeholder="YYYY-MM-DD" /></a-form-item></a-col>
               <a-col :xs="12" :md="6"><a-form-item label="有效期限"><a-input v-model:value="header.validUntil" placeholder="YYYY-MM-DD" /></a-form-item></a-col>
-              <a-col :xs="24" :md="12"><a-form-item label="付款條件"><a-input v-model:value="header.paymentTerms" /></a-form-item></a-col>
+              <a-col :xs="24" :md="12"><a-form-item label="付款條件（文字，匯入後可在編輯頁改為分期）"><a-textarea v-model:value="header.paymentTerms" :auto-size="{ minRows: 2, maxRows: 8 }" :maxlength="500" /></a-form-item></a-col>
             </a-row>
           </a-form>
           <p v-if="job.preview.header.ClientName" class="hint">檔案中的客戶名稱：{{ job.preview.header.ClientName }}（報價會使用專案客戶的資料，可在編輯頁修改）</p>

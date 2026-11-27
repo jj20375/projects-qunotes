@@ -132,7 +132,6 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
             Currency = setting.DefaultCurrency,
             TaxRate = setting.DefaultTaxRate,
             Terms = QuoteTerms.Normalize(setting.DefaultTerms),
-            PaymentTerms = client.PaymentTerms,
             ClientName = client.InvoiceTitle ?? client.Name,
             ClientTaxId = client.TaxId,
             ClientAddress = client.InvoiceAddress ?? client.Address,
@@ -178,9 +177,17 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
         // 明細整批取代：先刪舊列再加新列，順序即 SortOrder。
         db.QuoteItems.RemoveRange(quote.Items);
         quote.Items.Clear();
+        // 分期只有前端明確送來才取代；沒送時保留既有列，但金額仍會依新總價重算。
+        var replacePayments = input.PaymentSchedule is not null;
+        if (replacePayments)
+        {
+            db.QuotePaymentTerms.RemoveRange(quote.PaymentSchedule);
+            quote.PaymentSchedule.Clear();
+        }
         if (Apply(quote, input, scope) is string error) return ServiceResult<object>.BadRequest(error);
         // 新明細的 Id 由程式產生，若只靠導覽屬性被 EF 發現會被當成既有資料；必須明確標為新增。
         db.QuoteItems.AddRange(quote.Items);
+        if (replacePayments) db.QuotePaymentTerms.AddRange(quote.PaymentSchedule);
         quote.UpdatedBy = scope.UserId;
         quote.UpdatedAt = DateTimeOffset.UtcNow;
         audit.Add(scope.CompanyId, scope.UserId, "quote", quote.Id, "update", before, new { quote.Total, items = quote.Items.Count });
@@ -213,6 +220,7 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
         if (quote.Status != from) return ServiceResult<object>.BadRequest("目前狀態不能執行此動作。");
         if (action is "return" or "reject" && string.IsNullOrWhiteSpace(reason)) return ServiceResult<object>.BadRequest("請填寫原因。");
         if (action == "submit" && !quote.Items.Any(value => value.LineType == QuoteLineTypes.Item)) return ServiceResult<object>.BadRequest("報價單至少要有一筆品項。");
+        if (action == "submit" && QuotePaymentSchedule.BalanceError(quote) is string balanceError) return ServiceResult<object>.BadRequest(balanceError);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         quote.Status = to;
         quote.StatusReason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
@@ -301,7 +309,10 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
     /// <summary>取得報價與所屬專案的存取判斷；專案看不到就當作報價不存在。</summary>
     public async Task<QuoteContext?> LoadAsync(RequestScope scope, Guid quoteId, bool track, CancellationToken cancellationToken)
     {
-        var query = db.Quotes.Include(value => value.Items.OrderBy(item => item.SortOrder)).Where(value => value.Id == quoteId);
+        var query = db.Quotes
+            .Include(value => value.Items.OrderBy(item => item.SortOrder))
+            .Include(value => value.PaymentSchedule.OrderBy(row => row.SortOrder))
+            .Where(value => value.Id == quoteId);
         var quote = await (track ? query : query.AsNoTracking()).SingleOrDefaultAsync(cancellationToken);
         if (quote is null) return null;
         var projectAccess = await access.GetAsync(scope, quote.ProjectId, track, cancellationToken);
@@ -348,6 +359,7 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
             if (item.Quantity < 0 || item.UnitPrice < 0 || item.UnitCost < 0) return $"第 {index + 1} 列的數量、單價或成本不可為負數。";
             if (item.DiscountRate is < 0 or > 100) return $"第 {index + 1} 列的折扣必須介於 0 到 100。";
         }
+        if (input.PaymentSchedule is not null && QuotePaymentSchedule.Validate(input.PaymentSchedule) is string paymentError) return paymentError;
 
         quote.Title = Clean(input.Title) ?? quote.Title;
         quote.QuoteDate = quoteDate;
@@ -389,7 +401,13 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
             Remark = Clean(item.Remark),
             PriceLocked = item.PriceLocked ?? false,
         }).ToList();
+        if (input.PaymentSchedule is not null)
+        {
+            quote.PaymentSchedule = QuotePaymentSchedule.Build(input.PaymentSchedule);
+            foreach (var row in quote.PaymentSchedule) row.QuoteId = quote.Id;
+        }
         QuoteCalculator.Apply(quote);
+        QuotePaymentSchedule.Recalculate(quote);
         return null;
     }
 
@@ -438,7 +456,18 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
             Remark = item.Remark,
             PriceLocked = item.PriceLocked,
         }).ToList();
+        copy.PaymentSchedule = source.PaymentSchedule.Select(row => new QuotePaymentTerm
+        {
+            QuoteId = copy.Id,
+            SortOrder = row.SortOrder,
+            Description = row.Description,
+            InputMode = row.InputMode,
+            Percent = row.Percent,
+            Amount = row.Amount,
+            DeliveryTerms = row.DeliveryTerms,
+        }).ToList();
         QuoteCalculator.Apply(copy);
+        QuotePaymentSchedule.Recalculate(copy);
         return copy;
     }
 
@@ -490,6 +519,8 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
             costTotal = canSeeCost ? quote.CostTotal : null,
             grossMargin = canSeeCost ? quote.GrossMargin : null,
             quote.PaymentTerms,
+            paymentBase = QuotePaymentSchedule.Base(quote),
+            paymentSchedule = quote.PaymentSchedule.OrderBy(row => row.SortOrder).Select(row => new { row.Description, row.InputMode, row.Percent, row.Amount, row.DeliveryTerms }),
             quote.DeliveryTerms,
             quote.Terms,
             quote.Note,

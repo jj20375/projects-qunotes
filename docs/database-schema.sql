@@ -545,8 +545,8 @@ CREATE TABLE quotes (
   CostTotal       DECIMAL(18,2) NULL COMMENT '預估成本總計',
   GrossMargin     DECIMAL(18,2) NULL COMMENT '預估毛利總額',
   -- 內容
-  PaymentTerms    VARCHAR(500)  NULL COMMENT '付款條件描述',
-  DeliveryTerms   VARCHAR(500)  NULL COMMENT '交貨條件或地點描述',
+  PaymentTerms    VARCHAR(500)  NULL COMMENT '舊版付款條件文字（保留給既有報價與匯入；新報價改用 quote_payment_terms 分期）',
+  DeliveryTerms   VARCHAR(500)  NULL COMMENT '舊版整張報價的交貨條件文字（保留給既有報價；新報價改用 quote_payment_terms 每期的交貨條件）',
   Terms           TEXT          NULL COMMENT '報價備註條款說明',
   Note            TEXT          NULL COMMENT '內部備忘說明',
   TemplateId      CHAR(36)      NULL COMMENT '輸出指定樣板識別碼',
@@ -609,6 +609,21 @@ CREATE TABLE quote_items (
   CONSTRAINT FK_quote_items_products FOREIGN KEY (ProductId) REFERENCES products (Id) ON DELETE SET NULL,
   CONSTRAINT CK_quote_items_LineType CHECK (LineType IN ('item', 'section', 'subtotal', 'note'))
 ) ENGINE=InnoDB COMMENT='報價單項目明細表';
+
+CREATE TABLE quote_payment_terms (
+  Id            CHAR(36)      NOT NULL COMMENT '分期識別碼',
+  CompanyId     CHAR(36)      NOT NULL COMMENT '所屬公司識別碼',
+  QuoteId       CHAR(36)      NOT NULL COMMENT '所屬報價單識別碼',
+  SortOrder     INT           NOT NULL COMMENT '排列順序',
+  Description   VARCHAR(200)  NOT NULL COMMENT '款項說明（如訂金、第一批到貨、驗收後）',
+  InputMode     VARCHAR(10)   NOT NULL COMMENT '輸入方式：percent 比例、amount 金額',
+  Percent       DECIMAL(7,4)  NULL COMMENT '比例（百分比）；僅比例輸入時有值',
+  Amount        DECIMAL(18,2) NOT NULL COMMENT '該期金額，由後端依報價總價換算',
+  DeliveryTerms VARCHAR(500)  NULL COMMENT '該期對應的交貨條件（多行文字，選填）；與付款 1:1',
+  PRIMARY KEY (Id),
+  KEY IX_quote_payment_terms_CompanyId_QuoteId_SortOrder (CompanyId, QuoteId, SortOrder),
+  CONSTRAINT FK_quote_payment_terms_quotes FOREIGN KEY (QuoteId) REFERENCES quotes (Id) ON DELETE CASCADE
+) ENGINE=InnoDB COMMENT='報價單付款條件分期；各期金額加總須等於報價總價';
 
 CREATE TABLE number_sequences (
   CompanyId     CHAR(36)    NOT NULL COMMENT '所屬公司識別碼',

@@ -499,7 +499,10 @@ public sealed class QuoteShareService(
         companyContext.UseCompany(link.CompanyId);
 
         var company = await db.Companies.AsNoTracking().SingleOrDefaultAsync(value => value.Id == link.CompanyId, cancellationToken);
-        var quoteQuery = db.Quotes.Include(value => value.Items.OrderBy(item => item.SortOrder)).Where(value => value.Id == link.QuoteId);
+        var quoteQuery = db.Quotes
+            .Include(value => value.Items.OrderBy(item => item.SortOrder))
+            .Include(value => value.PaymentSchedule.OrderBy(row => row.SortOrder))
+            .Where(value => value.Id == link.QuoteId);
         var quote = await (track ? quoteQuery : quoteQuery.AsNoTracking()).SingleOrDefaultAsync(cancellationToken);
         if (company is null || quote is null || !ShareableStatuses.Contains(quote.Status))
             return (false, null, ServiceResult<object>.NotFound("找不到可檢視的報價單。"));
@@ -558,6 +561,7 @@ public sealed class QuoteShareService(
         quote.TaxAmount,
         quote.Total,
         quote.PaymentTerms,
+        paymentSchedule = quote.PaymentSchedule.OrderBy(row => row.SortOrder).Select(row => new { row.Description, row.InputMode, row.Percent, row.Amount, row.DeliveryTerms }),
         quote.DeliveryTerms,
         quote.Terms,
         quote.Note,

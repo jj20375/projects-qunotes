@@ -37,6 +37,7 @@ public sealed class QuoteDbContext(DbContextOptions<QuoteDbContext> options, Com
     public DbSet<NumberSequence> NumberSequences => Set<NumberSequence>();
     public DbSet<Quote> Quotes => Set<Quote>();
     public DbSet<QuoteItem> QuoteItems => Set<QuoteItem>();
+    public DbSet<QuotePaymentTerm> QuotePaymentTerms => Set<QuotePaymentTerm>();
     public DbSet<Product> Products => Set<Product>();
     public DbSet<ImportJob> ImportJobs => Set<ImportJob>();
     public DbSet<ImportMappingProfile> ImportMappingProfiles => Set<ImportMappingProfile>();
@@ -614,6 +615,23 @@ public sealed class QuoteDbContext(DbContextOptions<QuoteDbContext> options, Com
             entity.HasIndex(value => new { value.CompanyId, value.QuoteId, value.SortOrder });
             entity.HasOne<Quote>().WithMany(value => value.Items).HasForeignKey(value => value.QuoteId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne<Product>().WithMany().HasForeignKey(value => value.ProductId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<QuotePaymentTerm>(entity =>
+        {
+            entity.ToTable("quote_payment_terms", table => table.HasComment("報價單付款條件分期；各期金額加總須等於報價總價"));
+            entity.HasKey(value => value.Id);
+            entity.Property(value => value.Id).HasComment("分期識別碼");
+            entity.Property(value => value.CompanyId).HasComment("所屬公司識別碼");
+            entity.Property(value => value.QuoteId).HasComment("所屬報價單識別碼");
+            entity.Property(value => value.SortOrder).HasComment("排列順序");
+            entity.Property(value => value.Description).HasMaxLength(200).IsRequired().HasComment("款項說明（如訂金、第一批到貨、驗收後）");
+            entity.Property(value => value.InputMode).HasMaxLength(10).IsRequired().HasComment("輸入方式：percent 比例、amount 金額");
+            entity.Property(value => value.Percent).HasPrecision(7, 4).HasComment("比例（百分比）；僅比例輸入時有值");
+            entity.Property(value => value.Amount).HasPrecision(18, 2).HasComment("該期金額，由後端依報價總價換算");
+            entity.Property(value => value.DeliveryTerms).HasMaxLength(500).HasComment("該期對應的交貨條件（多行文字，選填）；與付款 1:1");
+            entity.HasIndex(value => new { value.CompanyId, value.QuoteId, value.SortOrder });
+            entity.HasOne<Quote>().WithMany(value => value.PaymentSchedule).HasForeignKey(value => value.QuoteId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<Product>(entity =>

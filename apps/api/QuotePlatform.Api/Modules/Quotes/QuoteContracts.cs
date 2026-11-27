@@ -19,11 +19,12 @@ namespace QuotePlatform.Api.Modules.Quotes;
 /// <param name="TaxType">稅別（taxable 應稅、zero 零稅率、exempt 免稅）。</param>
 /// <param name="TaxIncluded">單價是否已包含營業稅。</param>
 /// <param name="TaxRate">營業稅率百分比（預設 5%）。</param>
-/// <param name="PaymentTerms">付款條件文字說明。</param>
-/// <param name="DeliveryTerms">交貨條件文字說明。</param>
+/// <param name="PaymentTerms">舊版付款條件文字（僅保留既有報價與匯入文字；新報價改用 PaymentSchedule）。</param>
+/// <param name="DeliveryTerms">舊版整張報價的交貨條件文字（僅保留既有報價；新報價改填分期每期的交貨條件）。</param>
 /// <param name="Terms">其他約定條款（一條一行）。</param>
 /// <param name="Note">內部備註說明。</param>
 /// <param name="Items">報價品項明細清單。</param>
+/// <param name="PaymentSchedule">付款條件分期清單；null 表示不變更既有分期，空陣列表示清空。</param>
 public sealed record QuoteInput(
     string? Title,
     Guid? ClientId,
@@ -45,7 +46,23 @@ public sealed record QuoteInput(
     string? DeliveryTerms,
     string? Terms,
     string? Note,
-    QuoteItemInput[]? Items);
+    QuoteItemInput[]? Items,
+    QuotePaymentTermInput[]? PaymentSchedule = null);
+
+/// <summary>
+/// 付款條件分期輸入契約；比例輸入時金額由後端依報價總價換算。
+/// </summary>
+/// <param name="Description">款項說明（如訂金、第一批到貨、驗收後）。</param>
+/// <param name="InputMode">輸入方式（percent 比例、amount 金額）。</param>
+/// <param name="Percent">比例（百分比，0 到 100）；比例輸入時必填。</param>
+/// <param name="Amount">金額；金額輸入時必填。</param>
+/// <param name="DeliveryTerms">該期對應的交貨條件（多行文字，選填）；一期付款對應一次交貨。</param>
+public sealed record QuotePaymentTermInput(
+    string? Description,
+    string? InputMode,
+    decimal? Percent,
+    decimal? Amount,
+    string? DeliveryTerms = null);
 
 /// <summary>
 /// 報價單品項或分組明細項目輸入契約。

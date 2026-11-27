@@ -205,7 +205,9 @@ public static partial class QuoteExcel
             if (lines > 1) sheet.Row(row).Height = 15.75 * lines;
             row++;
         }
-        WriteText("付款條件", quote?.PaymentTerms);
+        // 分期以多行文字寫進同一格，匯入時仍當成「付款條件」文字讀回（分期不隨 Excel 往返）。
+        var paymentLines = quote is null ? [] : QuotePaymentSchedule.Lines(quote);
+        WriteText("付款條件", paymentLines.Count > 0 ? string.Join('\n', paymentLines) : quote?.PaymentTerms);
         WriteText("交貨條件", quote?.DeliveryTerms);
         // 每一條條款各佔一列（第一列標「備註條款」），匯入時會把下方沒有標籤的續列併回條款。
         var terms = QuoteTerms.Numbered(quote?.Terms)?.Split('\n') ?? [];

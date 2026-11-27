@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using QuotePlatform.Api.Modules.Quotes;
@@ -471,6 +472,24 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
             });
         }
         QuoteCalculator.Apply(quote);
+        // 分次開票的案子，報價的付款條件用同樣的分期（比例與發票計畫一致），展示時看得到報價與請款的對應。
+        if (deal.Invoices.Length > 1)
+        {
+            quote.PaymentTerms = null;
+            // 付款與交貨一期一筆：預設的交貨條件放在第一期，不再有整張報價的交貨條件。
+            var delivery = quote.DeliveryTerms;
+            quote.DeliveryTerms = null;
+            quote.PaymentSchedule = deal.Invoices.Select((bill, index) => new QuotePaymentTerm
+            {
+                QuoteId = quote.Id,
+                SortOrder = index,
+                Description = Regex.Replace(bill.Note ?? $"第 {index + 1} 期", @"\s*\d+(\.\d+)?%$", string.Empty),
+                InputMode = QuotePaymentInputModes.Percent,
+                Percent = bill.Ratio * 100m,
+                DeliveryTerms = index == 0 ? delivery : null,
+            }).ToList();
+            QuotePaymentSchedule.Recalculate(quote);
+        }
         return quote;
     }
 

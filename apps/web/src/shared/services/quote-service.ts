@@ -76,9 +76,9 @@ export interface QuoteHeader {
   taxIncluded?: boolean;
   /** 營業稅率百分比 */
   taxRate?: number | null;
-  /** 付款條件說明 */
+  /** 舊版付款條件文字（僅既有報價與匯入保留；新報價改用 paymentSchedule 分期） */
   paymentTerms?: string | null;
-  /** 交貨條件說明 */
+  /** 舊版整張報價的交貨條件文字（僅既有報價保留；新報價改填分期每期的交貨條件） */
   deliveryTerms?: string | null;
   /** 交易備註條款 */
   terms?: string | null;
@@ -87,11 +87,30 @@ export interface QuoteHeader {
 }
 
 /**
+ * 付款條件的一期（例如「訂金 30%」）。
+ * 輸入時依 inputMode 填 percent 或 amount；後端回傳的 amount 一律是依報價總價換算後的金額。
+ */
+export interface QuotePaymentTerm {
+  /** 款項說明（如訂金、第一批到貨、驗收後） */
+  description: string;
+  /** 輸入方式：percent（比例）、amount（金額） */
+  inputMode: 'percent' | 'amount';
+  /** 比例（百分比，0 到 100）；僅比例輸入時有值 */
+  percent: number | null;
+  /** 該期金額；比例輸入時由後端換算，送出時可為 null */
+  amount: number | null;
+  /** 該期對應的交貨條件（多行文字，選填）；一期付款對應一次交貨 */
+  deliveryTerms: string | null;
+}
+
+/**
  * 報價單完整輸入資料結構
  */
 export interface QuoteInput extends QuoteHeader {
   /** 報價品項明細清單 */
   items: QuoteItem[];
+  /** 付款條件分期；未帶（undefined）表示不變更，空陣列表示清空 */
+  paymentSchedule?: QuotePaymentTerm[];
 }
 
 /** 報價狀態流程操作動作代碼 */
@@ -132,6 +151,10 @@ export interface QuoteDetail extends Required<Omit<QuoteHeader, 'clientId'>> {
   actions: QuoteAction[];
   revisions: { id: string; revisionNo: number; status: string; total: number; isLatest: boolean }[];
   items: QuoteItem[];
+  /** 付款條件分期（各期金額加總須等於 paymentBase） */
+  paymentSchedule: QuotePaymentTerm[];
+  /** 分期加總基準：單價含稅時為含稅總計，否則為未稅金額 */
+  paymentBase: number;
 }
 
 /**

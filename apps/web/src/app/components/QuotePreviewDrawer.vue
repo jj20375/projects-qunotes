@@ -109,8 +109,16 @@ async function downloadPdf() {
         </div>
 
         <a-descriptions :column="1" size="small" bordered class="gap">
-          <a-descriptions-item label="付款條件">{{ q.paymentTerms || '—' }}</a-descriptions-item>
-          <a-descriptions-item label="交貨條件">{{ q.deliveryTerms || '—' }}</a-descriptions-item>
+          <a-descriptions-item label="付款條件">
+            <ol v-if="q.paymentSchedule.length" class="schedule">
+              <li v-for="(row, index) in q.paymentSchedule" :key="index">
+                {{ row.description }}<template v-if="row.inputMode === 'percent' && row.percent !== null"> {{ row.percent }}%</template>：{{ q.currency }} {{ formatMoney(row.amount) }}
+                <div v-if="row.deliveryTerms" class="pre">交貨：{{ row.deliveryTerms }}</div>
+              </li>
+            </ol>
+            <span v-else class="pre">{{ q.paymentTerms || '—' }}</span>
+          </a-descriptions-item>
+          <a-descriptions-item v-if="q.deliveryTerms" label="交貨條件（舊版）"><span class="pre">{{ q.deliveryTerms }}</span></a-descriptions-item>
           <a-descriptions-item label="備註條款"><TermsEditor :model-value="q.terms" readonly /></a-descriptions-item>
         </a-descriptions>
       </template>
@@ -126,6 +134,13 @@ async function downloadPdf() {
   align-items: flex-start;
   gap: 12px;
   flex-wrap: wrap;
+}
+.pre {
+  white-space: pre-wrap;
+}
+.schedule {
+  margin: 0;
+  padding-left: 1.6em;
 }
 .no {
   font-size: 18px;

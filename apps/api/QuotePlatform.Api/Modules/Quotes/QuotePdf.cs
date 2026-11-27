@@ -132,13 +132,16 @@ public static partial class QuotePdf
                 Line("總計", quote.Total, strong: true);
             }), 0),
         };
-        foreach (var (label, value) in new[] { ("付款條件", quote.PaymentTerms), ("交貨條件", quote.DeliveryTerms) })
+        // 有分期列時以分期為準，舊文字只在沒有分期的既有報價顯示。
+        var paymentLines = QuotePaymentSchedule.Lines(quote);
+        if (paymentLines.Count == 0 && !string.IsNullOrWhiteSpace(quote.PaymentTerms)) paymentLines.Add(quote.PaymentTerms);
+        foreach (var (label, lines) in new[] { ("付款條件", paymentLines), ("交貨條件", string.IsNullOrWhiteSpace(quote.DeliveryTerms) ? [] : new List<string> { quote.DeliveryTerms }) })
         {
-            if (string.IsNullOrWhiteSpace(value)) continue;
+            if (lines.Count == 0) continue;
             tail.Add((container => container.Column(block =>
             {
                 block.Item().Text(label).Bold();
-                block.Item().Text(value);
+                foreach (var line in lines) block.Item().Text(line);
             }), layout.Spacing));
         }
         void Term(IContainer container, int number, string text) => container.Row(row =>

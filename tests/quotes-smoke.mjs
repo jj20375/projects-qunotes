@@ -87,7 +87,8 @@ await step('建立報價：客戶快照、預設條件、金額計算、單號�
   assert.equal(quote.clientName, `${suffix} 報價客戶股份有限公司`, '有發票抬頭時以發票抬頭為客戶名稱');
   assert.equal(quote.contactName, '周採購');
   assert.equal(quote.contactPhone, '0912345678');
-  assert.equal(quote.paymentTerms, '月結 45 天');
+  assert.equal(quote.paymentTerms, null, '新報價不再自動帶入客戶主檔的付款條件文字');
+  assert.deepEqual(quote.paymentSchedule, []);
   assert.deepEqual([quote.subtotal, quote.discountAmount, quote.netAmount, quote.taxAmount, quote.total], [4000, 400, 3600, 180, 3780]);
   assert.equal(quote.items[2].amount, 1000);
   assert.equal(quote.canSeeCost, false);
@@ -222,6 +223,87 @@ await step('改版送審後舊版作廢；客戶接受回寫專案成交金額�
   assert.equal(profit.summary.basis, 'accepted');
   assert.deepEqual(profit.baselineQuotes.map((quote) => quote.id).sort(), [revisionId, another].sort(), '損益基準為所有定案報價');
   assert.equal(profit.summary.estimatedRevenue, combined.contractAmount, '預估收入等於定案報價合計');
+});
+
+await step('付款條件分期：金額由後端換算、尾差補最後一期、送審前須等於總價、改版與客戶頁沿用', async () => {
+  // 用獨立專案，避免影響其他步驟對報價數量的斷言。
+  const pid = (await call('POST', '/api/projects', { token: sales, body: { name: `${suffix} 分期專案`, clientId } })).data.id;
+  const lines = (unitPrice) => [{ name: '設備', unit: '式', quantity: 1, unitPrice }];
+  const create = async (body) => {
+    const created = await call('POST', `/api/projects/${pid}/quotes`, { token: sales, body });
+    assert.equal(created.status, 201, JSON.stringify(created.data));
+    return created.data.id;
+  };
+  const get = async (id) => (await call('GET', `/api/quotes/${id}`, { token: sales })).data;
+
+  // 未稅（外加）報價：基準為未稅金額 10,000；比例列換算成 3,000、4,000。
+  const a = await create({ title: '分期 A', taxIncluded: false, items: lines(10000), paymentSchedule: [
+    { description: '訂金', inputMode: 'percent', percent: 30, deliveryTerms: '簽約後 7 天內出貨第一批\n含安裝' },
+    { description: '到貨', inputMode: 'percent', percent: 40 },
+  ] });
+  let quote = await get(a);
+  assert.equal(quote.paymentBase, 10000);
+  assert.deepEqual(quote.paymentSchedule.map((row) => row.amount), [3000, 4000]);
+  assert.deepEqual(quote.paymentSchedule.map((row) => row.deliveryTerms), ['簽約後 7 天內出貨第一批\n含安裝', null], '每一期各自帶交貨條件，沒填的為 null');
+
+  const early = await call('POST', `/api/quotes/${a}/submit`, { token: sales });
+  assert.equal(early.status, 400, '分期加總不等於總價不能送審');
+  assert.match(early.data.message ?? JSON.stringify(early.data), /尚差 3,000/);
+
+  const full = [
+    { description: '訂金', inputMode: 'percent', percent: 30, deliveryTerms: '簽約後 7 天內出貨第一批\n含安裝' },
+    { description: '到貨', inputMode: 'percent', percent: 40 },
+    { description: '驗收', inputMode: 'amount', amount: 3000 },
+  ];
+  assert.equal((await call('PUT', `/api/quotes/${a}`, { token: sales, body: { items: lines(10000), paymentSchedule: full } })).status, 200);
+  // 沒帶 paymentSchedule 代表不變更；明細改價後比例列金額跟著變，金額列不動。
+  assert.equal((await call('PUT', `/api/quotes/${a}`, { token: sales, body: { items: lines(20000) } })).status, 200);
+  quote = await get(a);
+  assert.deepEqual(quote.paymentSchedule.map((row) => row.amount), [6000, 8000, 3000]);
+  assert.equal((await call('POST', `/api/quotes/${a}/submit`, { token: sales })).status, 400);
+  full[2].amount = 6000;
+  assert.equal((await call('PUT', `/api/quotes/${a}`, { token: sales, body: { items: lines(20000), paymentSchedule: full } })).status, 200);
+
+  // 輸入檢查：缺說明、比例超過 100、輸入方式不正確。
+  const bad = (schedule) => call('PUT', `/api/quotes/${a}`, { token: sales, body: { items: lines(20000), paymentSchedule: schedule } });
+  assert.equal((await bad([{ description: '', inputMode: 'percent', percent: 10 }])).status, 400);
+  assert.equal((await bad([{ description: 'x', inputMode: 'percent', percent: 101 }])).status, 400);
+  assert.equal((await bad([{ description: 'x', inputMode: 'other', percent: 10 }])).status, 400);
+  assert.equal((await bad([{ description: 'x', inputMode: 'percent', percent: 10, deliveryTerms: 'a'.repeat(501) }])).status, 400, '單期交貨條件上限 500 字');
+  assert.equal((await get(a)).paymentSchedule.length, 3, '輸入錯誤時不改動既有分期');
+
+  assert.equal((await call('POST', `/api/quotes/${a}/submit`, { token: sales })).status, 200);
+  await call('POST', `/api/quotes/${a}/approve`, { token: manager });
+  await call('POST', `/api/quotes/${a}/send`, { token: sales });
+
+  // 客戶公開頁帶出分期（金額為後端換算結果）。
+  const link = await call('POST', `/api/quotes/${a}/share-links`, { token: sales, body: { expireDays: 7 } });
+  assert.equal(link.status, 201, JSON.stringify(link.data));
+  const view = await call('POST', '/api/public/quotes/view', { body: { token: link.data.token } });
+  assert.deepEqual(view.data.quote.paymentSchedule.map((row) => row.amount), [6000, 8000, 6000]);
+  assert.equal(view.data.quote.paymentSchedule[0].deliveryTerms, '簽約後 7 天內出貨第一批\n含安裝');
+
+  // 改版沿用分期。
+  const revision = await call('POST', `/api/quotes/${a}/revise`, { token: sales });
+  assert.equal(revision.status, 201);
+  const copied = await get(revision.data.id);
+  assert.deepEqual(copied.paymentSchedule.map((row) => [row.description, row.amount]), [['訂金', 6000], ['到貨', 8000], ['驗收', 6000]]);
+  assert.equal(copied.paymentSchedule[0].deliveryTerms, '簽約後 7 天內出貨第一批\n含安裝', '改版沿用每期的交貨條件');
+
+  // 含稅報價：基準為含稅總計 100；33.33% × 2 + 33.34% 各自四捨五入只有 99，尾差補在最後一期。
+  const b = await create({ title: '分期 B', taxIncluded: true, items: lines(100), paymentSchedule: [
+    { description: '一', inputMode: 'percent', percent: 33.33 },
+    { description: '二', inputMode: 'percent', percent: 33.33 },
+    { description: '三', inputMode: 'percent', percent: 33.34 },
+  ] });
+  quote = await get(b);
+  assert.equal(quote.paymentBase, 100);
+  assert.deepEqual(quote.paymentSchedule.map((row) => row.amount), [33, 33, 34]);
+  assert.equal((await call('POST', `/api/quotes/${b}/submit`, { token: sales })).status, 200, '尾差補齊後加總等於含稅總計');
+
+  // 沒有分期的報價不受限制。
+  const c = await create({ title: '無分期', items: lines(500) });
+  assert.equal((await call('POST', `/api/quotes/${c}/submit`, { token: sales })).status, 200);
 });
 
 await step('匯出 PDF 與 Excel', async () => {

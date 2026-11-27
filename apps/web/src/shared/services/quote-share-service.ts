@@ -142,6 +142,8 @@ export interface PublicQuoteData {
   taxAmount: number;
   total: number;
   paymentTerms: string | null;
+  /** 付款條件分期；金額為後端依報價總價換算的結果 */
+  paymentSchedule: { description: string; inputMode: 'percent' | 'amount'; percent: number | null; amount: number; deliveryTerms: string | null }[];
   deliveryTerms: string | null;
   terms: string | null;
   note: string | null;

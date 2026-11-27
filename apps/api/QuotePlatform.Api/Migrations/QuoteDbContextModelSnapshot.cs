@@ -2000,6 +2000,64 @@ namespace QuotePlatform.Api.Migrations
                     b.ToTable("quote_items", (string)null);
                 });
 
+            modelBuilder.Entity("QuotePlatform.Api.Infrastructure.QuotePaymentTerm", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .HasComment("分期識別碼");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)")
+                        .HasComment("該期金額，由後端依報價總價換算");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("char(36)")
+                        .HasComment("所屬公司識別碼");
+
+                    b.Property<string>("DeliveryTerms")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)")
+                        .HasComment("該期對應的交貨條件（多行文字，選填）；與付款 1:1");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)")
+                        .HasComment("款項說明（如訂金、第一批到貨、驗收後）");
+
+                    b.Property<string>("InputMode")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)")
+                        .HasComment("輸入方式：percent 比例、amount 金額");
+
+                    b.Property<decimal?>("Percent")
+                        .HasPrecision(7, 4)
+                        .HasColumnType("decimal(7,4)")
+                        .HasComment("比例（百分比）；僅比例輸入時有值");
+
+                    b.Property<Guid>("QuoteId")
+                        .HasColumnType("char(36)")
+                        .HasComment("所屬報價單識別碼");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("int")
+                        .HasComment("排列順序");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("QuoteId");
+
+                    b.HasIndex("CompanyId", "QuoteId", "SortOrder");
+
+                    b.ToTable("quote_payment_terms", null, t =>
+                        {
+                            t.HasComment("報價單付款條件分期；各期金額加總須等於報價總價");
+                        });
+                });
+
             modelBuilder.Entity("QuotePlatform.Api.Infrastructure.QuoteShareLink", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2884,6 +2942,15 @@ namespace QuotePlatform.Api.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("QuotePlatform.Api.Infrastructure.QuotePaymentTerm", b =>
+                {
+                    b.HasOne("QuotePlatform.Api.Infrastructure.Quote", null)
+                        .WithMany("PaymentSchedule")
+                        .HasForeignKey("QuoteId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("QuotePlatform.Api.Infrastructure.QuoteShareLink", b =>
                 {
                     b.HasOne("QuotePlatform.Api.Infrastructure.Company", null)
@@ -2983,6 +3050,8 @@ namespace QuotePlatform.Api.Migrations
             modelBuilder.Entity("QuotePlatform.Api.Infrastructure.Quote", b =>
                 {
                     b.Navigation("Items");
+
+                    b.Navigation("PaymentSchedule");
                 });
 #pragma warning restore 612, 618
         }

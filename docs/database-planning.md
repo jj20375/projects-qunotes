@@ -2,7 +2,7 @@
 
 DDL 草稿見 [database-schema.sql](./database-schema.sql)；實作時以 EF Core entity + migration 為準，兩者必須同步更新。
 
-**目前狀態**：第一階段的 12 張表（`users`、`refresh_tokens`、`companies`、`company_settings`、`departments`、`department_closure`、`company_memberships`、`roles`、`permissions`、`role_permissions`、`user_permissions`、`audit_logs`）已由 migration `InitialIdentity` 建立，entity 在 `apps/api/QuotePlatform.Api/Infrastructure/Entities.cs`。第二階段的 `clients`、`client_contacts`、`projects`、`project_members`、`project_status_histories`、`number_sequences` 由 migration `AddClientsAndProjects` 建立，entity 在 `Infrastructure/BusinessEntities.cs`。第三階段的 `quotes`、`quote_items`、`products`、`import_jobs`、`import_mapping_profiles` 由 migration `AddQuotesAndProducts` 建立，entity 在 `Infrastructure/QuoteEntities.cs`。第四階段的 `files`、`attachments`、`project_orders`、`project_warranties`、`project_invoices` 由 migration `AddProjectDocumentsAndFiles` 建立，entity 在 `Infrastructure/DocumentEntities.cs`。報價單格式所需的 `companies.EnglishName`、`company_settings.QuoteNumberPattern` 由 migration `AddQuoteBranding` 新增。出貨單 `project_shipments` 由 migration `AddProjectShipments` 建立。客戶所屬部門 `clients.DepartmentId` 與自訂角色建立者 `roles.CreatedBy` 由 migration `AddClientDepartmentAndRoleCreator` 新增。專案跟進紀錄 `project_followups` 與 `projects.LastFollowUpAt`、`projects.NextFollowUpOn` 由 migration `AddProjectFollowUps` 建立，entity 在 `Infrastructure/FollowUpEntities.cs`。站內通知 `notifications`（跟進到期提醒）由 migration `AddNotifications` 建立，entity 在 `Infrastructure/NotificationEntities.cs`。議價用的明細單價鎖定 `quote_items.PriceLocked` 由 migration `AddQuoteItemPriceLocked` 新增。草稿中的 `quote_templates` 與 `upload_sessions` 尚未建立。
+**目前狀態**：第一階段的 12 張表（`users`、`refresh_tokens`、`companies`、`company_settings`、`departments`、`department_closure`、`company_memberships`、`roles`、`permissions`、`role_permissions`、`user_permissions`、`audit_logs`）已由 migration `InitialIdentity` 建立，entity 在 `apps/api/QuotePlatform.Api/Infrastructure/Entities.cs`。第二階段的 `clients`、`client_contacts`、`projects`、`project_members`、`project_status_histories`、`number_sequences` 由 migration `AddClientsAndProjects` 建立，entity 在 `Infrastructure/BusinessEntities.cs`。第三階段的 `quotes`、`quote_items`、`products`、`import_jobs`、`import_mapping_profiles` 由 migration `AddQuotesAndProducts` 建立，entity 在 `Infrastructure/QuoteEntities.cs`。第四階段的 `files`、`attachments`、`project_orders`、`project_warranties`、`project_invoices` 由 migration `AddProjectDocumentsAndFiles` 建立，entity 在 `Infrastructure/DocumentEntities.cs`。報價單格式所需的 `companies.EnglishName`、`company_settings.QuoteNumberPattern` 由 migration `AddQuoteBranding` 新增。出貨單 `project_shipments` 由 migration `AddProjectShipments` 建立。客戶所屬部門 `clients.DepartmentId` 與自訂角色建立者 `roles.CreatedBy` 由 migration `AddClientDepartmentAndRoleCreator` 新增。專案跟進紀錄 `project_followups` 與 `projects.LastFollowUpAt`、`projects.NextFollowUpOn` 由 migration `AddProjectFollowUps` 建立，entity 在 `Infrastructure/FollowUpEntities.cs`。站內通知 `notifications`（跟進到期提醒）由 migration `AddNotifications` 建立，entity 在 `Infrastructure/NotificationEntities.cs`。議價用的明細單價鎖定 `quote_items.PriceLocked` 由 migration `AddQuoteItemPriceLocked` 新增。報價付款與交貨條件分期 `quote_payment_terms` 由 migration `AddQuotePaymentTerms` 建立，entity 在 `Infrastructure/QuoteEntities.cs`。草稿中的 `quote_templates` 與 `upload_sessions` 尚未建立。
 
 第三階段與草稿的差異：`quotes` 多了 `NetAmount`（未稅金額，含稅報價時由總額反推）、`SubmittedBy／SubmittedAt`、`StatusReason`（退回或拒絕原因），沒有 `LastPdfFileId`（PDF 即時產生，不存檔）；`import_jobs` 多了 `FileName`，`FileId` 待第四階段檔案服務上線再保存原始檔；`quote_templates` 尚未建立。
 
@@ -83,6 +83,7 @@ erDiagram
     clients ||--o{ quotes : billed_to
     quotes ||--o{ quotes : revision_of
     quotes ||--o{ quote_items : lines
+    quotes ||--o{ quote_payment_terms : payment
     products ||--o{ quote_items : ref
     quote_templates ||--o{ quotes : layout
     import_jobs ||--o| quotes : creates
@@ -147,6 +148,7 @@ erDiagram
 |---|---|
 | `quotes` | unique(`CompanyId`,`QuoteNo`,`RevisionNo`)；索引(`CompanyId`,`ProjectId`)、(`CompanyId`,`Status`,`QuoteDate`)、(`CompanyId`,`AcceptedAt`)。保存客戶快照、折扣、稅別（應稅／零稅率／免稅、含稅或外加）、小計、稅額、總計、成本與毛利；`Source` 記錄來源；`IsLatest` 標示最新版 |
 | `quote_items` | 明細。`LineType` = item／section／subtotal／note；`Amount` 由後端重算；`UnitCost` 只在有 `view_cost` 時回傳；`PriceLocked` 為「調整至目標總價」分攤時不變動的列，改版時沿用 |
+| `quote_payment_terms` | 付款條件分期，一期一列（`Description` 款項說明、`InputMode` = percent／amount、`Percent` 比例、`Amount` 金額、`DeliveryTerms` 該期交貨條件，選填；付款與交貨一期一筆 1:1）；`Amount` 由後端依總價換算，比例列隨明細改價重算，全為比例且合計 100% 時尾差補最後一期。加總基準跟隨單價模式：`TaxIncluded` 為真對 `Total`，否則對 `NetAmount`；草稿可暫存不平衡，送審時加總必須等於基準，沒有分期列則不限制。`quotes.PaymentTerms`、`quotes.DeliveryTerms` 保留為舊文字，只供既有報價與匯入顯示。FK 到 `quotes` 級聯刪除；索引(`CompanyId`,`QuoteId`,`SortOrder`) |
 | `quote_templates` | PDF／Excel 範本設定，`TemplateFileId` 指向 Excel 範本檔 |
 | `import_jobs` | Excel 範本、舊報價、OCR 共用的兩階段匯入工作；`PreviewJson` 存解析結果供修正 |
 | `import_mapping_profiles` | 舊報價格式對照：工作表、表頭列、資料起始列、欄位對照、表頭儲存格對照 |

@@ -167,6 +167,58 @@ public sealed class Quote : ICompanyOwned, ISoftDelete
 
     /// <summary>報價品項明細導航集合。</summary>
     public List<QuoteItem> Items { get; set; } = [];
+
+    /// <summary>付款條件分期清單；各期金額加總須等於報價總價（見 QuotePaymentSchedule）。</summary>
+    public List<QuotePaymentTerm> PaymentSchedule { get; set; } = [];
+}
+
+/// <summary>
+/// 報價付款條件的一期（例如「訂金 30%」「驗收後 70%」）。
+/// 各期金額加總須等於報價單總價；已送審的報價內容鎖定，分期隨之鎖定，要改只能改版。
+/// </summary>
+public sealed class QuotePaymentTerm : ICompanyOwned
+{
+    /// <summary>分期識別碼 (Primary Key)。</summary>
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    /// <summary>所屬公司租戶 ID。</summary>
+    public Guid CompanyId { get; set; }
+
+    /// <summary>所屬報價單 ID。</summary>
+    public Guid QuoteId { get; set; }
+
+    /// <summary>排列順序號碼。</summary>
+    public int SortOrder { get; set; }
+
+    /// <summary>款項說明（如訂金、第一批到貨、驗收後）。</summary>
+    public string Description { get; set; } = string.Empty;
+
+    /// <summary>輸入方式（參考 <see cref="QuotePaymentInputModes"/>）：使用者填的是比例還是金額。</summary>
+    public string InputMode { get; set; } = QuotePaymentInputModes.Percent;
+
+    /// <summary>比例（百分比）；僅比例輸入時有值。</summary>
+    public decimal? Percent { get; set; }
+
+    /// <summary>該期金額；由後端依報價總價換算並儲存，前端數字只作顯示。</summary>
+    public decimal Amount { get; set; }
+
+    /// <summary>該期對應的交貨條件（多行文字，選填）；一期付款對應一次交貨，兩者 1:1。</summary>
+    public string? DeliveryTerms { get; set; }
+}
+
+/// <summary>
+/// 付款條件分期的輸入方式常數。
+/// </summary>
+public static class QuotePaymentInputModes
+{
+    /// <summary>以比例輸入，金額由後端依報價總價換算。</summary>
+    public const string Percent = "percent";
+
+    /// <summary>直接輸入金額，比例不儲存。</summary>
+    public const string Amount = "amount";
+
+    /// <summary>所有合法輸入方式陣列。</summary>
+    public static readonly string[] All = [Percent, Amount];
 }
 
 /// <summary>
