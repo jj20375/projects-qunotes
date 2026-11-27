@@ -13,7 +13,7 @@ public sealed class FollowUpsController(FollowUpService service, FollowUpTodoSer
     /// <summary>
     /// 跨專案跟進紀錄總表（目前資料範圍內的所有專案）。
     /// </summary>
-    /// <param name="query">關鍵字、類型、撰寫人、部門、專案、日期區間、排序與分頁。</param>
+    /// <param name="query">關鍵字、類型、狀態、撰寫人、部門、專案、日期區間、排序與分頁。</param>
     /// <param name="cancellationToken">非同步取消權杖。</param>
     /// <returns>傳回 { total, page, pageSize, items }。</returns>
     [HttpGet("followups")]
@@ -21,7 +21,7 @@ public sealed class FollowUpsController(FollowUpService service, FollowUpTodoSer
         TryCompany("followups", "read", out var scope) ? ToResult(await service.SearchAsync(scope, query, cancellationToken)) : Forbidden();
 
     /// <summary>
-    /// 今日待辦：下次聯絡日已逾期、今天或 7 天內到期的專案。
+    /// 今日待辦：約定日期已逾期、今天或 7 天內到期的待處理紀錄（一筆一列）。
     /// </summary>
     /// <param name="query">區間、是否只看自己的與分頁。</param>
     /// <param name="cancellationToken">非同步取消權杖。</param>
@@ -35,12 +35,13 @@ public sealed class FollowUpsController(FollowUpService service, FollowUpTodoSer
     /// </summary>
     /// <param name="projectId">專案識別碼。</param>
     /// <param name="type">類型篩選（call、visit、meeting、email、message、other）。</param>
+    /// <param name="status">處理狀態篩選（pending 待處理、done 已完成）。</param>
     /// <param name="query">關鍵字與分頁。</param>
     /// <param name="cancellationToken">非同步取消權杖。</param>
-    /// <returns>分頁結果、寫入旗標與專案目前的跟進狀態。</returns>
+    /// <returns>分頁結果、寫入旗標、專案目前的跟進狀態，以及專案全部的待處理紀錄 <c>pending</c>。</returns>
     [HttpGet("projects/{projectId:guid}/followups")]
-    public async Task<ActionResult> ListByProject(Guid projectId, [FromQuery] string? type, [FromQuery] ListQuery query, CancellationToken cancellationToken) =>
-        TryCompany("followups", "read", out var scope) ? ToResult(await service.ListByProjectAsync(scope, projectId, type, query, cancellationToken)) : Forbidden();
+    public async Task<ActionResult> ListByProject(Guid projectId, [FromQuery] string? type, [FromQuery] string? status, [FromQuery] ListQuery query, CancellationToken cancellationToken) =>
+        TryCompany("followups", "read", out var scope) ? ToResult(await service.ListByProjectAsync(scope, projectId, type, status, query, cancellationToken)) : Forbidden();
 
     /// <summary>
     /// 專案客戶的聯絡人（表單下拉選單用）。
@@ -86,12 +87,22 @@ public sealed class FollowUpsController(FollowUpService service, FollowUpTodoSer
         TryCompany("followups", "delete", out var scope) ? ToResult(await service.DeleteAsync(scope, id, cancellationToken)) : Forbidden();
 
     /// <summary>
-    /// 不用跟進：清掉專案目前的下次聯絡日。
+    /// 標示一筆待處理紀錄已完成。
     /// </summary>
-    /// <param name="projectId">專案識別碼。</param>
+    /// <param name="id">跟進紀錄識別碼。</param>
     /// <param name="cancellationToken">非同步取消權杖。</param>
-    /// <returns>專案重算後的跟進狀態。</returns>
-    [HttpPost("projects/{projectId:guid}/followups/dismiss-next")]
-    public async Task<ActionResult> DismissNext(Guid projectId, CancellationToken cancellationToken) =>
-        TryCompany("followups", "update", out var scope) ? ToResult(await service.DismissNextAsync(scope, projectId, cancellationToken)) : Forbidden();
+    /// <returns>完成後的紀錄與專案重算後的跟進狀態；這筆不是待處理時回 400。</returns>
+    [HttpPost("followups/{id:guid}/complete")]
+    public async Task<ActionResult> Complete(Guid id, CancellationToken cancellationToken) =>
+        TryCompany("followups", "update", out var scope) ? ToResult(await service.CompleteAsync(scope, id, cancellationToken)) : Forbidden();
+
+    /// <summary>
+    /// 把已完成的紀錄重新開啟為待處理（需要有約定日期）。
+    /// </summary>
+    /// <param name="id">跟進紀錄識別碼。</param>
+    /// <param name="cancellationToken">非同步取消權杖。</param>
+    /// <returns>重新開啟後的紀錄與專案重算後的跟進狀態。</returns>
+    [HttpPost("followups/{id:guid}/reopen")]
+    public async Task<ActionResult> Reopen(Guid id, CancellationToken cancellationToken) =>
+        TryCompany("followups", "update", out var scope) ? ToResult(await service.ReopenAsync(scope, id, cancellationToken)) : Forbidden();
 }

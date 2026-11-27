@@ -4,7 +4,7 @@ using QuotePlatform.Api.Modules.Common;
 
 namespace QuotePlatform.Api.Modules.FollowUps;
 
-/// <summary>專案跟進紀錄：專案內列表、聯絡人、新增修改刪除、不用跟進，以及專案跟進狀態的重算。</summary>
+/// <summary>專案跟進紀錄：專案內列表、聯絡人、新增修改刪除、標示完成與重新開啟，以及專案跟進狀態的重算。</summary>
 /// <remarks>
 /// 可見範圍一律經 <see cref="ProjectAccessService"/>，看不到專案回 404。
 /// 專案的 LastFollowUpAt／NextFollowUpOn 只由 <see cref="SaveAndRecalculateAsync"/> 寫入。
@@ -17,18 +17,25 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
     /// <param name="scope">目前使用者範圍。</param>
     /// <param name="projectId">專案識別碼。</param>
     /// <param name="type">類型篩選；null 表示全部。</param>
+    /// <param name="status">處理狀態篩選（pending、done）；null 表示全部。</param>
     /// <param name="query">關鍵字（主旨、內容、對象）與分頁。</param>
     /// <param name="cancellationToken">非同步取消權杖。</param>
-    /// <returns>分頁結果、寫入旗標與專案目前的跟進狀態。</returns>
-    public async Task<ServiceResult<object>> ListByProjectAsync(RequestScope scope, Guid projectId, string? type, ListQuery query, CancellationToken cancellationToken)
+    /// <returns>
+    /// 分頁結果、寫入旗標與專案目前的跟進狀態；<c>pending</c> 是這個專案全部的待處理紀錄（約定日期由近到遠，不受篩選與分頁影響），
+    /// 畫面用它列出所有要處理的事。
+    /// </returns>
+    public async Task<ServiceResult<object>> ListByProjectAsync(RequestScope scope, Guid projectId, string? type, string? status, ListQuery query, CancellationToken cancellationToken)
     {
         var project = await access.GetAsync(scope, projectId, track: false, cancellationToken);
         if (project is null) return ServiceResult<object>.NotFound("找不到專案。");
         type = FollowUpRules.Clean(type);
         if (type is not null && !FollowUpTypes.All.Contains(type)) return ServiceResult<object>.BadRequest("跟進類型不正確。");
+        status = FollowUpRules.Clean(status);
+        if (status is not null && !FollowUpStatuses.All.Contains(status)) return ServiceResult<object>.BadRequest("處理狀態不正確。");
 
         var rows = db.ProjectFollowUps.AsNoTracking().Where(value => value.ProjectId == projectId);
         if (type is not null) rows = rows.Where(value => value.Type == type);
+        if (status is not null) rows = rows.Where(value => value.Status == status);
         if (query.KeywordText is string keyword)
         {
             rows = rows.Where(value => value.Summary.Contains(keyword)
@@ -47,6 +54,9 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
             page = query.PageValue,
             pageSize = query.PageSizeValue,
             items,
+            pending = await ToItems(db.ProjectFollowUps.AsNoTracking()
+                .Where(value => value.ProjectId == projectId && value.Status == FollowUpStatuses.Pending)
+                .OrderBy(value => value.NextFollowUpOn).ThenBy(value => value.CreatedAt).ThenBy(value => value.Id)).ToListAsync(cancellationToken),
             project = await StateAsync(projectId, cancellationToken),
         });
     }
@@ -64,6 +74,8 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
         if (query.From is DateOnly from && query.To is DateOnly to && from > to) return ServiceResult<object>.BadRequest("起始日期不可晚於結束日期。");
         var type = FollowUpRules.Clean(query.Type);
         if (type is not null && !FollowUpTypes.All.Contains(type)) return ServiceResult<object>.BadRequest("跟進類型不正確。");
+        var status = FollowUpRules.Clean(query.Status);
+        if (status is not null && !FollowUpStatuses.All.Contains(status)) return ServiceResult<object>.BadRequest("處理狀態不正確。");
 
         var projects = access.VisibleProjects(scope);
         if (query.DepartmentId is Guid departmentId)
@@ -74,16 +86,17 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
 
         var rows = db.ProjectFollowUps.AsNoTracking().Where(value => projects.Any(project => project.Id == value.ProjectId));
         if (type is not null) rows = rows.Where(value => value.Type == type);
+        if (status is not null) rows = rows.Where(value => value.Status == status);
         if (query.CreatedBy is Guid createdBy) rows = rows.Where(value => value.CreatedBy == createdBy);
         if (query.From is DateOnly fromDate)
         {
             var fromAt = BusinessTime.StartOfDay(fromDate);
-            rows = rows.Where(value => value.OccurredAt >= fromAt);
+            rows = rows.Where(value => value.CreatedAt >= fromAt);
         }
         if (query.To is DateOnly toDate)
         {
             var toAt = BusinessTime.StartOfDay(toDate.AddDays(1));
-            rows = rows.Where(value => value.OccurredAt < toAt);
+            rows = rows.Where(value => value.CreatedAt < toAt);
         }
         if (FollowUpRules.Clean(query.Keyword) is string keyword)
         {
@@ -98,11 +111,12 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
         var pageSize = Math.Clamp(query.PageSize ?? 20, 1, 200);
         var page = Math.Max(query.Page ?? 1, 1);
         var total = await rows.CountAsync(cancellationToken);
-        var sorted = (query.Sort == "createdAt", query.Desc ?? true) switch
+        // 依約定日期排序時，沒有約定日期的不論升降冪都排最後，同一天再依記錄時間新到舊。
+        var sorted = (query.Sort == "nextFollowUpOn", query.Desc ?? true) switch
         {
-            (true, true) => rows.OrderByDescending(value => value.CreatedAt).ThenByDescending(value => value.Id),
-            (true, false) => rows.OrderBy(value => value.CreatedAt).ThenBy(value => value.Id),
-            (false, false) => rows.OrderBy(value => value.OccurredAt).ThenBy(value => value.CreatedAt).ThenBy(value => value.Id),
+            (true, true) => rows.OrderBy(value => value.NextFollowUpOn == null).ThenByDescending(value => value.NextFollowUpOn).ThenByDescending(value => value.CreatedAt).ThenByDescending(value => value.Id),
+            (true, false) => rows.OrderBy(value => value.NextFollowUpOn == null).ThenBy(value => value.NextFollowUpOn).ThenByDescending(value => value.CreatedAt).ThenByDescending(value => value.Id),
+            (false, false) => rows.OrderBy(value => value.CreatedAt).ThenBy(value => value.Id),
             _ => rows.LatestFirst(),
         };
         var items = await ToItems(sorted.Skip((page - 1) * pageSize).Take(pageSize)).ToListAsync(cancellationToken);
@@ -126,14 +140,14 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
                     item.Id,
                     item.ProjectId,
                     item.Type,
-                    item.OccurredAt,
                     item.ContactId,
                     item.ContactName,
                     item.Summary,
                     item.Content,
                     item.NextFollowUpOn,
-                    item.NextAction,
-                    item.NextDismissedAt,
+                    item.Status,
+                    item.CompletedAt,
+                    item.CompletedBy,
                     item.CreatedBy,
                     item.CreatedAt,
                     item.UpdatedBy,
@@ -168,13 +182,17 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
     }
 
     /// <summary>
-    /// 新增跟進紀錄並重算專案的跟進狀態。
+    /// 新增跟進紀錄並重算專案的跟進狀態；可同時把同專案的其他待處理紀錄標為已完成。
     /// </summary>
     /// <param name="scope">目前使用者範圍。</param>
     /// <param name="projectId">專案識別碼。</param>
     /// <param name="input">紀錄內容。</param>
     /// <param name="cancellationToken">非同步取消權杖。</param>
     /// <returns>201 與 <c>{ item, project }</c>。</returns>
+    /// <remarks>
+    /// 有約定日期的新紀錄是待處理；沒有約定日期的只是單純記錄（已完成、不提醒）。
+    /// <see cref="FollowUpInput.CompleteIds"/> 與新紀錄在同一個交易內寫入，需要同時具備修改權限。
+    /// </remarks>
     public async Task<ServiceResult<object>> CreateAsync(RequestScope scope, Guid projectId, FollowUpInput input, CancellationToken cancellationToken)
     {
         var project = await access.GetAsync(scope, projectId, track: false, cancellationToken);
@@ -183,15 +201,34 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
         if (await ValidateAsync(project.Project, input, cancellationToken) is string error) return ServiceResult<object>.BadRequest(error);
 
         var row = new ProjectFollowUp { ProjectId = projectId, CreatedBy = scope.UserId };
-        await ApplyAsync(row, input, cancellationToken);
+        await ApplyAsync(row, input, isNew: true, cancellationToken);
         db.ProjectFollowUps.Add(row);
         audit.Add(scope.CompanyId, scope.UserId, "project_followup", row.Id, "create", after: Snapshot(row));
+
+        // 用 List 而不是陣列：.NET 10 對陣列的 Contains 會改走 ReadOnlySpan 的擴充方法，EF Core 無法翻譯。
+        var completeIds = (input.CompleteIds ?? []).Distinct().ToList();
+        if (completeIds.Count > 0)
+        {
+            if (!project.CanWriteChild(scope, "followups", "update")) return ServiceResult<object>.Forbidden("您沒有修改跟進紀錄的權限，無法同時標為已完成。");
+            var targets = await db.ProjectFollowUps.Where(value => value.ProjectId == projectId && completeIds.Contains(value.Id)).ToListAsync(cancellationToken);
+            if (targets.Count != completeIds.Count || targets.Any(value => value.Status != FollowUpStatuses.Pending))
+            {
+                return ServiceResult<object>.BadRequest("要標為已完成的待處理紀錄不存在，或已經完成。");
+            }
+            var now = DateTimeOffset.UtcNow;
+            foreach (var target in targets)
+            {
+                MarkDone(target, scope.UserId, now);
+                audit.Add(scope.CompanyId, scope.UserId, "project_followup", target.Id, "complete", after: new { viaNewRecord = row.Id });
+            }
+        }
+
         var state = await SaveAndRecalculateAsync(projectId, cancellationToken);
         return ServiceResult<object>.Created(new { item = await ItemAsync(row.Id, cancellationToken), project = state });
     }
 
     /// <summary>
-    /// 修改跟進紀錄並重算專案的跟進狀態；改了下次聯絡日會清掉「不用跟進」。
+    /// 修改跟進紀錄並重算專案的跟進狀態；改了約定日期會重新回到待處理，清掉日期則變成單純記錄。
     /// </summary>
     /// <param name="scope">目前使用者範圍。</param>
     /// <param name="id">跟進紀錄識別碼。</param>
@@ -208,7 +245,7 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
         if (await ValidateAsync(project.Project, input, cancellationToken) is string error) return ServiceResult<object>.BadRequest(error);
 
         var before = Snapshot(row);
-        await ApplyAsync(row, input, cancellationToken);
+        await ApplyAsync(row, input, isNew: false, cancellationToken);
         row.UpdatedBy = scope.UserId;
         row.UpdatedAt = DateTimeOffset.UtcNow;
         audit.Add(scope.CompanyId, scope.UserId, "project_followup", row.Id, "update", before, Snapshot(row));
@@ -217,7 +254,54 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
     }
 
     /// <summary>
-    /// 刪除（軟刪除）跟進紀錄；刪掉最新一筆時，前一筆較早排定的下次聯絡不會復活。
+    /// 標示一筆待處理紀錄已完成；到期通知與待辦隨之消失。
+    /// </summary>
+    /// <param name="scope">目前使用者範圍。</param>
+    /// <param name="id">跟進紀錄識別碼。</param>
+    /// <param name="cancellationToken">非同步取消權杖。</param>
+    /// <returns><c>{ item, project }</c>；這筆本來就不是待處理時回 400。</returns>
+    public async Task<ServiceResult<object>> CompleteAsync(RequestScope scope, Guid id, CancellationToken cancellationToken)
+    {
+        var row = await db.ProjectFollowUps.SingleOrDefaultAsync(value => value.Id == id, cancellationToken);
+        if (row is null) return ServiceResult<object>.NotFound("找不到跟進紀錄。");
+        var project = await access.GetAsync(scope, row.ProjectId, track: false, cancellationToken);
+        if (project is null) return ServiceResult<object>.NotFound("找不到跟進紀錄。");
+        if (Denied(scope, project, "update") is { } denied) return denied;
+        if (row.Status != FollowUpStatuses.Pending) return ServiceResult<object>.BadRequest("這筆待辦已經完成。");
+
+        MarkDone(row, scope.UserId, DateTimeOffset.UtcNow);
+        audit.Add(scope.CompanyId, scope.UserId, "project_followup", row.Id, "complete", after: new { row.NextFollowUpOn });
+        var state = await SaveAndRecalculateAsync(row.ProjectId, cancellationToken);
+        return ServiceResult<object>.Ok(new { item = await ItemAsync(row.Id, cancellationToken), project = state });
+    }
+
+    /// <summary>
+    /// 把已完成的紀錄重新開啟為待處理；沒有約定日期的單純記錄不能開啟。
+    /// </summary>
+    /// <param name="scope">目前使用者範圍。</param>
+    /// <param name="id">跟進紀錄識別碼。</param>
+    /// <param name="cancellationToken">非同步取消權杖。</param>
+    /// <returns><c>{ item, project }</c>。</returns>
+    public async Task<ServiceResult<object>> ReopenAsync(RequestScope scope, Guid id, CancellationToken cancellationToken)
+    {
+        var row = await db.ProjectFollowUps.SingleOrDefaultAsync(value => value.Id == id, cancellationToken);
+        if (row is null) return ServiceResult<object>.NotFound("找不到跟進紀錄。");
+        var project = await access.GetAsync(scope, row.ProjectId, track: false, cancellationToken);
+        if (project is null) return ServiceResult<object>.NotFound("找不到跟進紀錄。");
+        if (Denied(scope, project, "update") is { } denied) return denied;
+        if (row.Status != FollowUpStatuses.Done) return ServiceResult<object>.BadRequest("這筆待辦還沒有完成。");
+        if (row.NextFollowUpOn is null) return ServiceResult<object>.BadRequest("沒有約定日期的紀錄只是單純記錄；請先編輯並填入約定日期。");
+
+        row.Status = FollowUpStatuses.Pending;
+        row.CompletedAt = null;
+        row.CompletedBy = null;
+        audit.Add(scope.CompanyId, scope.UserId, "project_followup", row.Id, "reopen", after: new { row.NextFollowUpOn });
+        var state = await SaveAndRecalculateAsync(row.ProjectId, cancellationToken);
+        return ServiceResult<object>.Ok(new { item = await ItemAsync(row.Id, cancellationToken), project = state });
+    }
+
+    /// <summary>
+    /// 刪除（軟刪除）跟進紀錄；它的待辦與通知一併消失。
     /// </summary>
     /// <param name="scope">目前使用者範圍。</param>
     /// <param name="id">跟進紀錄識別碼。</param>
@@ -231,55 +315,23 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
         if (project is null) return ServiceResult<object>.NotFound("找不到跟進紀錄。");
         if (Denied(scope, project, "delete") is { } denied) return denied;
 
-        var latestId = await db.ProjectFollowUps.Where(value => value.ProjectId == row.ProjectId).LatestFirst().Select(value => value.Id).FirstAsync(cancellationToken);
-        var now = DateTimeOffset.UtcNow;
         row.IsDeleted = true;
-        row.DeletedAt = now;
+        row.DeletedAt = DateTimeOffset.UtcNow;
         audit.Add(scope.CompanyId, scope.UserId, "project_followup", row.Id, "delete", Snapshot(row));
-        if (latestId == row.Id)
-        {
-            // 前一筆的下次聯絡早在寫下這一筆時就視為處理過了；刪掉最新一筆若讓它重新生效，
-            // 待辦與通知會冒出一個早已過期的舊項目。把它標成已取消，要再提醒就重新排定。
-            var previous = await db.ProjectFollowUps.Where(value => value.ProjectId == row.ProjectId && value.Id != row.Id).LatestFirst().FirstOrDefaultAsync(cancellationToken);
-            if (previous is { NextFollowUpOn: not null, NextDismissedAt: null })
-            {
-                previous.NextDismissedAt = now;
-                previous.NextDismissedBy = scope.UserId;
-                audit.Add(scope.CompanyId, scope.UserId, "project_followup", previous.Id, "dismiss_next", after: new { previous.NextFollowUpOn, reason = "deleted_latest" });
-            }
-        }
         return ServiceResult<object>.Ok(new { project = await SaveAndRecalculateAsync(row.ProjectId, cancellationToken) });
     }
 
     /// <summary>
-    /// 「不用跟進」：清掉最新一筆的下次聯絡日。
-    /// </summary>
-    /// <param name="scope">目前使用者範圍。</param>
-    /// <param name="projectId">專案識別碼。</param>
-    /// <param name="cancellationToken">非同步取消權杖。</param>
-    /// <returns><c>{ project }</c>；目前沒有排定時回 400。</returns>
-    public async Task<ServiceResult<object>> DismissNextAsync(RequestScope scope, Guid projectId, CancellationToken cancellationToken)
-    {
-        var project = await access.GetAsync(scope, projectId, track: false, cancellationToken);
-        if (project is null) return ServiceResult<object>.NotFound("找不到專案。");
-        if (Denied(scope, project, "update") is { } denied) return denied;
-
-        var latest = await db.ProjectFollowUps.Where(value => value.ProjectId == projectId).LatestFirst().FirstOrDefaultAsync(cancellationToken);
-        if (latest is not { NextFollowUpOn: not null, NextDismissedAt: null }) return ServiceResult<object>.BadRequest("目前沒有排定下次聯絡。");
-        latest.NextDismissedAt = DateTimeOffset.UtcNow;
-        latest.NextDismissedBy = scope.UserId;
-        audit.Add(scope.CompanyId, scope.UserId, "project_followup", latest.Id, "dismiss_next", after: new { latest.NextFollowUpOn });
-        return ServiceResult<object>.Ok(new { project = await SaveAndRecalculateAsync(projectId, cancellationToken) });
-    }
-
-    /// <summary>
-    /// 取得專案目前的「下次要做的事」。
+    /// 取得專案目前要做的事：約定日期最早的那筆待處理紀錄的主旨。
     /// </summary>
     /// <param name="projectId">專案識別碼。</param>
     /// <param name="cancellationToken">非同步取消權杖。</param>
-    /// <returns>最新一筆的下次要做的事；呼叫端應只在專案的 NextFollowUpOn 有值時使用。</returns>
+    /// <returns>主旨；沒有待處理紀錄時為 null。</returns>
     public Task<string?> NextActionAsync(Guid projectId, CancellationToken cancellationToken) =>
-        db.ProjectFollowUps.AsNoTracking().Where(value => value.ProjectId == projectId).LatestFirst().Select(value => value.NextAction).FirstOrDefaultAsync(cancellationToken);
+        db.ProjectFollowUps.AsNoTracking()
+            .Where(value => value.ProjectId == projectId && value.Status == FollowUpStatuses.Pending && value.NextFollowUpOn != null)
+            .OrderBy(value => value.NextFollowUpOn).ThenBy(value => value.CreatedAt).ThenBy(value => value.Id)
+            .Select(value => (string?)value.Summary).FirstOrDefaultAsync(cancellationToken);
 
     private static ServiceResult<object>? Denied(RequestScope scope, ProjectAccess project, string action)
     {
@@ -287,9 +339,16 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
         return project.Project.Status == ProjectStatuses.Closed ? ServiceResult<object>.BadRequest("已結案的專案不可修改。") : null;
     }
 
+    private static void MarkDone(ProjectFollowUp row, Guid userId, DateTimeOffset now)
+    {
+        row.Status = FollowUpStatuses.Done;
+        row.CompletedAt = now;
+        row.CompletedBy = userId;
+    }
+
     private async Task<string?> ValidateAsync(Project project, FollowUpInput input, CancellationToken cancellationToken)
     {
-        if (FollowUpRules.Validate(input, DateTimeOffset.UtcNow) is string error) return error;
+        if (FollowUpRules.Validate(input) is string error) return error;
         if (input.ContactId is Guid contactId && !await db.ClientContacts.AnyAsync(value => value.Id == contactId && value.ClientId == project.ClientId, cancellationToken))
         {
             return "聯絡人不屬於此專案的客戶。";
@@ -297,10 +356,9 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
         return null;
     }
 
-    private async Task ApplyAsync(ProjectFollowUp row, FollowUpInput input, CancellationToken cancellationToken)
+    private async Task ApplyAsync(ProjectFollowUp row, FollowUpInput input, bool isNew, CancellationToken cancellationToken)
     {
         row.Type = input.Type!;
-        row.OccurredAt = input.OccurredAt!.Value.ToUniversalTime();
         row.ContactId = input.ContactId;
         // 選了聯絡人就存它當下的姓名：聯絡人日後改名或刪除，紀錄仍保留當時的對象。
         row.ContactName = input.ContactId is Guid contactId
@@ -308,21 +366,28 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
             : FollowUpRules.Clean(input.ContactName);
         row.Summary = input.Summary!.Trim();
         row.Content = FollowUpRules.Clean(input.Content);
-        // 下次聯絡日改了代表重新排定，先前按的「不用跟進」不再適用。
-        if (row.NextFollowUpOn != input.NextFollowUpOn)
-        {
-            row.NextDismissedAt = null;
-            row.NextDismissedBy = null;
-        }
+
+        // 狀態跟著約定日期走：沒有日期只是單純記錄（已完成）；新增或改了日期代表重新排定，回到待處理。
+        // 只改主旨等其他欄位時狀態不變，已完成的紀錄不會被改回待處理。
+        var dateChanged = row.NextFollowUpOn != input.NextFollowUpOn;
         row.NextFollowUpOn = input.NextFollowUpOn;
-        row.NextAction = input.NextFollowUpOn is null ? null : FollowUpRules.Clean(input.NextAction);
+        if (input.NextFollowUpOn is null)
+        {
+            row.Status = FollowUpStatuses.Done;
+        }
+        else if (isNew || dateChanged)
+        {
+            row.Status = FollowUpStatuses.Pending;
+            row.CompletedAt = null;
+            row.CompletedBy = null;
+        }
     }
 
     /// <summary>寫入紀錄後在同一個交易內重算專案的跟進狀態。</summary>
     /// <remarks>
     /// 先以不改值的 UPDATE 鎖住專案列，同一專案的並行寫入會在這裡排隊；否則兩邊各自插入紀錄後，
     /// 又互等對方未提交的列與專案列鎖，在 REPEATABLE READ 下會死結（MariaDB 1213）。
-    /// 重算是單一 UPDATE 加子查詢，子查詢的排序必須與 LatestFirst 相同。
+    /// 重算是單一 UPDATE 加子查詢：最後跟進時間取最新建立的一筆，下次聯絡日取所有待處理紀錄中最早的約定日期。
     /// </remarks>
     private async Task<FollowUpProjectState> SaveAndRecalculateAsync(Guid projectId, CancellationToken cancellationToken)
     {
@@ -331,9 +396,10 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
             .ExecuteUpdateAsync(setters => setters.SetProperty(value => value.LastFollowUpAt, value => value.LastFollowUpAt), cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         var latest = db.ProjectFollowUps.Where(value => value.ProjectId == projectId).LatestFirst();
+        var pending = db.ProjectFollowUps.Where(value => value.ProjectId == projectId && value.Status == FollowUpStatuses.Pending && value.NextFollowUpOn != null);
         await db.Projects.Where(value => value.Id == projectId).ExecuteUpdateAsync(setters => setters
-            .SetProperty(value => value.LastFollowUpAt, value => latest.Select(row => (DateTimeOffset?)row.OccurredAt).FirstOrDefault())
-            .SetProperty(value => value.NextFollowUpOn, value => latest.Select(row => row.NextDismissedAt == null ? row.NextFollowUpOn : null).FirstOrDefault()),
+            .SetProperty(value => value.LastFollowUpAt, value => latest.Select(row => (DateTimeOffset?)row.CreatedAt).FirstOrDefault())
+            .SetProperty(value => value.NextFollowUpOn, value => pending.OrderBy(row => row.NextFollowUpOn).Select(row => row.NextFollowUpOn).FirstOrDefault()),
             cancellationToken);
         await RemoveStaleNotificationsAsync(projectId, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -341,43 +407,44 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
     }
 
     /// <summary>
-    /// 刪掉這個專案已經不是「目前下次聯絡日」的到期通知。
+    /// 刪掉這個專案已經不需要處理的到期通知：來源待辦已完成、已刪除，或約定日期已改成別天。
     /// </summary>
     /// <remarks>
-    /// 跟進紀錄被刪除、改期或按了「不用跟進」時，舊日期的通知已經沒有意義；在同一交易裡直接刪除，
-    /// 之後改回同一個日期時才會重新通知，而不是沿用舊的（可能已讀的）通知。
+    /// 完成、改期、刪除之後舊通知已經沒有意義；在同一交易裡直接刪除，
+    /// 之後重新開啟或改回同一個日期時才會重新通知，而不是沿用舊的（可能已讀的）通知。
     /// </remarks>
     private async Task RemoveStaleNotificationsAsync(Guid projectId, CancellationToken cancellationToken)
     {
-        var next = await db.Projects.Where(value => value.Id == projectId).Select(value => value.NextFollowUpOn).SingleAsync(cancellationToken);
-        var notifications = db.Notifications.Where(value => value.ProjectId == projectId && value.Type == NotificationTypes.FollowUpDue);
-        await (next is DateOnly due ? notifications.Where(value => value.DueOn != due) : notifications).ExecuteDeleteAsync(cancellationToken);
+        await db.Notifications
+            .Where(value => value.ProjectId == projectId && value.Type == NotificationTypes.FollowUpDue
+                && !db.ProjectFollowUps.Any(row => row.Id == value.SourceId && row.Status == FollowUpStatuses.Pending && row.NextFollowUpOn == value.DueOn))
+            .ExecuteDeleteAsync(cancellationToken);
     }
 
     private async Task<FollowUpProjectState> StateAsync(Guid projectId, CancellationToken cancellationToken)
     {
         var project = await db.Projects.AsNoTracking().Where(value => value.Id == projectId).Select(value => new { value.LastFollowUpAt, value.NextFollowUpOn }).SingleAsync(cancellationToken);
-        // NextFollowUpOn 有值代表最新一筆的下次聯絡仍有效，下次要做的事就取那一筆。
-        var nextAction = project.NextFollowUpOn is null ? null : await NextActionAsync(projectId, cancellationToken);
-        return new FollowUpProjectState(project.LastFollowUpAt, project.NextFollowUpOn, nextAction);
+        var pendingCount = await db.ProjectFollowUps.AsNoTracking().CountAsync(value => value.ProjectId == projectId && value.Status == FollowUpStatuses.Pending, cancellationToken);
+        var nextAction = pendingCount == 0 ? null : await NextActionAsync(projectId, cancellationToken);
+        return new FollowUpProjectState(project.LastFollowUpAt, project.NextFollowUpOn, nextAction, pendingCount);
     }
 
     private Task<FollowUpItem> ItemAsync(Guid id, CancellationToken cancellationToken) =>
         ToItems(db.ProjectFollowUps.AsNoTracking().Where(value => value.Id == id)).SingleAsync(cancellationToken);
 
-    /// <summary>轉成回傳格式；撰寫人與修改人的姓名以子查詢取得（users 不受公司過濾）。</summary>
+    /// <summary>轉成回傳格式；撰寫人、完成者與修改人的姓名以子查詢取得（users 不受公司過濾）。</summary>
     internal IQueryable<FollowUpItem> ToItems(IQueryable<ProjectFollowUp> rows) => rows.Select(value => new FollowUpItem(
         value.Id,
         value.ProjectId,
         value.Type,
-        value.OccurredAt,
         value.ContactId,
         value.ContactName,
         value.Summary,
         value.Content,
         value.NextFollowUpOn,
-        value.NextAction,
-        value.NextDismissedAt,
+        value.Status,
+        value.CompletedAt,
+        value.CompletedBy == null ? null : new FollowUpUser(value.CompletedBy.Value, db.Users.Where(user => user.Id == value.CompletedBy).Select(user => user.DisplayName).FirstOrDefault()),
         new FollowUpUser(value.CreatedBy, db.Users.Where(user => user.Id == value.CreatedBy).Select(user => user.DisplayName).FirstOrDefault()),
         value.CreatedAt,
         value.UpdatedBy == null ? null : new FollowUpUser(value.UpdatedBy.Value, db.Users.Where(user => user.Id == value.UpdatedBy).Select(user => user.DisplayName).FirstOrDefault()),
@@ -386,13 +453,11 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
     private static object Snapshot(ProjectFollowUp row) => new
     {
         row.Type,
-        row.OccurredAt,
         row.ContactId,
         row.ContactName,
         row.Summary,
         row.Content,
         row.NextFollowUpOn,
-        row.NextAction,
-        row.NextDismissedAt,
+        row.Status,
     };
 }

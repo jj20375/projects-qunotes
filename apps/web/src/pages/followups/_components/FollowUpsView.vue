@@ -2,7 +2,7 @@
 /**
  * @component FollowUpsView
  * 跨專案跟進紀錄總表：列出目前資料範圍內所有專案的紀錄，主管可一次看完部屬的跟進。
- * 篩選、排序、分頁全部送給 API；這頁只讀，修改請點專案連到該專案的「跟進紀錄」頁籤。
+ * 篩選（含待處理／已完成）、排序、分頁全部送給 API；這頁只讀，修改與標示完成請點專案連到該專案的「跟進紀錄」頁籤。
  */
 import { computed, reactive, ref } from 'vue';
 import dayjs, { type Dayjs } from 'dayjs';
@@ -12,12 +12,14 @@ import UserSelect from '@/app/components/UserSelect.vue';
 import { useMe } from '@/app/composables/use-me';
 import { listDirectoryDepartmentsApi } from '@/shared/services/business-service';
 import {
+  FOLLOW_UP_STATUSES,
   FOLLOW_UP_TYPES,
   followUpDue,
   followUpTypeLabel,
   listFollowUpsApi,
   type FollowUpRow,
   type FollowUpSearchQuery,
+  type FollowUpStatus,
 } from '@/shared/services/followup-service';
 import { dataColumns, type SortingState } from '@/shared/table/data-table';
 import { DATA_SCOPE_LABELS } from '@/shared/types/permissions';
@@ -27,16 +29,18 @@ const { me } = useMe();
 const filters = reactive({
   keyword: '',
   type: undefined as string | undefined,
+  status: undefined as FollowUpStatus | undefined,
   createdBy: undefined as string | undefined,
   departmentId: undefined as string | undefined,
   range: [] as Dayjs[],
 });
 const keywordInput = ref('');
-const paging = reactive({ page: 1, pageSize: 20, sort: 'occurredAt' as 'occurredAt' | 'createdAt', desc: true });
+const paging = reactive({ page: 1, pageSize: 20, sort: 'createdAt' as 'createdAt' | 'nextFollowUpOn', desc: true });
 
 const query = computed<FollowUpSearchQuery>(() => ({
   keyword: filters.keyword || undefined,
   type: filters.type,
+  status: filters.status,
   createdBy: filters.createdBy,
   departmentId: filters.departmentId,
   from: filters.range[0]?.format('YYYY-MM-DD'),
@@ -65,34 +69,34 @@ function search() {
 
 function reset() {
   keywordInput.value = '';
-  Object.assign(filters, { keyword: '', type: undefined, createdBy: undefined, departmentId: undefined, range: [] });
+  Object.assign(filters, { keyword: '', type: undefined, status: undefined, createdBy: undefined, departmentId: undefined, range: [] });
   onFilterChange();
 }
 
 function onTableChange(change: TableChange) {
   paging.page = change.page;
   paging.pageSize = change.pageSize;
-  paging.sort = change.sort === 'createdAt' ? 'createdAt' : 'occurredAt';
+  paging.sort = change.sort === 'nextFollowUpOn' ? 'nextFollowUpOn' : 'createdAt';
   paging.desc = change.sort ? change.desc : true;
 }
 
-/** 這筆的下次聯絡是不是專案目前的那一筆（只有它才需要標示逾期）。 */
-function isCurrent(row: FollowUpRow) {
-  return !!row.nextFollowUpOn && !row.nextDismissedAt && row.project?.nextFollowUpOn === row.nextFollowUpOn;
+/** 只有待處理的待辦才需要標示逾期；已完成的灰掉。 */
+function isOpen(row: FollowUpRow) {
+  return !!row.nextFollowUpOn && row.status === 'pending';
 }
 
 const sorting = computed<SortingState>(() => [{ id: paging.sort, desc: paging.desc }]);
 const col = dataColumns<FollowUpRow>();
 const columns = [
-  col.accessor('occurredAt', { header: '發生時間', enableSorting: true, meta: { width: 140 } }),
+  col.accessor('createdAt', { header: '記錄時間', enableSorting: true, meta: { width: 140 } }),
   col.accessor('type', { header: '類型', meta: { width: 80 } }),
   col.accessor((row) => row.project?.name ?? '', { id: 'project', header: '專案', meta: { width: 220 } }),
   col.accessor('clientName', { header: '客戶', meta: { width: 160 } }),
   col.accessor('contactName', { header: '對象', meta: { width: 100 } }),
   col.accessor('summary', { header: '主旨' }),
-  col.accessor('nextFollowUpOn', { header: '下次聯絡', meta: { width: 120 } }),
+  col.accessor('nextFollowUpOn', { header: '約定日期', enableSorting: true, meta: { width: 120 } }),
+  col.accessor('status', { header: '狀態', meta: { width: 90 } }),
   col.accessor((row) => row.createdBy.displayName ?? '', { id: 'createdBy', header: '撰寫人', meta: { width: 100 } }),
-  col.accessor('createdAt', { header: '建立時間', enableSorting: true, meta: { width: 140 } }),
 ];
 </script>
 
@@ -105,6 +109,9 @@ const columns = [
         </a-col>
         <a-col :xs="24" :md="4">
           <a-select v-model:value="filters.type" :options="FOLLOW_UP_TYPES" allow-clear placeholder="全部類型" style="width: 100%" @change="onFilterChange" />
+        </a-col>
+        <a-col :xs="24" :md="4">
+          <a-select v-model:value="filters.status" :options="FOLLOW_UP_STATUSES" allow-clear placeholder="全部狀態" style="width: 100%" @change="onFilterChange" />
         </a-col>
         <a-col :xs="24" :md="4">
           <UserSelect v-model:value="filters.createdBy" allow-clear placeholder="撰寫人" @change="onFilterChange" />
@@ -121,7 +128,7 @@ const columns = [
           />
         </a-col>
         <a-col :xs="24" :md="4">
-          <a-range-picker v-model:value="filters.range" style="width: 100%" @change="onFilterChange" />
+          <a-range-picker v-model:value="filters.range" :placeholder="['記錄日期起', '記錄日期迄']" style="width: 100%" @change="onFilterChange" />
         </a-col>
         <a-col :span="24" class="bar">
           <span class="muted">資料範圍：{{ DATA_SCOPE_LABELS[me?.scope.dataScope ?? 'own'] }}（依專案所屬部門）</span>
@@ -153,23 +160,29 @@ const columns = [
         @change="onTableChange"
       >
         <template #cell="{ columnId, record }">
-          <template v-if="columnId === 'occurredAt'">{{ dayjs(record.occurredAt).format('YYYY-MM-DD HH:mm') }}</template>
-          <template v-else-if="columnId === 'createdAt'">{{ dayjs(record.createdAt).format('YYYY-MM-DD HH:mm') }}</template>
+          <template v-if="columnId === 'createdAt'">{{ dayjs(record.createdAt).format('YYYY-MM-DD HH:mm') }}</template>
           <template v-else-if="columnId === 'type'">{{ followUpTypeLabel(record.type) }}</template>
           <template v-else-if="columnId === 'project'">
             <a v-if="record.project" :href="withBasePath(`/projects/detail?id=${record.project.id}&tab=followups`)">{{ record.project.projectNo }} {{ record.project.name }}</a>
             <span v-else class="muted">—</span>
           </template>
           <template v-else-if="columnId === 'nextFollowUpOn'">
-            <span v-if="record.nextFollowUpOn" :class="['due', isCurrent(record) ? followUpDue(record.nextFollowUpOn, record.project?.status).state : 'inactive']">
+            <span v-if="record.nextFollowUpOn" :class="['due', isOpen(record) ? followUpDue(record.nextFollowUpOn, record.project?.status).state : 'inactive']">
               {{ record.nextFollowUpOn }}
             </span>
             <span v-else class="muted">—</span>
           </template>
+          <template v-else-if="columnId === 'status'">
+            <template v-if="record.nextFollowUpOn">
+              <a-tag v-if="record.status === 'pending'" color="blue">待處理</a-tag>
+              <a-tag v-else color="green">已完成</a-tag>
+            </template>
+            <span v-else class="muted" title="沒有約定日期，只是單純記錄">記錄</span>
+          </template>
         </template>
         <template #expanded="{ record }">
           <div class="content">{{ record.content ?? '（沒有內容）' }}</div>
-          <div v-if="record.nextAction" class="muted">下次要做的事：{{ record.nextAction }}</div>
+          <div v-if="record.completedBy" class="muted">由 {{ record.completedBy.displayName ?? '—' }} 標為完成<template v-if="record.completedAt">於 {{ dayjs(record.completedAt).format('YYYY-MM-DD HH:mm') }}</template></div>
         </template>
       </DataTable>
     </a-card>

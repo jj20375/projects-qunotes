@@ -5,13 +5,14 @@ using QuotePlatform.Api.Modules.FollowUps;
 namespace QuotePlatform.Api.Modules.Notifications;
 
 /// <summary>
-/// 產生一家公司的跟進到期通知：下次聯絡日已到或已逾期的專案，通知負責人，以及排定下次聯絡的那位撰寫人。
+/// 產生一家公司的跟進到期通知：約定日期已到或已逾期的待處理跟進紀錄，通知專案負責人，以及寫下這筆待辦的撰寫人。
+/// 同一個專案有多筆待處理就各自通知，完成後那一筆的通知就不再顯示。
 /// </summary>
 /// <remarks>
 /// 背景工作沒有 JWT，因此以 <see cref="CompanyContext.UseCompany"/> 明確指定公司，再為每位收件人重建他登入時的
 /// <see cref="RequestScope"/>（有效權限與資料範圍），用同一個 <see cref="ProjectAccessService"/> 判斷看不看得到專案、
 /// 有沒有跟進紀錄的讀取權；沒有權限或看不到的人不會收到通知。
-/// 同一收件人、專案、到期日有唯一索引，所以重複執行或多個實例同時執行都不會重複通知。
+/// 同一收件人、專案、到期日與來源紀錄有唯一索引，所以重複執行或多個實例同時執行都不會重複通知。
 /// </remarks>
 public sealed class FollowUpNotificationGenerator(
     QuoteDbContext db,
@@ -51,33 +52,35 @@ public sealed class FollowUpNotificationGenerator(
 
     private async Task<int> GenerateOnceAsync(Company company, DateOnly today, CancellationToken cancellationToken)
     {
-        var due = await db.Projects.AsNoTracking().WithPendingFollowUp()
-            .Where(project => project.NextFollowUpOn <= today)
-            .Select(project => new
+        // 用 List 而不是陣列：.NET 10 對陣列的 Contains 會改走 ReadOnlySpan 的擴充方法，EF Core 無法翻譯。
+        var inactive = FollowUpRules.InactiveProjectStatuses.ToList();
+        var due = await db.ProjectFollowUps.AsNoTracking()
+            .Where(row => row.Status == FollowUpStatuses.Pending && row.NextFollowUpOn != null && row.NextFollowUpOn <= today
+                && db.Projects.Any(project => project.Id == row.ProjectId && !inactive.Contains(project.Status)))
+            .Select(row => new
             {
-                project.Id,
-                project.OwnerUserId,
-                DueOn = project.NextFollowUpOn!.Value,
-                // 排序與 LatestFirst() 相同；關聯子查詢裡不能呼叫自訂方法。
-                Author = db.ProjectFollowUps.Where(row => row.ProjectId == project.Id).OrderByDescending(row => row.OccurredAt).ThenByDescending(row => row.CreatedAt).ThenByDescending(row => row.Id).Select(row => row.CreatedBy).FirstOrDefault(),
+                FollowUpId = row.Id,
+                row.ProjectId,
+                Author = row.CreatedBy,
+                DueOn = row.NextFollowUpOn!.Value,
+                OwnerUserId = db.Projects.Where(project => project.Id == row.ProjectId).Select(project => project.OwnerUserId).First(),
             })
             .ToListAsync(cancellationToken);
         if (due.Count == 0) return 0;
 
-        var existing = new HashSet<(Guid UserId, Guid ProjectId, DateOnly DueOn)>();
-        // 用 List 而不是陣列：.NET 10 對陣列的 Contains 會改走 ReadOnlySpan 的擴充方法，EF Core 無法翻譯。
-        foreach (var ids in due.Select(value => value.Id).Chunk(Batch).Select(chunk => chunk.ToList()))
+        var existing = new HashSet<(Guid UserId, Guid FollowUpId, DateOnly DueOn)>();
+        foreach (var ids in due.Select(value => value.FollowUpId).Chunk(Batch).Select(chunk => chunk.ToList()))
         {
             var rows = await db.Notifications.AsNoTracking()
-                .Where(value => value.Type == NotificationTypes.FollowUpDue && ids.Contains(value.ProjectId))
-                .Select(value => new { value.UserId, value.ProjectId, value.DueOn })
+                .Where(value => value.Type == NotificationTypes.FollowUpDue && ids.Contains(value.SourceId))
+                .Select(value => new { value.UserId, value.SourceId, value.DueOn })
                 .ToListAsync(cancellationToken);
-            foreach (var row in rows) existing.Add((row.UserId, row.ProjectId, row.DueOn));
+            foreach (var row in rows) existing.Add((row.UserId, row.SourceId, row.DueOn));
         }
 
         var wanted = due
-            .SelectMany(project => new[] { project.OwnerUserId, project.Author }.Where(id => id != Guid.Empty).Distinct().Select(userId => (UserId: userId, Project: project)))
-            .Where(value => !existing.Contains((value.UserId, value.Project.Id, value.Project.DueOn)))
+            .SelectMany(item => new[] { item.OwnerUserId, item.Author }.Where(id => id != Guid.Empty).Distinct().Select(userId => (UserId: userId, Item: item)))
+            .Where(value => !existing.Contains((value.UserId, value.Item.FollowUpId, value.Item.DueOn)))
             .GroupBy(value => value.UserId);
 
         var created = 0;
@@ -85,15 +88,15 @@ public sealed class FollowUpNotificationGenerator(
         {
             var scope = await ScopeOfAsync(company, recipient.Key, cancellationToken);
             if (scope is null || !scope.Has("followups", "read")) continue;
-            var candidateIds = recipient.Select(value => value.Project.Id).ToList();
+            var candidateIds = recipient.Select(value => value.Item.ProjectId).Distinct().ToList();
             var visible = new HashSet<Guid>();
             foreach (var ids in candidateIds.Chunk(Batch).Select(chunk => chunk.ToList()))
             {
                 visible.UnionWith(await access.VisibleProjects(scope).Where(project => ids.Contains(project.Id)).Select(project => project.Id).ToListAsync(cancellationToken));
             }
-            foreach (var (_, project) in recipient.Where(value => visible.Contains(value.Project.Id)))
+            foreach (var (_, item) in recipient.Where(value => visible.Contains(value.Item.ProjectId)))
             {
-                db.Notifications.Add(new Notification { CompanyId = company.Id, UserId = recipient.Key, ProjectId = project.Id, DueOn = project.DueOn });
+                db.Notifications.Add(new Notification { CompanyId = company.Id, UserId = recipient.Key, ProjectId = item.ProjectId, DueOn = item.DueOn, SourceId = item.FollowUpId });
                 created++;
             }
         }

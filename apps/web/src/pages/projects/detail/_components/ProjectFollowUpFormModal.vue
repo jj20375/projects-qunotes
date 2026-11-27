@@ -1,10 +1,13 @@
 <script setup lang="ts">
 /**
  * @component ProjectFollowUpFormModal
- * 新增／編輯一筆跟進紀錄。對象可從專案客戶的聯絡人選（由後端依關鍵字搜尋），也可直接輸入姓名。
+ * 新增／編輯一筆跟進紀錄。主旨寫約好要做的事，紀錄只有一個時間點：約定日期（選填，記錄時間由系統自動帶入）。
+ * 有約定日期就是待辦（待處理，到期提醒，直到標為完成）；沒有日期只是單純記錄，不提醒。
+ * 新增時列出這個專案目前的待處理事項，可以順便勾選標為已完成（與新紀錄同一個交易）。
+ * 對象可從專案客戶的聯絡人選（由後端依關鍵字搜尋），也可直接輸入姓名。
  * 前端檢查只是提示，最終以 API 的驗證為準。
  */
-import { reactive, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import dayjs, { type Dayjs } from 'dayjs';
 import { message } from 'ant-design-vue';
 import {
@@ -18,18 +21,17 @@ import {
   type FollowUpType,
 } from '@/shared/services/followup-service';
 
-const props = defineProps<{ open: boolean; projectId: string; record: FollowUp | null }>();
+const props = defineProps<{ open: boolean; projectId: string; record: FollowUp | null; pending: FollowUp[] }>();
 const emit = defineEmits<{ close: []; saved: [state: FollowUpProjectState] }>();
 
 const form = reactive({
   type: 'call' as FollowUpType,
-  occurredAt: dayjs() as Dayjs,
   contactId: null as string | null,
   contactName: '' as string | undefined,
   summary: '',
   content: '',
   nextFollowUpOn: null as Dayjs | null,
-  nextAction: '',
+  completeIds: [] as string[],
 });
 const saving = ref(false);
 const contactOptions = ref<{ value: string; label: string; contactId: string; name: string }[]>([]);
@@ -50,13 +52,12 @@ watch(
     const row = props.record;
     Object.assign(form, {
       type: row?.type ?? 'call',
-      occurredAt: row ? dayjs(row.occurredAt) : dayjs(),
       contactId: row?.contactId ?? null,
       contactName: row?.contactName ?? '',
       summary: row?.summary ?? '',
       content: row?.content ?? '',
       nextFollowUpOn: row?.nextFollowUpOn ? dayjs(row.nextFollowUpOn) : null,
-      nextAction: row?.nextAction ?? '',
+      completeIds: [],
     });
     noContacts.value = false;
     searchContacts('');
@@ -104,6 +105,15 @@ function setNext(days: number) {
   form.nextFollowUpOn = dayjs().add(days, 'day');
 }
 
+// 只是防止選錯：新的約定不會在今天以前；編輯舊紀錄時原本的日期仍可保留。API 不限制。
+function disabledNext(day: Dayjs) {
+  if (props.record?.nextFollowUpOn && day.isSame(props.record.nextFollowUpOn, 'day')) return false;
+  return day.isBefore(dayjs(), 'day');
+}
+
+// 只有新增時才能順便完成別筆；編輯自己這筆時它本身不在選項裡，也不會出現。
+const completable = computed(() => (props.record ? [] : props.pending));
+
 async function save() {
   if (!form.summary.trim()) {
     message.warning('請輸入主旨');
@@ -113,13 +123,12 @@ async function save() {
   try {
     const input: FollowUpInput = {
       type: form.type,
-      occurredAt: form.occurredAt.toISOString(),
       contactId: form.contactId,
       contactName: (form.contactName ?? '').trim() || null,
       summary: form.summary.trim(),
       content: form.content.trim() || null,
       nextFollowUpOn: form.nextFollowUpOn?.format('YYYY-MM-DD') ?? null,
-      nextAction: form.nextFollowUpOn ? form.nextAction.trim() || null : null,
+      ...(props.record || form.completeIds.length === 0 ? {} : { completeIds: form.completeIds }),
     };
     const result = props.record ? await updateFollowUpApi(props.record.id, input) : await createFollowUpApi(props.projectId, input);
     message.success('跟進紀錄已儲存');
@@ -143,15 +152,11 @@ async function save() {
       </a-form-item>
       <a-row :gutter="12">
         <a-col :xs="24" :sm="12">
-          <a-form-item label="發生時間" required>
-            <a-date-picker
-              v-model:value="form.occurredAt"
-              show-time
-              format="YYYY-MM-DD HH:mm"
-              :allow-clear="false"
-              :disabled-date="(day: Dayjs) => day.isAfter(dayjs(), 'day')"
-              style="width: 100%"
-            />
+          <a-form-item label="約定日期" extra="有填日期就是待辦，到期會提醒；不填就只是單純記錄">
+            <a-date-picker v-model:value="form.nextFollowUpOn" :disabled-date="disabledNext" placeholder="與客戶約好的日期" style="width: 100%" />
+            <a-space wrap :size="4" class="quick">
+              <a-button v-for="item in quickNext" :key="item.days" size="small" @click="setNext(item.days)">{{ item.label }}</a-button>
+            </a-space>
           </a-form-item>
         </a-col>
         <a-col :xs="24" :sm="12">
@@ -170,20 +175,30 @@ async function save() {
         </a-col>
       </a-row>
       <a-form-item label="主旨" required>
-        <a-input v-model:value="form.summary" :maxlength="200" show-count placeholder="例如：確認規格、報價後追蹤" />
+        <a-input v-model:value="form.summary" :maxlength="200" show-count placeholder="約好要做的事，例如：寄修正版報價、到場會勘" />
       </a-form-item>
       <a-form-item label="內容">
-        <a-textarea v-model:value="form.content" :maxlength="4000" show-count :auto-size="{ minRows: 3, maxRows: 10 }" />
+        <a-textarea v-model:value="form.content" :maxlength="4000" show-count :auto-size="{ minRows: 3, maxRows: 10 }" placeholder="談話重點、客戶需求等細節" />
       </a-form-item>
-      <a-form-item label="下次聯絡日">
-        <a-space wrap>
-          <a-date-picker v-model:value="form.nextFollowUpOn" :disabled-date="(day: Dayjs) => day.isBefore(form.occurredAt, 'day')" />
-          <a-button v-for="item in quickNext" :key="item.days" size="small" @click="setNext(item.days)">{{ item.label }}</a-button>
-        </a-space>
-      </a-form-item>
-      <a-form-item label="下次要做的事">
-        <a-input v-model:value="form.nextAction" :maxlength="200" :disabled="!form.nextFollowUpOn" placeholder="例如：寄修正版報價、確認交期" />
+      <a-form-item v-if="completable.length" label="順便標為已完成" extra="這次記錄的就是下面哪一件事做完了，勾選後會一起標為已完成。">
+        <a-checkbox-group v-model:value="form.completeIds" class="completable">
+          <a-checkbox v-for="item in completable" :key="item.id" :value="item.id">{{ item.nextFollowUpOn }}　{{ item.summary }}</a-checkbox>
+        </a-checkbox-group>
       </a-form-item>
     </a-form>
   </a-modal>
 </template>
+
+<style scoped>
+.quick {
+  margin-top: 6px;
+}
+.completable {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.completable :deep(.ant-checkbox-wrapper) {
+  margin-inline-start: 0;
+}
+</style>

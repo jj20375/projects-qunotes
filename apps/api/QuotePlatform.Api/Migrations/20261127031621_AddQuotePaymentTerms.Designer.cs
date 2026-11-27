@@ -702,7 +702,7 @@ namespace QuotePlatform.Api.Migrations
 
                     b.Property<DateOnly>("DueOn")
                         .HasColumnType("date")
-                        .HasComment("觸發通知的下次聯絡日（台灣日期）");
+                        .HasComment("觸發通知的日期（台灣日期）；跟進到期為待辦的約定日期");
 
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("char(36)")
@@ -711,6 +711,12 @@ namespace QuotePlatform.Api.Migrations
                     b.Property<DateTimeOffset?>("ReadAt")
                         .HasColumnType("datetime(6)")
                         .HasComment("收件人標示已讀的時間戳記（UTC）；NULL 為未讀");
+
+                    b.Property<Guid>("SourceId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .HasDefaultValue(new Guid("00000000-0000-0000-0000-000000000000"))
+                        .HasComment("來源紀錄識別碼；跟進到期通知為跟進紀錄，其他通知為空識別碼");
 
                     b.Property<string>("Type")
                         .IsRequired()
@@ -728,12 +734,12 @@ namespace QuotePlatform.Api.Migrations
 
                     b.HasIndex("CompanyId", "UserId", "ReadAt", "CreatedAt");
 
-                    b.HasIndex("UserId", "Type", "ProjectId", "DueOn")
+                    b.HasIndex("UserId", "Type", "ProjectId", "DueOn", "SourceId")
                         .IsUnique();
 
                     b.ToTable("notifications", null, t =>
                         {
-                            t.HasComment("站內通知（跟進到期與客戶線上簽回提醒）；同一收件人、類型、專案、日期只有一則");
+                            t.HasComment("站內通知（跟進到期與客戶線上簽回提醒）；同一收件人、類型、專案、日期與來源紀錄只有一則");
 
                             t.HasCheckConstraint("CK_notifications_Type", "Type IN ('followup_due', 'quote_client_accepted', 'quote_client_rejected')");
                         });
@@ -1038,7 +1044,7 @@ namespace QuotePlatform.Api.Migrations
 
                     b.Property<DateTimeOffset?>("LastFollowUpAt")
                         .HasColumnType("datetime(6)")
-                        .HasComment("最新一筆跟進紀錄的發生時間（UTC）；由跟進紀錄重算");
+                        .HasComment("最新一筆跟進紀錄的建立時間（UTC）；由跟進紀錄重算");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -1047,7 +1053,7 @@ namespace QuotePlatform.Api.Migrations
 
                     b.Property<DateOnly?>("NextFollowUpOn")
                         .HasColumnType("date")
-                        .HasComment("下次聯絡日（台灣日期）；最新一筆未填或已按不用跟進時為 NULL");
+                        .HasComment("下次聯絡日（台灣日期）；所有待處理跟進紀錄中最早的約定日期，沒有待處理時為 NULL");
 
                     b.Property<Guid>("OwnerUserId")
                         .HasColumnType("char(36)");
@@ -1219,6 +1225,14 @@ namespace QuotePlatform.Api.Migrations
                         .HasColumnType("char(36)")
                         .HasComment("所屬公司識別碼");
 
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("datetime(6)")
+                        .HasComment("標示完成的時間戳記（UTC）；NULL 表示待處理、單純記錄或舊資料轉入");
+
+                    b.Property<Guid?>("CompletedBy")
+                        .HasColumnType("char(36)")
+                        .HasComment("標示完成的使用者識別碼");
+
                     b.Property<Guid?>("ContactId")
                         .HasColumnType("char(36)")
                         .HasComment("對象聯絡人識別碼；聯絡人刪除時設為 NULL");
@@ -1234,7 +1248,7 @@ namespace QuotePlatform.Api.Migrations
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("datetime(6)")
-                        .HasComment("建立時間戳記（UTC）");
+                        .HasComment("建立時間戳記（UTC）；「最新一筆」的排序依據");
 
                     b.Property<Guid>("CreatedBy")
                         .HasColumnType("char(36)")
@@ -1248,36 +1262,27 @@ namespace QuotePlatform.Api.Migrations
                         .HasColumnType("tinyint(1)")
                         .HasComment("是否已軟刪除");
 
-                    b.Property<string>("NextAction")
-                        .HasMaxLength(200)
-                        .HasColumnType("varchar(200)")
-                        .HasComment("下次要做的事");
-
-                    b.Property<DateTimeOffset?>("NextDismissedAt")
-                        .HasColumnType("datetime(6)")
-                        .HasComment("按「不用跟進」的時間（UTC）；NULL 表示仍需提醒");
-
-                    b.Property<Guid?>("NextDismissedBy")
-                        .HasColumnType("char(36)")
-                        .HasComment("按「不用跟進」的使用者識別碼");
-
                     b.Property<DateOnly?>("NextFollowUpOn")
                         .HasColumnType("date")
-                        .HasComment("下次聯絡日（台灣日期）");
-
-                    b.Property<DateTimeOffset>("OccurredAt")
-                        .HasColumnType("datetime(6)")
-                        .HasComment("互動發生時間（UTC）");
+                        .HasComment("約定日期（台灣日期）；沒有日期的紀錄只是單純記錄");
 
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("char(36)")
                         .HasComment("所屬專案識別碼");
 
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasDefaultValue("done")
+                        .HasComment("處理狀態（pending 待處理 / done 已完成）；沒有約定日期時固定為 done");
+
                     b.Property<string>("Summary")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("varchar(200)")
-                        .HasComment("主旨");
+                        .HasComment("主旨：約好要做的事");
 
                     b.Property<string>("Type")
                         .IsRequired()
@@ -1299,13 +1304,17 @@ namespace QuotePlatform.Api.Migrations
 
                     b.HasIndex("ProjectId");
 
-                    b.HasIndex("CompanyId", "OccurredAt");
+                    b.HasIndex("CompanyId", "CreatedAt");
 
-                    b.HasIndex("CompanyId", "ProjectId", "IsDeleted", "OccurredAt");
+                    b.HasIndex("CompanyId", "Status", "NextFollowUpOn");
+
+                    b.HasIndex("CompanyId", "ProjectId", "IsDeleted", "CreatedAt");
 
                     b.ToTable("project_followups", null, t =>
                         {
-                            t.HasComment("專案跟進紀錄（電話、拜訪、會議等客戶互動與下次聯絡日）");
+                            t.HasComment("專案跟進紀錄（與客戶約定的電話、拜訪、會議等事項與約定日期）");
+
+                            t.HasCheckConstraint("CK_project_followups_Status", "Status IN ('pending', 'done')");
 
                             t.HasCheckConstraint("CK_project_followups_Type", "Type IN ('call', 'visit', 'meeting', 'email', 'message', 'other')");
                         });

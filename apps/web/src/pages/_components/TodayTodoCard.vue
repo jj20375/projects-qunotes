@@ -1,17 +1,24 @@
 <script setup lang="ts">
 /**
  * @component TodayTodoCard
- * 首頁「今日待辦」：下次聯絡日已逾期、今天或 7 天內到期的專案。預設只看自己的
- * （自己負責，或排定下次聯絡的人是自己），可切換成資料範圍內全部。區間、範圍與分頁都由後端處理。
+ * 首頁「今日待辦」：約定日期已逾期、今天或 7 天內到期的待處理跟進紀錄，一筆一列（同一專案有多筆就有多列）。
+ * 預設只看自己的（自己負責的專案，或自己寫的待辦），可切換成資料範圍內全部；可直接標為完成。
+ * 區間、範圍與分頁都由後端處理。
  */
-import { computed, reactive, watch } from 'vue';
-import { keepPreviousData, useQuery } from '@tanstack/vue-query';
+import { computed, reactive, ref, watch } from 'vue';
+import { message } from 'ant-design-vue';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/vue-query';
 import DataTable, { type TableChange } from '@/app/components/DataTable.vue';
-import { FOLLOW_UP_TODO_RANGES, followUpDue, listFollowUpTodoApi, type FollowUpTodoRow } from '@/shared/services/followup-service';
+import { completeFollowUpApi, FOLLOW_UP_TODO_RANGES, followUpDue, listFollowUpTodoApi, type FollowUpTodoRow } from '@/shared/services/followup-service';
+import { useMe } from '@/app/composables/use-me';
 import { dataColumns } from '@/shared/table/data-table';
 import { projectStatusColor, projectStatusLabel } from '@/shared/types/business';
 import { withBasePath } from '@/shared/utils/base-path';
 
+const queryClient = useQueryClient();
+const { can } = useMe();
+const canComplete = can('followups', 'update');
+const busyId = ref('');
 const query = reactive({ range: 'overdue' as 'overdue' | 'today' | 'upcoming', mine: true, page: 1, pageSize: 5 });
 const list = useQuery({ queryKey: ['followup-todo', query], queryFn: () => listFollowUpTodoApi({ ...query }), placeholderData: keepPreviousData });
 const counts = computed(() => list.data.value?.counts ?? { overdue: 0, today: 0, upcoming: 0 });
@@ -45,14 +52,29 @@ function dueText(row: FollowUpTodoRow) {
   return due.days === 1 ? '明天' : `${due.days} 天後`;
 }
 
+/** 標為完成：待辦、鈴鐺、專案頁與專案列表的下次聯絡都跟著變，一起重新整理。 */
+async function complete(row: FollowUpTodoRow) {
+  if (busyId.value) return;
+  busyId.value = row.id;
+  try {
+    await completeFollowUpApi(row.id);
+    message.success('已標為完成');
+    await Promise.all(['followup-todo', 'notifications', 'followups', 'project'].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
+  } catch (error) {
+    message.error((error as Error).message);
+  } finally {
+    busyId.value = '';
+  }
+}
+
 const col = dataColumns<FollowUpTodoRow>();
 const columns = [
-  col.accessor('nextFollowUpOn', { header: '下次聯絡', meta: { width: 150 } }),
+  col.accessor('nextFollowUpOn', { header: '約定日期', meta: { width: 150 } }),
   col.accessor('name', { header: '專案' }),
   col.accessor('clientName', { header: '客戶', meta: { width: 140 } }),
-  col.accessor('nextAction', { header: '下次要做的事' }),
+  col.accessor('nextAction', { header: '要做的事' }),
   col.accessor((row) => row.owner.displayName ?? '', { id: 'owner', header: '負責人', meta: { width: 100 } }),
-  col.display({ id: 'ops', header: '', meta: { width: 90 } }),
+  col.display({ id: 'ops', header: '', meta: { width: 150 } }),
 ];
 </script>
 
@@ -86,16 +108,19 @@ const columns = [
           <div class="muted small">{{ dueText(record) }}</div>
         </template>
         <template v-else-if="columnId === 'name'">
-          <a :href="withBasePath(`/projects/detail?id=${record.id}&tab=followups`)">{{ record.projectNo }} {{ record.name }}</a>
+          <a :href="withBasePath(`/projects/detail?id=${record.projectId}&tab=followups`)">{{ record.projectNo }} {{ record.name }}</a>
           <a-tag :color="projectStatusColor(record.status)" class="status">{{ projectStatusLabel(record.status) }}</a-tag>
         </template>
-        <template v-else-if="columnId === 'nextAction'">{{ record.nextAction ?? '—' }}</template>
+        <template v-else-if="columnId === 'nextAction'">{{ record.nextAction }}</template>
         <template v-else-if="columnId === 'ops'">
-          <a :href="withBasePath(`/projects/detail?id=${record.id}&tab=followups`)">寫跟進</a>
+          <a-space :size="8">
+            <a-button v-if="canComplete" size="small" type="primary" ghost :loading="busyId === record.id" @click="complete(record)">完成</a-button>
+            <a :href="withBasePath(`/projects/detail?id=${record.projectId}&tab=followups`)">寫跟進</a>
+          </a-space>
         </template>
       </template>
       <template #empty>
-        <a-empty :description="query.mine ? '這個區間沒有需要跟進的案子' : '資料範圍內這個區間沒有需要跟進的案子'" />
+        <a-empty :description="query.mine ? '這個區間沒有待處理的事' : '資料範圍內這個區間沒有待處理的事'" />
       </template>
     </DataTable>
   </a-card>

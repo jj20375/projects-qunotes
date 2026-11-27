@@ -1,17 +1,22 @@
 <script setup lang="ts">
 /**
  * @component NotificationBell
- * 頁首的通知鈴鐺：未讀則數、最近的跟進到期通知，點通知會標為已讀並開啟該專案的跟進紀錄。
+ * 頁首的通知鈴鐺：未讀則數、最近的跟進到期通知（一筆待辦一則，同一專案可有多則），點通知會標為已讀並開啟該專案的跟進紀錄；
+ * 跟進到期通知可以直接按「完成」把那筆待辦標為已完成，通知隨即消失。
  * 未讀則數每分鐘自動更新；打開面板時再更新一次。
  */
 import { computed, ref, watch } from 'vue';
 import { BellOutlined } from '@ant-design/icons-vue';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { followUpDue } from '@/shared/services/followup-service';
+import { message } from 'ant-design-vue';
+import { completeFollowUpApi, followUpDue } from '@/shared/services/followup-service';
+import { useMe } from '@/app/composables/use-me';
 import { listNotificationsApi, markAllNotificationsReadApi, markNotificationReadApi, type NotificationItem } from '@/shared/services/notification-service';
 import { withBasePath } from '@/shared/utils/base-path';
 
 const queryClient = useQueryClient();
+const { can } = useMe();
+const canComplete = can('followups', 'update');
 const open = ref(false);
 const page = ref(1);
 const pageSize = 8;
@@ -34,6 +39,15 @@ watch(open, (value) => {
 const refresh = () => queryClient.invalidateQueries({ queryKey: ['notifications'] });
 const markRead = useMutation({ mutationFn: markNotificationReadApi, onSuccess: refresh });
 const markAll = useMutation({ mutationFn: markAllNotificationsReadApi, onSuccess: refresh });
+// 完成後待辦、專案頁與專案列表的下次聯絡也跟著變，一起重新整理。
+const complete = useMutation({
+  mutationFn: completeFollowUpApi,
+  onSuccess: async () => {
+    message.success('已標為完成');
+    await Promise.all(['notifications', 'followup-todo', 'followups', 'project'].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
+  },
+  onError: (error: Error) => message.error(error.message),
+});
 
 /** 通知的狀態文字：到期日與今天的距離。 */
 function statusText(item: NotificationItem) {
@@ -74,10 +88,12 @@ function itemTitle(item: NotificationItem): string {
           <span v-if="!item.readAt" class="dot" />
           <div class="body">
             <div class="title">{{ itemTitle(item) }}</div>
+            <div v-if="item.followUpSubject" class="subject">{{ item.followUpSubject }}</div>
             <div class="meta">
               <template v-if="item.type === 'followup_due'">
-                {{ item.project?.clientName }} ・ 下次聯絡 {{ item.dueOn }}
+                {{ item.project?.clientName }} ・ 約定 {{ item.dueOn }}
                 <a-tag color="red" class="tag">{{ statusText(item) }}</a-tag>
+                <a-button v-if="canComplete && item.followUpId" size="small" type="link" class="done" :loading="complete.isPending.value && complete.variables.value === item.followUpId" @click.stop="complete.mutate(item.followUpId)">完成</a-button>
               </template>
               <template v-else-if="item.type === 'quote_client_accepted'">
                 {{ item.project?.clientName }} ・ {{ item.dueOn }}
@@ -143,6 +159,13 @@ function itemTitle(item: NotificationItem): string {
   font-weight: 600;
   line-height: 1.5;
 }
+.subject {
+  margin-top: 2px;
+  line-height: 1.5;
+}
+.items li.read .subject {
+  color: #666;
+}
 .meta {
   margin-top: 2px;
   color: #888;
@@ -150,6 +173,10 @@ function itemTitle(item: NotificationItem): string {
 }
 .tag {
   margin-left: 6px;
+}
+.done {
+  padding: 0 4px;
+  height: auto;
 }
 .pager {
   margin-top: 8px;

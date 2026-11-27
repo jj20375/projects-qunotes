@@ -113,6 +113,7 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
 
         var canReadFollowUps = scope.Has("followups", "read");
         var nextAction = canReadFollowUps && project.NextFollowUpOn is not null ? await followUps.NextActionAsync(projectId, cancellationToken) : null;
+        var pendingFollowUps = canReadFollowUps ? await db.ProjectFollowUps.CountAsync(value => value.ProjectId == projectId && value.Status == FollowUpStatuses.Pending, cancellationToken) : (int?)null;
         var nextStatuses = projectAccess.CanWrite
             ? ProjectStatuses.Transitions[project.Status].Where(value => value != ProjectStatuses.Closed || scope.HasOption("projects", "close")).ToArray()
             : [];
@@ -138,6 +139,7 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
             lastFollowUpAt = canReadFollowUps ? project.LastFollowUpAt : null,
             nextFollowUpOn = canReadFollowUps ? project.NextFollowUpOn : null,
             nextAction,
+            pendingFollowUps,
             project.CreatedAt,
             project.UpdatedAt,
             myRole = project.OwnerUserId == scope.UserId ? "owner" : projectAccess.MemberRole,

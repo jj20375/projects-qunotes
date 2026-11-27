@@ -385,31 +385,32 @@ public sealed class QuoteDbContext(DbContextOptions<QuoteDbContext> options, Com
         {
             entity.ToTable("project_followups", table =>
             {
-                table.HasComment("專案跟進紀錄（電話、拜訪、會議等客戶互動與下次聯絡日）");
+                table.HasComment("專案跟進紀錄（與客戶約定的電話、拜訪、會議等事項與約定日期）");
                 table.HasCheckConstraint("CK_project_followups_Type", "Type IN ('call', 'visit', 'meeting', 'email', 'message', 'other')");
+                table.HasCheckConstraint("CK_project_followups_Status", "Status IN ('pending', 'done')");
             });
             entity.HasKey(value => value.Id);
             entity.Property(value => value.Id).HasComment("跟進紀錄唯一識別碼");
             entity.Property(value => value.CompanyId).HasComment("所屬公司識別碼");
             entity.Property(value => value.ProjectId).HasComment("所屬專案識別碼");
             entity.Property(value => value.Type).HasMaxLength(20).IsRequired().HasComment("類型（call / visit / meeting / email / message / other）");
-            entity.Property(value => value.OccurredAt).HasComment("互動發生時間（UTC）");
             entity.Property(value => value.ContactId).HasComment("對象聯絡人識別碼；聯絡人刪除時設為 NULL");
             entity.Property(value => value.ContactName).HasMaxLength(100).HasComment("對象姓名快照");
-            entity.Property(value => value.Summary).HasMaxLength(200).IsRequired().HasComment("主旨");
+            entity.Property(value => value.Summary).HasMaxLength(200).IsRequired().HasComment("主旨：約好要做的事");
             entity.Property(value => value.Content).HasColumnType("text").HasComment("內容");
-            entity.Property(value => value.NextFollowUpOn).HasComment("下次聯絡日（台灣日期）");
-            entity.Property(value => value.NextAction).HasMaxLength(200).HasComment("下次要做的事");
-            entity.Property(value => value.NextDismissedAt).HasComment("按「不用跟進」的時間（UTC）；NULL 表示仍需提醒");
-            entity.Property(value => value.NextDismissedBy).HasComment("按「不用跟進」的使用者識別碼");
+            entity.Property(value => value.NextFollowUpOn).HasComment("約定日期（台灣日期）；沒有日期的紀錄只是單純記錄");
+            entity.Property(value => value.Status).HasMaxLength(20).IsRequired().HasDefaultValue(FollowUpStatuses.Done).HasComment("處理狀態（pending 待處理 / done 已完成）；沒有約定日期時固定為 done");
+            entity.Property(value => value.CompletedAt).HasComment("標示完成的時間戳記（UTC）；NULL 表示待處理、單純記錄或舊資料轉入");
+            entity.Property(value => value.CompletedBy).HasComment("標示完成的使用者識別碼");
             entity.Property(value => value.CreatedBy).HasComment("撰寫者使用者識別碼");
-            entity.Property(value => value.CreatedAt).HasComment("建立時間戳記（UTC）");
+            entity.Property(value => value.CreatedAt).HasComment("建立時間戳記（UTC）；「最新一筆」的排序依據");
             entity.Property(value => value.UpdatedBy).HasComment("最後修改者使用者識別碼；未修改過為 NULL");
             entity.Property(value => value.UpdatedAt).HasComment("最後更新時間戳記（UTC）");
             entity.Property(value => value.IsDeleted).HasComment("是否已軟刪除");
             entity.Property(value => value.DeletedAt).HasComment("軟刪除時間戳記（UTC）");
-            entity.HasIndex(value => new { value.CompanyId, value.ProjectId, value.IsDeleted, value.OccurredAt });
-            entity.HasIndex(value => new { value.CompanyId, value.OccurredAt });
+            entity.HasIndex(value => new { value.CompanyId, value.ProjectId, value.IsDeleted, value.CreatedAt });
+            entity.HasIndex(value => new { value.CompanyId, value.CreatedAt });
+            entity.HasIndex(value => new { value.CompanyId, value.Status, value.NextFollowUpOn });
             entity.HasOne<Company>().WithMany().HasForeignKey(value => value.CompanyId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<Project>().WithMany().HasForeignKey(value => value.ProjectId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<ClientContact>().WithMany().HasForeignKey(value => value.ContactId).OnDelete(DeleteBehavior.SetNull);
@@ -423,7 +424,7 @@ public sealed class QuoteDbContext(DbContextOptions<QuoteDbContext> options, Com
         {
             entity.ToTable("notifications", table =>
             {
-                table.HasComment("站內通知（跟進到期與客戶線上簽回提醒）；同一收件人、類型、專案、日期只有一則");
+                table.HasComment("站內通知（跟進到期與客戶線上簽回提醒）；同一收件人、類型、專案、日期與來源紀錄只有一則");
                 table.HasCheckConstraint("CK_notifications_Type", "Type IN ('followup_due', 'quote_client_accepted', 'quote_client_rejected')");
             });
             entity.HasKey(value => value.Id);
@@ -432,10 +433,11 @@ public sealed class QuoteDbContext(DbContextOptions<QuoteDbContext> options, Com
             entity.Property(value => value.UserId).HasComment("收件人使用者識別碼");
             entity.Property(value => value.Type).HasMaxLength(30).IsRequired().HasComment("通知類型（followup_due 跟進到期 / quote_client_accepted 客戶簽回 / quote_client_rejected 客戶婉拒）");
             entity.Property(value => value.ProjectId).HasComment("相關專案識別碼");
-            entity.Property(value => value.DueOn).HasComment("觸發通知的下次聯絡日（台灣日期）");
+            entity.Property(value => value.DueOn).HasComment("觸發通知的日期（台灣日期）；跟進到期為待辦的約定日期");
+            entity.Property(value => value.SourceId).HasDefaultValue(Guid.Empty).HasComment("來源紀錄識別碼；跟進到期通知為跟進紀錄，其他通知為空識別碼");
             entity.Property(value => value.CreatedAt).HasComment("通知產生時間戳記（UTC）");
             entity.Property(value => value.ReadAt).HasComment("收件人標示已讀的時間戳記（UTC）；NULL 為未讀");
-            entity.HasIndex(value => new { value.UserId, value.Type, value.ProjectId, value.DueOn }).IsUnique();
+            entity.HasIndex(value => new { value.UserId, value.Type, value.ProjectId, value.DueOn, value.SourceId }).IsUnique();
             entity.HasIndex(value => new { value.CompanyId, value.UserId, value.ReadAt, value.CreatedAt });
             entity.HasOne<Company>().WithMany().HasForeignKey(value => value.CompanyId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<User>().WithMany().HasForeignKey(value => value.UserId).OnDelete(DeleteBehavior.Cascade);
@@ -745,8 +747,8 @@ public sealed class QuoteDbContext(DbContextOptions<QuoteDbContext> options, Com
             entity.HasIndex(value => new { value.CompanyId, value.ClientId });
             entity.HasIndex(value => new { value.CompanyId, value.DepartmentId });
             entity.HasIndex(value => new { value.CompanyId, value.OwnerUserId });
-            entity.Property(value => value.LastFollowUpAt).HasComment("最新一筆跟進紀錄的發生時間（UTC）；由跟進紀錄重算");
-            entity.Property(value => value.NextFollowUpOn).HasComment("下次聯絡日（台灣日期）；最新一筆未填或已按不用跟進時為 NULL");
+            entity.Property(value => value.LastFollowUpAt).HasComment("最新一筆跟進紀錄的建立時間（UTC）；由跟進紀錄重算");
+            entity.Property(value => value.NextFollowUpOn).HasComment("下次聯絡日（台灣日期）；所有待處理跟進紀錄中最早的約定日期，沒有待處理時為 NULL");
             entity.HasIndex(value => new { value.CompanyId, value.NextFollowUpOn });
             entity.HasOne<Company>().WithMany().HasForeignKey(value => value.CompanyId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(value => value.Client).WithMany().HasForeignKey(value => value.ClientId).OnDelete(DeleteBehavior.Restrict);

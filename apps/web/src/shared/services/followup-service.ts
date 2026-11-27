@@ -2,8 +2,9 @@
  * @file followup-service.ts
  * 專案跟進紀錄 API 與顯示用工具。
  *
- * 跟進紀錄一律掛在專案下，可見範圍與專案相同。專案的「下次聯絡」只看最新一筆，
- * 每次寫入後由後端重算並回傳 `project`，畫面用它更新，不自行推算。
+ * 跟進紀錄一律掛在專案下，可見範圍與專案相同。有約定日期的紀錄是待辦：待處理（pending）到完成為止都會提醒，
+ * 一個專案可以同時有多筆；沒有約定日期的紀錄只是單純記錄（已完成、不提醒）。
+ * 專案的「下次聯絡」是所有待處理中最早的約定日期，每次寫入後由後端重算並回傳 `project`，畫面用它更新，不自行推算。
  */
 import { apiRequest } from '@/shared/api/http-client';
 
@@ -18,6 +19,15 @@ export const FOLLOW_UP_TYPES: { value: FollowUpType; label: string }[] = [
   { value: 'email', label: 'Email' },
   { value: 'message', label: '訊息' },
   { value: 'other', label: '其他' },
+];
+
+/** 跟進紀錄的處理狀態：pending 待處理、done 已完成（沒有約定日期的單純記錄固定為 done） */
+export type FollowUpStatus = 'pending' | 'done';
+
+/** 處理狀態選項（篩選用） */
+export const FOLLOW_UP_STATUSES: { value: FollowUpStatus; label: string }[] = [
+  { value: 'pending', label: '待處理' },
+  { value: 'done', label: '已完成' },
 ];
 
 /** 專案列表的跟進狀態篩選值 */
@@ -49,8 +59,6 @@ export interface FollowUp {
   projectId: string;
   /** 類型 */
   type: FollowUpType;
-  /** 發生時間（ISO 8601） */
-  occurredAt: string;
   /** 對象聯絡人識別碼 */
   contactId: string | null;
   /** 對象姓名 */
@@ -59,15 +67,17 @@ export interface FollowUp {
   summary: string;
   /** 內容 */
   content: string | null;
-  /** 下次聯絡日（YYYY-MM-DD） */
+  /** 約定日期（YYYY-MM-DD）：與客戶約好要做主旨這件事的日期；沒有日期的紀錄只是單純記錄 */
   nextFollowUpOn: string | null;
-  /** 下次要做的事 */
-  nextAction: string | null;
-  /** 按「不用跟進」的時間 */
-  nextDismissedAt: string | null;
+  /** 處理狀態：有約定日期時為待處理或已完成，單純記錄固定為已完成 */
+  status: FollowUpStatus;
+  /** 標示完成的時間；待處理、單純記錄或舊資料轉入時為 null */
+  completedAt: string | null;
+  /** 標示完成的人 */
+  completedBy: FollowUpUser | null;
   /** 撰寫人 */
   createdBy: FollowUpUser;
-  /** 建立時間 */
+  /** 建立時間（記錄時間，也是「最新一筆」的排序依據） */
   createdAt: string;
   /** 最後修改人；沒有修改過為 null */
   updatedBy: FollowUpUser | null;
@@ -75,33 +85,36 @@ export interface FollowUp {
   updatedAt: string;
 }
 
-/** 專案目前的跟進狀態（後端依最新一筆重算） */
+/** 專案目前的跟進狀態（後端重算：最新建立時間、最早的待處理約定日期） */
 export interface FollowUpProjectState {
-  /** 最新一筆的發生時間 */
+  /** 最新一筆的記錄時間 */
   lastFollowUpAt: string | null;
-  /** 下次聯絡日（YYYY-MM-DD）；沒有排定為 null */
+  /** 下次聯絡日（所有待處理中最早的約定日期，YYYY-MM-DD）；沒有待處理為 null */
   nextFollowUpOn: string | null;
-  /** 下次要做的事 */
+  /** 要做的事：最早那筆待處理的主旨；沒有待處理時為 null */
   nextAction: string | null;
+  /** 待處理的筆數 */
+  pendingCount: number;
 }
 
 /** 新增或修改跟進紀錄的輸入 */
 export type FollowUpInput = {
   type: FollowUpType;
-  occurredAt: string;
   contactId: string | null;
   contactName: string | null;
   summary: string;
   content: string | null;
+  /** 約定日期，選填：有日期是待辦（待處理），沒有日期只是單純記錄 */
   nextFollowUpOn: string | null;
-  nextAction: string | null;
+  /** 新增時順便標為已完成的同專案待處理紀錄 */
+  completeIds?: string[];
 };
 
 /** 專案內列表結果 */
 export interface ProjectFollowUpList {
   /** 是否可新增 */
   canCreate: boolean;
-  /** 是否可修改（含「不用跟進」） */
+  /** 是否可修改（含標示完成、重新開啟） */
   canUpdate: boolean;
   /** 是否可刪除 */
   canDelete: boolean;
@@ -113,6 +126,8 @@ export interface ProjectFollowUpList {
   pageSize: number;
   /** 本頁紀錄（最新一筆在前） */
   items: FollowUp[];
+  /** 這個專案全部的待處理紀錄（約定日期由近到遠），不受篩選與分頁影響 */
+  pending: FollowUp[];
   /** 專案目前的跟進狀態 */
   project: FollowUpProjectState;
 }
@@ -129,6 +144,7 @@ export interface FollowUpRow extends FollowUp {
 export type FollowUpSearchQuery = {
   keyword?: string;
   type?: string;
+  status?: FollowUpStatus;
   createdBy?: string;
   departmentId?: string;
   projectId?: string;
@@ -136,7 +152,7 @@ export type FollowUpSearchQuery = {
   to?: string;
   page?: number;
   pageSize?: number;
-  sort?: 'occurredAt' | 'createdAt';
+  sort?: 'createdAt' | 'nextFollowUpOn';
   desc?: boolean;
 };
 
@@ -178,9 +194,9 @@ export function taipeiToday(): string {
 }
 
 /**
- * 計算下次聯絡的提醒狀態（與後端專案列表的待跟進、逾期規則一致）
+ * 計算約定日期的提醒狀態（與後端專案列表的待跟進、逾期規則一致）
  *
- * @param nextFollowUpOn 下次聯絡日（YYYY-MM-DD）
+ * @param nextFollowUpOn 約定日期或下次聯絡日（YYYY-MM-DD）
  * @param projectStatus 專案狀態
  * @returns 提醒狀態與相差天數
  */
@@ -205,12 +221,12 @@ export function listFollowUpsApi(query: FollowUpSearchQuery): Promise<{ total: n
  * 查詢專案內的跟進紀錄
  *
  * @param projectId 專案識別碼
- * @param query 關鍵字、類型與分頁
- * @returns 分頁結果、寫入旗標與專案目前的跟進狀態
+ * @param query 關鍵字、類型、處理狀態與分頁
+ * @returns 分頁結果、寫入旗標、專案目前的跟進狀態與全部待處理紀錄
  */
 export function listProjectFollowUpsApi(
   projectId: string,
-  query: { keyword?: string; type?: string; page?: number; pageSize?: number } = {}
+  query: { keyword?: string; type?: string; status?: FollowUpStatus; page?: number; pageSize?: number } = {}
 ): Promise<ProjectFollowUpList> {
   return apiRequest(`/api/projects/${projectId}/followups`, { query: { ...query } });
 }
@@ -259,13 +275,23 @@ export function deleteFollowUpApi(id: string): Promise<{ project: FollowUpProjec
 }
 
 /**
- * 不用跟進：清掉專案目前的下次聯絡日
+ * 標示一筆待處理紀錄已完成（到期通知與待辦隨之消失）
  *
- * @param projectId 專案識別碼
- * @returns 專案重算後的跟進狀態
+ * @param id 跟進紀錄識別碼
+ * @returns 完成後的紀錄與專案重算後的跟進狀態
  */
-export function dismissNextFollowUpApi(projectId: string): Promise<{ project: FollowUpProjectState }> {
-  return apiRequest(`/api/projects/${projectId}/followups/dismiss-next`, { method: 'POST' });
+export function completeFollowUpApi(id: string): Promise<{ item: FollowUp; project: FollowUpProjectState }> {
+  return apiRequest(`/api/followups/${id}/complete`, { method: 'POST' });
+}
+
+/**
+ * 把已完成的紀錄重新開啟為待處理（需要有約定日期）
+ *
+ * @param id 跟進紀錄識別碼
+ * @returns 重新開啟後的紀錄與專案重算後的跟進狀態
+ */
+export function reopenFollowUpApi(id: string): Promise<{ item: FollowUp; project: FollowUpProjectState }> {
+  return apiRequest(`/api/followups/${id}/reopen`, { method: 'POST' });
 }
 
 /** 今日待辦的區間 */
@@ -278,10 +304,12 @@ export const FOLLOW_UP_TODO_RANGES: { value: FollowUpTodoRange; label: string }[
   { value: 'upcoming', label: '7 天內' },
 ];
 
-/** 今日待辦的一列（一個還需要跟進的專案） */
+/** 今日待辦的一列（一筆待處理的跟進紀錄；同一專案有多筆就有多列） */
 export interface FollowUpTodoRow {
-  /** 專案識別碼 */
+  /** 跟進紀錄識別碼 */
   id: string;
+  /** 專案識別碼 */
+  projectId: string;
   /** 專案編號 */
   projectNo: string;
   /** 專案名稱 */
@@ -290,17 +318,21 @@ export interface FollowUpTodoRow {
   status: string;
   /** 客戶簡稱，沒有簡稱時為客戶名稱 */
   clientName: string;
-  /** 下次聯絡日（YYYY-MM-DD） */
+  /** 約定日期（YYYY-MM-DD） */
   nextFollowUpOn: string;
-  /** 最後一次跟進時間（ISO 8601）；沒有紀錄為 null */
-  lastFollowUpAt: string | null;
-  /** 下次要做的事 */
-  nextAction: string | null;
+  /** 要做的事：這筆跟進紀錄的主旨 */
+  nextAction: string;
+  /** 跟進類型 */
+  type: FollowUpType;
+  /** 對象姓名 */
+  contactName: string | null;
+  /** 記錄時間（ISO 8601） */
+  createdAt: string;
   /** 專案負責人 */
   owner: FollowUpUser;
 }
 
-/** 今日待辦結果；counts 是三個區間各自的件數，不受目前區間影響 */
+/** 今日待辦結果；counts 是三個區間各自的待辦筆數，不受目前區間影響 */
 export interface FollowUpTodoList {
   /** 目前區間的總筆數 */
   total: number;
@@ -310,7 +342,7 @@ export interface FollowUpTodoList {
   pageSize: number;
   /** 各區間件數 */
   counts: Record<FollowUpTodoRange, number>;
-  /** 本頁的專案 */
+  /** 本頁的待辦 */
   items: FollowUpTodoRow[];
 }
 

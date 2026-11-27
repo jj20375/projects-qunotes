@@ -50,17 +50,20 @@ public sealed record AuditLogQuery(
 /// </summary>
 public static class AuditLogRules
 {
+    // 這幾份清單要放進 EF 查詢的 Contains。宣告成 string[] 時，C# 14 會把 array.Contains 綁到
+    // MemoryExtensions.Contains(ReadOnlySpan)，EF Core 9 無法翻譯而讓整個列表 500；
+    // 宣告成 IReadOnlyList 就一律走 Enumerable.Contains。
     /// <summary>合法的內控風險快篩代碼。</summary>
-    public static readonly string[] RiskPresets = ["all", "export", "security", "destructive"];
+    public static readonly IReadOnlyList<string> RiskPresets = ["all", "export", "security", "destructive"];
 
     /// <summary>歸類為資料匯出／下載防外洩監控的動作清單。</summary>
-    public static readonly string[] ExportActions = ["export", "export_pdf", "export_excel", "download", "public_export_pdf"];
+    public static readonly IReadOnlyList<string> ExportActions = ["export", "export_pdf", "export_excel", "download", "public_export_pdf"];
 
     /// <summary>歸類為權限與安全敏感異動的對象類型清單。</summary>
-    public static readonly string[] SecurityEntityTypes = ["role", "membership", "user", "company_setting", "user_permission"];
+    public static readonly IReadOnlyList<string> SecurityEntityTypes = ["role", "membership", "user", "company_setting", "user_permission"];
 
     /// <summary>歸類為權限與安全敏感異動的動作清單。</summary>
-    public static readonly string[] SecurityActions =
+    public static readonly IReadOnlyList<string> SecurityActions =
     [
         "replace_permissions",
         "reset_password",
@@ -71,7 +74,7 @@ public static class AuditLogRules
     ];
 
     /// <summary>歸類為刪除、作廢或停用的高破壞性動作清單。</summary>
-    public static readonly string[] DestructiveActions = ["delete", "void", "deactivate"];
+    public static readonly IReadOnlyList<string> DestructiveActions = ["delete", "void", "deactivate"];
 
     /// <summary>
     /// 依據對象類型與動作判斷稽核事件風險等級（<c>high</c>／<c>medium</c>／<c>normal</c>）。

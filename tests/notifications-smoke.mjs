@@ -1,6 +1,7 @@
 /**
- * 今日待辦與站內通知驗證：待辦的區間、「只看我的」與資料範圍；背景工作產生到期通知（收件人、不重複、
- * 專案停止進行或看不到時不通知）、已讀、改期／不用跟進／刪除跟進後舊通知與待辦立刻消失（刪除最新一筆不會讓前一筆的舊日期復活）、專案換負責人後的可見性，以及公司隔離。
+ * 今日待辦與站內通知驗證：待辦（一筆待處理紀錄一列）的區間、「只看我的」與資料範圍；背景工作產生到期通知（收件人、不重複、
+ * 專案停止進行或看不到時不通知、同一專案多筆待處理各自通知）、已讀、完成／改期／刪除後舊通知與待辦立刻消失、
+ * 重新開啟會重新通知、專案換負責人後的可見性，以及公司隔離。
  *
  * 前置：API 以 Quote__LoginCaptchaEnabled=false Quote__FollowUpNotificationSweepSeconds=5 Quote__FollowUpNotificationStartHour=0
  * 啟動（每 5 秒掃描一次、不受測試執行時間影響），並已執行 Seeder。
@@ -58,7 +59,6 @@ async function waitFor(description, probe, timeoutMs = 40_000) {
 }
 
 const taipeiDate = (offsetDays = 0) => new Date(Date.now() + 8 * 3600_000 + offsetDays * 86400_000).toISOString().slice(0, 10);
-const hoursAgo = (hours) => new Date(Date.now() - hours * 3600_000).toISOString();
 const write = (token, project, body) => call('POST', `/api/projects/${project}/followups`, { token, body });
 const todo = (token, query = '') => call('GET', `/api/followups/todo${query}`, { token });
 const notices = (token, query = '') => call('GET', `/api/notifications${query}`, { token });
@@ -114,63 +114,71 @@ await step('準備：業務 A 五個專案（逾期、今天、七天內、二�
   // 先把專案改成未得標再寫跟進：背景工作每 5 秒掃描，先寫會有機會在改狀態前就被通知。
   await ok(call('POST', `/api/projects/${projects.lost}/status`, { token: salesA, body: { status: 'quoting' } }));
   await ok(call('POST', `/api/projects/${projects.lost}/status`, { token: salesA, body: { status: 'lost', reason: '價格' } }));
-  const record = (token, project, occurredAt, next, nextAction) => ok(write(token, project, { type: 'call', occurredAt, summary: '電話聯絡', nextFollowUpOn: next, nextAction }), [201]);
-  await record(salesA, projects.over, hoursAgo(120), taipeiDate(-3), '寄修正版報價');
-  await record(salesA, projects.today, hoursAgo(3), taipeiDate(0), '確認交期');
-  await record(salesA, projects.soon, hoursAgo(3), taipeiDate(3), '約現場會勘');
-  await record(salesA, projects.far, hoursAgo(3), taipeiDate(20), '季度回訪');
-  await record(salesA, projects.lost, hoursAgo(72), taipeiDate(-2), '重新報價');
-  await record(salesB, projects.b, hoursAgo(48), taipeiDate(-1), '追款');
-  // 主管補一筆，成為「今天」這個專案最新一筆的撰寫人。
-  await record(manager, projects.today, hoursAgo(1), taipeiDate(0), '主管追蹤');
+  const record = (token, project, next, summary) => ok(write(token, project, { type: 'call', summary, nextFollowUpOn: next }), [201]);
+  await record(salesA, projects.over, taipeiDate(-3), '寄修正版報價');
+  await record(salesA, projects.today, taipeiDate(0), '確認交期');
+  await record(salesA, projects.soon, taipeiDate(3), '約現場會勘');
+  await record(salesA, projects.far, taipeiDate(20), '季度回訪');
+  await record(salesA, projects.lost, taipeiDate(-2), '重新報價');
+  await record(salesB, projects.b, taipeiDate(-1), '追款');
+  // 主管在「今天」這個專案也寫一筆待辦：同一專案有兩筆待處理，各自提醒。
+  await record(manager, projects.today, taipeiDate(0), '主管追蹤');
 });
 
-await step('今日待辦：業務 A 只看自己的，三個區間的件數與排序正確，未得標與太遠的不算', async () => {
+await step('今日待辦：業務 A 只看自己的，三個區間的件數（一筆待辦一列）與排序正確，未得標與太遠的不算', async () => {
   const counts = (await ok(todo(salesA))).counts;
-  assert.deepEqual(counts, { overdue: 1, today: 1, upcoming: 1 });
+  assert.deepEqual(counts, { overdue: 1, today: 2, upcoming: 1 }, '「今天」專案有兩筆待處理，各算一列');
   const overdue = await ok(todo(salesA, '?range=overdue'));
   assert.equal(overdue.total, 1);
-  assert.equal(overdue.items[0].id, projects.over);
+  assert.equal(overdue.items[0].projectId, projects.over);
+  assert.notEqual(overdue.items[0].id, projects.over, 'id 是跟進紀錄，不是專案');
   assert.equal(overdue.items[0].nextAction, '寄修正版報價');
   assert.equal(overdue.items[0].owner.displayName, '業務A');
   assert.equal(overdue.items[0].nextFollowUpOn, taipeiDate(-3));
-  assert.equal((await ok(todo(salesA, '?range=today'))).items[0].id, projects.today);
-  assert.equal((await ok(todo(salesA, '?range=upcoming'))).items[0].id, projects.soon);
+  const today = await ok(todo(salesA, '?range=today'));
+  assert.deepEqual(today.items.map((value) => value.nextAction).sort(), ['主管追蹤', '確認交期'].sort());
+  assert.ok(today.items.every((value) => value.projectId === projects.today));
+  assert.equal((await ok(todo(salesA, '?range=upcoming'))).items[0].projectId, projects.soon);
   assert.equal((await ok(todo(salesB))).counts.overdue, 1, '業務 B 只看得到自己的逾期專案');
 });
 
-await step('今日待辦：主管「只看我的」是自己排定的，關掉後看到部門樹內全部；分頁由後端處理；輸入檢查與權限', async () => {
+await step('今日待辦：主管「只看我的」是自己寫的待辦，關掉後看到部門樹內全部；分頁由後端處理；輸入檢查與權限', async () => {
   assert.deepEqual((await ok(todo(manager))).counts, { overdue: 0, today: 1, upcoming: 0 });
   const all = await ok(todo(manager, '?mine=false&range=overdue&pageSize=1&page=1'));
   assert.equal(all.total, 2);
   assert.equal(all.items.length, 1);
-  assert.equal(all.items[0].id, projects.over, '逾期最久的排第一');
-  assert.deepEqual((await ok(todo(manager, '?mine=false'))).counts, { overdue: 2, today: 1, upcoming: 1 });
+  assert.equal(all.items[0].projectId, projects.over, '逾期最久的排第一');
+  assert.deepEqual((await ok(todo(manager, '?mine=false'))).counts, { overdue: 2, today: 2, upcoming: 1 });
   const second = await ok(todo(manager, '?mine=false&range=overdue&pageSize=1&page=2'));
-  assert.equal(second.items[0].id, projects.b);
+  assert.equal(second.items[0].projectId, projects.b);
   assert.equal((await todo(salesA, '?range=nonsense')).status, 400);
   assert.equal((await todo(accountant)).status, 403, '沒有跟進紀錄權限就不能看待辦');
 });
 
-await step('通知：背景工作通知負責人與排定下次聯絡的人；未得標、七天內、二十天後與看不到的人都沒有', async () => {
-  const forA = await waitFor('業務 A 收到 2 則通知', async () => {
+await step('通知：背景工作通知負責人與寫下待辦的人（每筆各一則）；未得標、七天內、二十天後與看不到的人都沒有', async () => {
+  const forA = await waitFor('業務 A 收到 3 則通知', async () => {
     const result = await notices(salesA);
-    return { done: result.data.total >= 2, value: result };
+    return { done: result.data.total >= 3, value: result };
   });
-  assert.equal(forA.data.total, 2);
-  assert.equal(forA.data.unreadCount, 2);
-  assert.deepEqual(dueDates(forA), [taipeiDate(-3), taipeiDate(0)].sort());
+  assert.equal(forA.data.total, 3, '逾期一則，「今天」專案的兩筆待處理各一則');
+  assert.equal(forA.data.unreadCount, 3);
+  assert.deepEqual(dueDates(forA), [taipeiDate(-3), taipeiDate(0), taipeiDate(0)].sort());
   noticeIds = forA.data.items.map((value) => value.id);
   const item = forA.data.items.find((value) => value.projectId === projects.over);
   assert.match(item.project.name, /NT-逾期/);
   assert.equal(item.project.clientName, `通知${suffix}`, '客戶顯示簡稱');
+  assert.equal(item.followUpSubject, '寄修正版報價', '通知帶出要做的事（那一筆待辦的主旨）');
+  assert.ok(item.followUpId, '通知帶來源待辦的 id，鈴鐺可以直接標完成');
+  const todaySubjects = forA.data.items.filter((value) => value.projectId === projects.today).map((value) => value.followUpSubject).sort();
+  assert.deepEqual(todaySubjects, ['主管追蹤', '確認交期'].sort(), '同一專案的多筆待處理各自顯示主旨');
 
-  const forManager = await waitFor('主管收到「今天」那一則', async () => {
+  const forManager = await waitFor('主管收到自己那一筆的通知', async () => {
     const result = await notices(manager);
     return { done: result.data.total >= 1, value: result };
   });
-  assert.equal(forManager.data.total, 1, '主管只因為是最新一筆的撰寫人而收到');
+  assert.equal(forManager.data.total, 1, '主管只因為是這筆待辦的撰寫人而收到，不會收到業務 A 的那一筆');
   assert.equal(forManager.data.items[0].projectId, projects.today);
+  assert.equal(forManager.data.items[0].followUpSubject, '主管追蹤');
 
   const forB = await waitFor('業務 B 收到 1 則通知', async () => {
     const result = await notices(salesB);
@@ -181,9 +189,9 @@ await step('通知：背景工作通知負責人與排定下次聯絡的人；�
   assert.equal((await notices(accountant)).status, 403);
 });
 
-await step('通知：同一個到期日只通知一次（再等兩輪掃描，數量不變）', async () => {
+await step('通知：同一筆待辦的同一個到期日只通知一次（再等兩輪掃描，數量不變）', async () => {
   await sleep(12_000);
-  assert.equal((await notices(salesA)).data.total, 2);
+  assert.equal((await notices(salesA)).data.total, 3);
   assert.equal((await notices(manager)).data.total, 1);
   assert.equal((await notices(salesB)).data.total, 1);
 });
@@ -192,42 +200,67 @@ await step('已讀：單則、只看未讀、全部已讀；不能動別人的�
   assert.equal((await call('POST', `/api/notifications/${noticeIds[0]}/read`, { token: salesB })).status, 404, '別人的通知回 404');
   await ok(call('POST', `/api/notifications/${noticeIds[0]}/read`, { token: salesA }));
   const afterOne = await ok(notices(salesA));
-  assert.equal(afterOne.unreadCount, 1);
+  assert.equal(afterOne.unreadCount, 2);
   assert.equal(afterOne.items[0].readAt, null, '未讀排在前面');
-  assert.notEqual(afterOne.items[1].readAt, null);
+  assert.notEqual(afterOne.items[2].readAt, null);
   const unreadOnly = await ok(notices(salesA, '?unread=true'));
-  assert.equal(unreadOnly.total, 1);
-  assert.equal(unreadOnly.items.length, 1);
+  assert.equal(unreadOnly.total, 2);
+  assert.equal(unreadOnly.items.length, 2);
   assert.equal((await ok(notices(salesA, '?pageSize=1&page=2'))).items.length, 1, '分頁由後端處理');
   await ok(call('POST', '/api/notifications/read-all', { token: salesA }));
   assert.equal((await ok(notices(salesA))).unreadCount, 0);
   assert.equal((await ok(notices(salesB))).unreadCount, 1, '全部已讀只影響自己');
 });
 
-await step('改期與不用跟進：舊通知立刻消失、不算未讀，改期後的新到期日會有新通知', async () => {
+await step('改期、完成、重新開啟：同一專案多筆待處理各自通知；完成或改期的舊通知立刻消失，重新開啟會再通知', async () => {
   assert.equal((await ok(notices(salesA))).unreadCount, 0);
-  // 補登一筆較新的紀錄（發生在兩天前）並把下次聯絡改成昨天。
-  await ok(write(salesA, projects.over, { type: 'visit', occurredAt: hoursAgo(48), summary: '現場拜訪', nextFollowUpOn: taipeiDate(-1), nextAction: '回覆規格' }), [201]);
-  const now = await ok(notices(salesA));
-  assert.ok(!now.items.some((value) => value.dueOn === taipeiDate(-3)), '舊到期日的通知在改期當下就消失，不必等背景工作');
-  const result = await waitFor('改期後產生新的通知', async () => {
+  const own = (await ok(call('GET', `/api/projects/${projects.over}/followups`, { token: salesA }))).pending[0];
+  assert.equal(own.nextFollowUpOn, taipeiDate(-3));
+
+  // 改期：舊到期日的通知在改期當下就消失，不必等背景工作；新的到期日再產生新通知。
+  await ok(call('PUT', `/api/followups/${own.id}`, { token: salesA, body: { type: own.type, summary: own.summary, nextFollowUpOn: taipeiDate(-1) } }));
+  assert.ok(!(await ok(notices(salesA))).items.some((value) => value.dueOn === taipeiDate(-3)), '舊到期日的通知在改期當下就消失');
+  await waitFor('改期後產生新的通知', async () => {
     const value = await notices(salesA);
     return { done: value.data.items.some((item) => item.projectId === projects.over && item.dueOn === taipeiDate(-1)), value };
   });
-  assert.equal(result.data.items.filter((value) => value.projectId === projects.over).length, 1, '同一個專案只剩目前到期日的那一則');
-  assert.equal(result.data.unreadCount, 1, '只有新的那一則是未讀');
 
-  await ok(call('POST', `/api/projects/${projects.over}/followups/dismiss-next`, { token: salesA }));
-  const after = await ok(notices(salesA));
-  assert.ok(!after.items.some((value) => value.projectId === projects.over), '不用跟進後通知消失');
-  assert.equal(after.unreadCount, 0, '消失的通知不算在未讀數裡');
+  // 同一專案再加一筆待處理：兩筆各自一則通知、各自一列待辦。
+  const second = (await ok(write(salesA, projects.over, { type: 'visit', summary: '再追一件事', nextFollowUpOn: taipeiDate(-2) }), [201])).item;
+  const both = await waitFor('第二筆待辦也產生通知', async () => {
+    const value = await notices(salesA);
+    return { done: value.data.items.filter((item) => item.projectId === projects.over).length === 2, value };
+  });
+  assert.deepEqual(both.data.items.filter((item) => item.projectId === projects.over).map((item) => item.followUpSubject).sort(), ['再追一件事', own.summary].sort());
+  assert.equal((await ok(todo(salesA))).counts.overdue, 2, '待辦也是兩列');
+
+  // 完成其中一筆：只有它的通知與待辦消失。
+  await ok(call('POST', `/api/followups/${own.id}/complete`, { token: salesA }));
+  const afterOne = await ok(notices(salesA));
+  assert.deepEqual(afterOne.items.filter((item) => item.projectId === projects.over).map((item) => item.followUpSubject), ['再追一件事']);
+  assert.equal((await ok(todo(salesA))).counts.overdue, 1);
+
+  // 全部完成：這個專案不再出現在通知與待辦；未讀數不算消失的通知。
+  await ok(call('POST', `/api/followups/${second.id}/complete`, { token: salesA }));
+  const none = await ok(notices(salesA));
+  assert.ok(!none.items.some((item) => item.projectId === projects.over), '完成後通知消失');
   assert.equal((await ok(todo(salesA))).counts.overdue, 0, '待辦也跟著消失');
+  await sleep(12_000);
+  assert.ok(!(await ok(notices(salesA))).items.some((item) => item.projectId === projects.over), '背景工作不會為已完成的待辦重新通知');
+
+  // 重新開啟：待辦回來，並重新通知（這是新的待處理，不沿用先前可能已讀的通知）。
+  await ok(call('POST', `/api/followups/${second.id}/reopen`, { token: salesA }));
+  await waitFor('重新開啟後再次通知', async () => {
+    const value = await notices(salesA);
+    return { done: value.data.items.some((item) => item.projectId === projects.over && item.followUpSubject === '再追一件事' && item.readAt === null), value };
+  });
+  assert.equal((await ok(todo(salesA))).counts.overdue, 1);
 });
 
 await step('刪除跟進紀錄：它排定的待辦與通知一起消失，未讀數同步減少', async () => {
   const clientId = (await ok(call('GET', `/api/projects/${projects.over}`, { token: salesA }))).client.id;
   const doomed = (await ok(call('POST', '/api/projects', { token: salesA, body: { name: `NT-刪除 ${suffix}`, clientId } }))).id;
-  const record = (await ok(write(salesA, doomed, { type: 'call', occurredAt: hoursAgo(3), summary: '會被刪掉的跟進', nextFollowUpOn: taipeiDate(0), nextAction: '不會發生' }), [201])).item.id;
+  const record = (await ok(write(salesA, doomed, { type: 'call', summary: '不會發生', nextFollowUpOn: taipeiDate(0) }), [201])).item.id;
   await waitFor('刪除前先收到通知', async () => {
     const value = await notices(salesA);
     return { done: value.data.items.some((item) => item.projectId === doomed), value };
@@ -244,29 +277,28 @@ await step('刪除跟進紀錄：它排定的待辦與通知一起消失，未�
   assert.ok(!(await ok(notices(salesA))).items.some((item) => item.projectId === doomed), '背景工作不會把它再生出來');
 });
 
-await step('刪除最新一筆：前一筆較早排定的下次聯絡不會復活，待辦與通知都不會冒出舊項目', async () => {
+await step('同一專案兩筆待處理：刪掉其中一筆只影響它自己，另一筆的通知與待辦不動', async () => {
   const clientId = (await ok(call('GET', `/api/projects/${projects.over}`, { token: salesA }))).client.id;
   const twice = (await ok(call('POST', '/api/projects', { token: salesA, body: { name: `NT-兩筆 ${suffix}`, clientId } }))).id;
-  await ok(write(salesA, twice, { type: 'call', occurredAt: hoursAgo(96), summary: '第一筆', nextFollowUpOn: taipeiDate(-2), nextAction: '第一筆的待辦' }), [201]);
-  const newer = (await ok(write(salesA, twice, { type: 'visit', occurredAt: hoursAgo(2), summary: '第二筆', nextFollowUpOn: taipeiDate(0), nextAction: '第二筆的待辦' }), [201])).item.id;
-  await waitFor('第二筆的到期通知', async () => {
+  await ok(write(salesA, twice, { type: 'call', summary: '第一筆的待辦', nextFollowUpOn: taipeiDate(-2) }), [201]);
+  const newer = (await ok(write(salesA, twice, { type: 'visit', summary: '第二筆的待辦', nextFollowUpOn: taipeiDate(0) }), [201])).item.id;
+  await waitFor('兩筆待辦都有通知', async () => {
     const value = await notices(salesA);
-    return { done: value.data.items.some((item) => item.projectId === twice && item.dueOn === taipeiDate(0)), value };
+    return { done: value.data.items.filter((item) => item.projectId === twice).length === 2, value };
   });
-  const overdueBefore = (await ok(todo(salesA))).counts.overdue;
   const removed = await ok(call('DELETE', `/api/followups/${newer}`, { token: salesA }));
-  assert.equal(removed.project.nextFollowUpOn, null, '專案不再有待跟進');
-  assert.ok(!(await ok(notices(salesA))).items.some((item) => item.projectId === twice), '通知消失');
-  assert.equal((await ok(todo(salesA))).counts.overdue, overdueBefore, '待辦的逾期沒有多出第一筆的舊日期');
+  assert.equal(removed.project.nextFollowUpOn, taipeiDate(-2), '剩下那一筆的日期成為下次聯絡');
+  assert.equal(removed.project.pendingCount, 1);
+  const left = (await ok(notices(salesA))).items.filter((item) => item.projectId === twice);
+  assert.deepEqual(left.map((item) => item.followUpSubject), ['第一筆的待辦'], '只有被刪除那筆的通知消失');
   await sleep(12_000);
-  assert.ok(!(await ok(notices(salesA))).items.some((item) => item.projectId === twice), '背景工作也不會為第一筆的舊日期重新通知');
-  assert.equal((await ok(todo(salesA))).counts.overdue, overdueBefore);
+  assert.deepEqual((await ok(notices(salesA))).items.filter((item) => item.projectId === twice).map((item) => item.followUpSubject), ['第一筆的待辦'], '背景工作不會重複通知，也不會把刪掉的生回來');
 });
 
 await step('專案換負責人：原收件人看不到專案就不再看到通知，新負責人收到通知', async () => {
   const clientId = (await ok(call('GET', `/api/projects/${projects.over}`, { token: salesA }))).client.id;
   const moved = (await ok(call('POST', '/api/projects', { token: salesA, body: { name: `NT-移交 ${suffix}`, clientId } }))).id;
-  await ok(write(salesA, moved, { type: 'call', occurredAt: hoursAgo(144), summary: '電話聯絡', nextFollowUpOn: taipeiDate(-4), nextAction: '回電' }), [201]);
+  await ok(write(salesA, moved, { type: 'call', summary: '回電', nextFollowUpOn: taipeiDate(-4) }), [201]);
   await waitFor('業務 A 收到移交專案的通知', async () => {
     const value = await notices(salesA);
     return { done: value.data.items.some((item) => item.projectId === moved), value };
@@ -280,7 +312,7 @@ await step('專案換負責人：原收件人看不到專案就不再看到通�
     return { done: value.data.items.some((item) => item.projectId === moved), value };
   });
   assert.equal(forB.data.items.find((item) => item.projectId === moved).dueOn, taipeiDate(-4));
-  assert.ok((await ok(todo(salesB, '?range=overdue&pageSize=20'))).items.some((item) => item.id === moved), '新負責人的待辦也有');
+  assert.ok((await ok(todo(salesB, '?range=overdue&pageSize=20'))).items.some((item) => item.projectId === moved), '新負責人的待辦也有');
 });
 
 await step('公司隔離：另一家公司的人看不到這家的通知，也不能標已讀', async () => {

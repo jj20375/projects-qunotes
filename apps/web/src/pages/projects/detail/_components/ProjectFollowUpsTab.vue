@@ -1,44 +1,68 @@
 <script setup lang="ts">
 /**
  * @component ProjectFollowUpsTab
- * 專案的跟進紀錄：上方「下次聯絡」卡片（只看最新一筆），下方時間軸。
- * 搜尋、類型篩選與分頁都由後端處理；「載入更多」向 API 取下一頁。
+ * 專案的跟進紀錄：上方列出這個專案全部的待處理事項（可一鍵標為完成），下方時間軸。
+ * 有約定日期的紀錄是待辦（待處理／已完成），沒有日期的只是單純記錄。
+ * 搜尋、類型與狀態篩選、分頁都由後端處理；「載入更多」向 API 取下一頁。
  * 寫入後以後端回傳的專案跟進狀態更新專案明細快取，頂部資訊與卡片一起更新。
  */
 import { computed, reactive, ref, type Component } from 'vue';
 import dayjs from 'dayjs';
-import { message, Modal } from 'ant-design-vue';
+import { message, Modal, theme } from 'ant-design-vue';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/vue-query';
-import { CarOutlined, FileTextOutlined, MailOutlined, MessageOutlined, PhoneOutlined, TeamOutlined } from '@ant-design/icons-vue';
+import {
+  CalendarOutlined,
+  CarOutlined,
+  CheckOutlined,
+  DeleteOutlined,
+  EditOutlined,
+  FileTextOutlined,
+  MailOutlined,
+  MessageOutlined,
+  PhoneOutlined,
+  TeamOutlined,
+  UndoOutlined,
+  UserOutlined,
+} from '@ant-design/icons-vue';
 import type { ProjectDetail } from '@/shared/services/business-service';
 import {
+  completeFollowUpApi,
   deleteFollowUpApi,
-  dismissNextFollowUpApi,
+  FOLLOW_UP_STATUSES,
   FOLLOW_UP_TYPES,
   followUpDue,
   followUpTypeLabel,
   listProjectFollowUpsApi,
+  reopenFollowUpApi,
   type FollowUp,
   type FollowUpProjectState,
+  type FollowUpStatus,
 } from '@/shared/services/followup-service';
 import ProjectFollowUpFormModal from './ProjectFollowUpFormModal.vue';
 
 const props = defineProps<{ project: ProjectDetail }>();
 const queryClient = useQueryClient();
-const filters = reactive({ keyword: '', type: undefined as string | undefined });
+const filters = reactive({ keyword: '', type: undefined as string | undefined, status: undefined as FollowUpStatus | undefined });
 const keywordInput = ref('');
 
 const list = useInfiniteQuery({
   queryKey: ['followups', props.project.id, filters],
   queryFn: ({ pageParam }) =>
-    listProjectFollowUpsApi(props.project.id, { keyword: filters.keyword || undefined, type: filters.type, page: pageParam, pageSize: 20 }),
+    listProjectFollowUpsApi(props.project.id, { keyword: filters.keyword || undefined, type: filters.type, status: filters.status, page: pageParam, pageSize: 20 }),
   initialPageParam: 1,
   getNextPageParam: (last) => (last.page * last.pageSize < last.total ? last.page + 1 : undefined),
 });
 const pages = computed(() => list.data.value?.pages ?? []);
 const items = computed(() => pages.value.flatMap((page) => page.items));
 const first = computed(() => pages.value[0]);
-const due = computed(() => followUpDue(props.project.nextFollowUpOn, props.project.status));
+// 全部待處理由 API 一次給齊（不受篩選與分頁影響），通常只有幾筆。
+const pending = computed(() => first.value?.pending ?? []);
+const dueOf = (row: FollowUp) => followUpDue(row.nextFollowUpOn, props.project.status);
+const summaryState = computed(() => {
+  const states = pending.value.map((row) => dueOf(row).state);
+  return states.includes('overdue') ? 'overdue' : states.includes('today') ? 'today' : 'normal';
+});
+const busyId = ref('');
 const typeIcons: Record<string, Component> = {
   call: PhoneOutlined,
   visit: CarOutlined,
@@ -49,9 +73,14 @@ const typeIcons: Record<string, Component> = {
 };
 
 async function applyState(state: FollowUpProjectState) {
-  queryClient.setQueryData<ProjectDetail>(['project', props.project.id], (old) => (old ? { ...old, ...state } : old));
+  // 後端的 pendingCount 在專案明細裡叫 pendingFollowUps，欄位名稱不同不能直接展開合併。
+  queryClient.setQueryData<ProjectDetail>(['project', props.project.id], (old) =>
+    old
+      ? { ...old, lastFollowUpAt: state.lastFollowUpAt, nextFollowUpOn: state.nextFollowUpOn, nextAction: state.nextAction, pendingFollowUps: state.pendingCount }
+      : old
+  );
   await queryClient.invalidateQueries({ queryKey: ['followups', props.project.id] });
-  // 下次聯絡日變了，頁首鈴鐺的通知與首頁的待辦也跟著變；不重新整理的話要等下一輪輪詢才會更新。
+  // 待辦變了，頁首鈴鐺的通知與首頁的待辦也跟著變；不重新整理的話要等下一輪輪詢才會更新。
   await queryClient.invalidateQueries({ queryKey: ['notifications'] });
   await queryClient.invalidateQueries({ queryKey: ['followup-todo'] });
 }
@@ -63,19 +92,19 @@ function open(row: FollowUp | null) {
   formOpen.value = true;
 }
 
-function dismiss() {
-  Modal.confirm({
-    title: '不用再跟進這個專案？',
-    content: '會清掉目前的下次聯絡日；之後寫新的紀錄可以再排定。',
-    onOk: async () => {
-      try {
-        await applyState((await dismissNextFollowUpApi(props.project.id)).project);
-        message.success('已清除下次聯絡');
-      } catch (error) {
-        message.error((error as Error).message);
-      }
-    },
-  });
+/** 標為完成或重新開啟；同一時間只處理一筆，避免連點。 */
+async function toggleDone(row: FollowUp) {
+  if (busyId.value) return;
+  busyId.value = row.id;
+  try {
+    const reopening = row.status === 'done';
+    await applyState((reopening ? await reopenFollowUpApi(row.id) : await completeFollowUpApi(row.id)).project);
+    message.success(reopening ? '已重新開啟為待處理' : '已標為完成');
+  } catch (error) {
+    message.error((error as Error).message);
+  } finally {
+    busyId.value = '';
+  }
 }
 
 function remove(row: FollowUp) {
@@ -93,6 +122,48 @@ function remove(row: FollowUp) {
   });
 }
 
+// 一列的顏色由狀態決定：逾期紅、今天橘、待處理主色、已完成綠、沒有約定日期的單純記錄灰。
+// 已停止的專案（未得標等）的待辦不列入待跟進，所以不標逾期，維持一般的待處理顏色。
+function stateOf(row: FollowUp): 'overdue' | 'today' | 'pending' | 'done' | 'log' {
+  if (!row.nextFollowUpOn) return 'log';
+  if (row.status === 'done') return 'done';
+  const due = dueOf(row).state;
+  return due === 'overdue' || due === 'today' ? due : 'pending';
+}
+
+function planText(row: FollowUp) {
+  if (row.status === 'pending') {
+    const due = dueOf(row);
+    if (due.state === 'overdue') return `待處理，逾期 ${-due.days} 天`;
+    return due.state === 'today' ? '待處理，今天' : '待處理';
+  }
+  // 舊資料被後來的紀錄取代而轉成已完成時沒有完成者與時間，只顯示「已完成」。
+  const by = row.completedBy ? (row.completedBy.displayName ?? '—') : '';
+  const at = row.completedAt ? dayjs(row.completedAt).format('YYYY-MM-DD HH:mm') : '';
+  if (!by && !at) return '已完成';
+  // 刻意不寫「於…完成」：約定橫條只有一行寬，文字太長會斷行，分隔線就掛在行尾。
+  return `已完成｜${[by, at].filter(Boolean).join(' ')}`;
+}
+
+// 對象與撰寫人合成一段，只在兩者都有時放「·」。
+function whoText(row: FollowUp) {
+  return [row.contactName, row.createdBy.displayName ?? '—'].filter(Boolean).join(' · ');
+}
+
+// 配色取自 AdminShell 設定的主題 token，主色改了這裡會跟著變；底色用 color-mix 混容器底色，避免深色主色推算出灰灰的淺色。
+const { token } = theme.useToken();
+const feedVars = computed(() => ({
+  '--f-bg': token.value.colorBgContainer,
+  '--f-primary': token.value.colorPrimary,
+  '--f-error': token.value.colorError,
+  '--f-warning': token.value.colorWarning,
+  '--f-success': token.value.colorSuccess,
+  '--f-line': token.value.colorBorderSecondary,
+  '--f-text': token.value.colorText,
+  '--f-muted': token.value.colorTextSecondary,
+  '--f-faint': token.value.colorTextTertiary,
+}));
+
 function search() {
   filters.keyword = keywordInput.value.trim();
 }
@@ -100,25 +171,31 @@ function search() {
 
 <template>
   <a-space direction="vertical" :size="16" style="width: 100%">
-    <a-card size="small" :class="['next', due.state]">
-      <template v-if="project.nextFollowUpOn">
-        <div class="next-head">
-          <span class="muted">下次聯絡</span>
-          <strong>{{ project.nextFollowUpOn }}</strong>
-          <a-tag v-if="due.state === 'overdue'" color="red">逾期 {{ -due.days }} 天</a-tag>
-          <a-tag v-else-if="due.state === 'today'" color="orange">今天</a-tag>
-          <a-tag v-else-if="due.state === 'inactive'">專案已停止，不列入待跟進</a-tag>
-          <a-button v-if="first?.canUpdate" size="small" class="push" @click="dismiss">不用跟進</a-button>
+    <a-card size="small" :class="['next', summaryState]">
+      <template v-if="pending.length">
+        <div class="next-title">
+          <strong>待處理 {{ pending.length }} 件</strong>
+          <a-tag v-if="project.status === 'lost' || project.status === 'cancelled' || project.status === 'closed'">專案已停止，不列入待跟進</a-tag>
         </div>
-        <div v-if="project.nextAction" class="next-action">{{ project.nextAction }}</div>
+        <ul class="pending">
+          <li v-for="row in pending" :key="row.id">
+            <span class="when">{{ row.nextFollowUpOn }}</span>
+            <a-tag v-if="dueOf(row).state === 'overdue'" color="red">逾期 {{ -dueOf(row).days }} 天</a-tag>
+            <a-tag v-else-if="dueOf(row).state === 'today'" color="orange">今天</a-tag>
+            <span class="what">{{ row.summary }}</span>
+            <span v-if="row.contactName" class="muted">· {{ row.contactName }}</span>
+            <a-button v-if="first?.canUpdate" size="small" type="primary" ghost class="push" :loading="busyId === row.id" @click="toggleDone(row)">完成</a-button>
+          </li>
+        </ul>
       </template>
-      <span v-else class="muted">目前沒有排定下次聯絡</span>
+      <span v-else class="muted">目前沒有待處理的事</span>
     </a-card>
 
     <div class="toolbar">
       <a-space wrap>
         <a-input-search v-model:value="keywordInput" placeholder="主旨、內容、對象" allow-clear style="width: 240px" @search="search" />
         <a-select v-model:value="filters.type" :options="FOLLOW_UP_TYPES" allow-clear placeholder="全部類型" style="width: 120px" />
+        <a-select v-model:value="filters.status" :options="FOLLOW_UP_STATUSES" allow-clear placeholder="全部狀態" style="width: 120px" />
       </a-space>
       <a-button v-if="first?.canCreate" type="primary" @click="open(null)">新增紀錄</a-button>
     </div>
@@ -130,34 +207,47 @@ function search() {
       </template>
     </a-alert>
     <a-empty v-else-if="items.length === 0" description="還沒有跟進紀錄" />
-    <a-timeline v-else>
-      <a-timeline-item v-for="row in items" :key="row.id">
-        <template #dot><component :is="typeIcons[row.type] ?? FileTextOutlined" /></template>
-        <div class="row-head">
-          <a-tag>{{ followUpTypeLabel(row.type) }}</a-tag>
-          <span>{{ dayjs(row.occurredAt).format('YYYY-MM-DD HH:mm') }}</span>
-          <span v-if="row.contactName" class="muted">· {{ row.contactName }}</span>
-          <span class="muted">· {{ row.createdBy.displayName ?? '—' }}</span>
-          <a-space v-if="first?.canUpdate || first?.canDelete" class="push" :size="0">
-            <a-button v-if="first?.canUpdate" type="link" size="small" @click="open(row)">編輯</a-button>
-            <a-button v-if="first?.canDelete" type="link" size="small" danger @click="remove(row)">刪除</a-button>
-          </a-space>
+    <ol v-else class="feed" :style="feedVars">
+      <li v-for="row in items" :key="row.id" :class="['entry', stateOf(row)]">
+        <span class="rail"><span class="node"><component :is="typeIcons[row.type] ?? FileTextOutlined" /></span></span>
+        <div class="when">
+          <div class="time">{{ dayjs(row.createdAt).format('YYYY-MM-DD HH:mm') }}</div>
+          <span class="type-tag">{{ followUpTypeLabel(row.type) }}</span>
         </div>
-        <div class="summary">{{ row.summary }}</div>
-        <div v-if="row.content" class="content">{{ row.content }}</div>
-        <div v-if="row.nextFollowUpOn" class="muted">
-          下次聯絡：{{ row.nextFollowUpOn }}<template v-if="row.nextAction">　{{ row.nextAction }}</template>
-          <template v-if="row.nextDismissedAt">（已設為不用跟進）</template>
+        <div class="main">
+          <div class="summary">{{ row.summary }}</div>
+          <div v-if="row.content" class="content">{{ row.content }}</div>
+          <div v-if="row.nextFollowUpOn" class="plan">
+            <CalendarOutlined class="plan-icon" />
+            <span>約定：{{ row.nextFollowUpOn }}</span>
+            <span class="plan-sep" />
+            <span class="plan-state">{{ planText(row) }}</span>
+          </div>
+          <div v-if="row.updatedBy" class="edited">由 {{ row.updatedBy.displayName ?? '—' }} 修改於 {{ dayjs(row.updatedAt).format('YYYY-MM-DD HH:mm') }}</div>
         </div>
-        <div v-if="row.updatedBy" class="muted">由 {{ row.updatedBy.displayName ?? '—' }} 修改於 {{ dayjs(row.updatedAt).format('YYYY-MM-DD HH:mm') }}</div>
-      </a-timeline-item>
-    </a-timeline>
+        <div class="who"><UserOutlined /><span>{{ whoText(row) }}</span></div>
+        <div class="ops">
+          <a-button v-if="first?.canUpdate && row.nextFollowUpOn && row.status === 'pending'" type="link" size="small" class="done-btn" :loading="busyId === row.id" @click="toggleDone(row)">
+            <template #icon><CheckOutlined /></template>完成
+          </a-button>
+          <a-button v-else-if="first?.canUpdate && row.nextFollowUpOn" type="link" size="small" :loading="busyId === row.id" @click="toggleDone(row)">
+            <template #icon><UndoOutlined /></template>重新開啟
+          </a-button>
+          <a-button v-if="first?.canUpdate" type="link" size="small" @click="open(row)">
+            <template #icon><EditOutlined /></template>編輯
+          </a-button>
+          <a-button v-if="first?.canDelete" type="link" size="small" danger @click="remove(row)">
+            <template #icon><DeleteOutlined /></template>刪除
+          </a-button>
+        </div>
+      </li>
+    </ol>
     <div v-if="list.hasNextPage.value" class="more">
       <a-button :loading="list.isFetchingNextPage.value" @click="list.fetchNextPage()">載入更多（共 {{ first?.total }} 筆）</a-button>
     </div>
   </a-space>
 
-  <ProjectFollowUpFormModal :open="formOpen" :project-id="project.id" :record="editing" @close="formOpen = false" @saved="applyState" />
+  <ProjectFollowUpFormModal :open="formOpen" :project-id="project.id" :record="editing" :pending="pending" @close="formOpen = false" @saved="applyState" />
 </template>
 
 <style scoped>
@@ -169,15 +259,33 @@ function search() {
   border-color: #ffd591;
   background: #fff7e6;
 }
-.next-head,
-.row-head {
+.next-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pending {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.pending li {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  padding: 6px 0;
+  border-top: 1px dashed rgba(0, 0, 0, 0.1);
 }
-.next-action {
-  margin-top: 4px;
+.pending li:first-child {
+  border-top: 0;
+}
+.when {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.what {
+  font-weight: 500;
 }
 .push {
   margin-left: auto;
@@ -189,13 +297,201 @@ function search() {
   gap: 12px;
   flex-wrap: wrap;
 }
+/* 時間軸：左側節點與連續的線，右邊分四欄（日期與類型、主旨與內容、對象與撰寫人、操作）。 */
+.feed {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.entry {
+  --accent: var(--f-primary);
+  display: grid;
+  /* 操作欄固定寬度：按鈕數量不同（完成／重新開啟）時，其他欄才不會跟著左右偏移。 */
+  grid-template-columns: 40px 150px minmax(0, 1fr) 190px 236px;
+  grid-template-areas: 'rail when main who ops';
+  /* 各欄在列內垂直置中（items-center）：內容長短不同時，日期、對象與操作都對齊在列的中線上。 */
+  align-items: center;
+  column-gap: 16px;
+  padding: 14px 12px;
+  border-bottom: 1px solid var(--f-line);
+}
+.entry:last-child {
+  border-bottom: 0;
+}
+.entry:hover {
+  background: color-mix(in srgb, var(--f-primary) 4%, var(--f-bg));
+}
+.entry.overdue {
+  --accent: var(--f-error);
+}
+.entry.today {
+  --accent: var(--f-warning);
+}
+.entry.done {
+  --accent: var(--f-success);
+}
+.entry.log {
+  --accent: var(--f-faint);
+}
+.rail {
+  grid-area: rail;
+  /* 撐滿整列高度，節點在中間；線才能貫穿整列。 */
+  align-self: stretch;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+/* 線畫在整列高度（含上下 padding），列與列之間才不會斷；第一列從節點中心開始，最後一列到節點中心為止。 */
+.rail::before {
+  content: '';
+  position: absolute;
+  left: calc(50% - 1px);
+  width: 2px;
+  top: -14px;
+  bottom: -14px;
+  background: var(--f-line);
+}
+.entry:first-child .rail::before {
+  top: 50%;
+}
+.entry:last-child .rail::before {
+  bottom: 50%;
+}
+.entry:first-child:last-child .rail::before {
+  display: none;
+}
+.node {
+  position: relative;
+  z-index: 1;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--f-bg));
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--f-bg));
+  box-shadow: 0 0 0 4px var(--f-bg);
+}
+.when {
+  grid-area: when;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.time {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--f-text);
+}
+.type-tag {
+  display: inline-block;
+  padding: 1px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 22px;
+  color: var(--f-primary);
+  background: color-mix(in srgb, var(--f-primary) 10%, var(--f-bg));
+}
+.main {
+  grid-area: main;
+  min-width: 0;
+}
 .summary {
-  font-weight: 500;
-  margin-top: 4px;
+  font-size: 15px;
+  font-weight: 600;
+  margin-bottom: 2px;
+  color: var(--f-text);
 }
 .content {
   white-space: pre-wrap;
-  margin-top: 2px;
+  color: var(--f-muted);
+}
+.plan {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  color: var(--f-text);
+  background: color-mix(in srgb, var(--accent) 9%, var(--f-bg));
+}
+.plan-icon {
+  color: var(--accent);
+}
+.plan-sep {
+  width: 1px;
+  height: 14px;
+  background: color-mix(in srgb, var(--accent) 40%, var(--f-bg));
+}
+.plan-state {
+  font-weight: 500;
+  color: var(--accent);
+}
+.edited {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--f-faint);
+}
+.who {
+  grid-area: who;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--f-muted);
+}
+.who :deep(.anticon) {
+  color: var(--f-primary);
+}
+.ops {
+  grid-area: ops;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  white-space: nowrap;
+}
+/* 「完成」用主題的成功色（綠），與已完成的列同色；Ant Design 的連結按鈕 hover 色權重較高，所以 hover 要帶 .ant-btn-link。 */
+.ops .done-btn.ant-btn-link,
+.ops .done-btn.ant-btn-link:hover {
+  color: var(--f-success);
+}
+.ops .done-btn.ant-btn-link:hover {
+  color: color-mix(in srgb, var(--f-success) 78%, #000);
+}
+@media (max-width: 960px) {
+  .entry {
+    grid-template-columns: 40px minmax(0, 1fr);
+    grid-template-areas:
+      'rail when'
+      'rail main'
+      'rail who'
+      'rail ops';
+    row-gap: 4px;
+  }
+  /* 窄版一筆紀錄是上下堆疊，節點與線改回靠上對齊第一行。 */
+  .rail {
+    align-items: flex-start;
+  }
+  .entry:first-child .rail::before {
+    top: 16px;
+  }
+  .entry:last-child .rail::before {
+    bottom: auto;
+    top: -14px;
+    height: 30px;
+  }
+  .ops {
+    justify-content: flex-start;
+    margin-left: -8px;
+  }
 }
 .muted {
   color: #888;

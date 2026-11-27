@@ -241,18 +241,21 @@ flowchart LR
 
 - 規格：`docs/superpowers/specs/2026-11-04-project-followups-design.md`。
 - `project_followups` 掛在專案下（電話、拜訪、會議、Email、訊息、其他），可見範圍完全繼承專案：主管依資料範圍看得到部屬專案的紀錄，判斷依據是專案所屬部門。寫入需要 `followups` CRUD 加專案寫入身分；已結案專案只能讀。
-- 「最新一筆」依 `OccurredAt`（同時間比 `CreatedAt`）判斷，補登較早的紀錄不會蓋掉後來的下次聯絡。`projects.LastFollowUpAt`、`projects.NextFollowUpOn` 是依最新一筆重算的快取，只由 `FollowUpService` 在同一交易內以單一 `ExecuteUpdateAsync`（UPDATE + 子查詢）寫入；寫入前先鎖住專案列，同專案的寫入會排隊序列化，不會死結也不會算出過期狀態。寫了新的一筆，前一筆的待辦自然結束；刪除最新一筆時，前一筆較早排定的下次聯絡不會復活（刪除時一併標成已取消，專案沒有待跟進，要再提醒就重新排定），避免待辦與通知冒出早已過期的舊項目；「不用跟進」只作用在最新一筆。
+- 每筆紀錄是「與客戶約好的一件事」：**主旨**寫要做的事，細節寫在內容；只有一個由使用者決定的時間點：**約定日期**（`NextFollowUpOn`，選填）。沒有「發生時間」，也沒有另外的「約定事項」欄位，記錄時間就是 `CreatedAt`。
+- **待辦狀態**：有約定日期的紀錄是待辦，`Status` 為 `pending` 待處理（到期後提醒，直到標為完成）或 `done` 已完成（記 `CompletedAt`／`CompletedBy`）；**沒有約定日期的只是單純記錄，`Status` 固定為 `done`、不提醒**。新增有日期的紀錄一律是待處理；改了約定日期代表重新排定，回到待處理；只改主旨等其他欄位不會把已完成的改回去；清掉日期就變成單純記錄。**一個專案可以同時有多筆待處理**，各自提醒、各自完成，新增一筆不會取消前面還沒做的。約定日期不限制早晚（補記已過去的約定會直接逾期），表單的日期選擇器只擋掉今天以前的日期防止選錯。
+- **專案的下次聯絡**：`projects.NextFollowUpOn` 是所有待處理紀錄中**最早**的約定日期、`projects.LastFollowUpAt` 是最新建立的一筆，兩者是重算的快取，只由 `FollowUpService` 在同一交易內以單一 `ExecuteUpdateAsync`（UPDATE + 子查詢）寫入；寫入前先鎖住專案列，同專案的寫入會排隊序列化，不會死結也不會算出過期狀態。專案明細另外回傳 `pendingFollowUps`（待處理筆數）與 `nextAction`（最早那筆待處理的主旨，也就是要做的事）。刪除一筆只影響它自己：待辦與通知隨它消失，其他待處理不動。
+- **完成與重新開啟**：`POST /api/followups/{id}/complete` 把待處理標為已完成（本來就不是待處理回 400）；`POST /api/followups/{id}/reopen` 把已完成開回待處理（沒有約定日期的單純記錄不能開）。新增紀錄時可帶 `completeIds`，在同一個交易裡順便把同專案的其他待處理標為完成（需要修改權限；任何一個 id 不存在或已完成就整筆拒絕，新紀錄也不寫入）。完成按鈕放在專案頁（待處理卡片、時間軸）、首頁今日待辦與鈴鐺，已結案的專案不能完成。取代原本的「不用跟進」（`dismiss-next` 已移除；舊資料的「不用跟進」轉成已完成）。
 - 待跟進不含未得標、已結案、已取消的專案（日期保留）；逾期以台灣時間的今天為準。
-- API：`GET /api/followups`（跨專案總表）、`GET|POST /api/projects/{id}/followups`、`GET /api/projects/{id}/followups/contacts`（以專案範圍授權，因客戶依客戶部門判斷可見範圍）、`PUT|DELETE /api/followups/{id}`、`POST /api/projects/{id}/followups/dismiss-next`；專案列表支援 `followUp=pending|overdue|none` 與 `sort=nextFollowUpOn|lastFollowUpAt`。沒有 `followups:read` 時專案的跟進欄位為 null，篩選與排序被忽略。
-- 前端：專案詳細頁「跟進紀錄」頁籤（`tab=followups` 可直接開啟）、專案列表「下次聯絡」欄與跟進狀態篩選、`/followups` 總表頁。
+- API：`GET /api/followups`（跨專案總表）、`GET|POST /api/projects/{id}/followups`（列表可用 `status=pending|done` 篩選，回傳另含全部待處理的 `pending`，不受篩選與分頁影響）、`GET /api/projects/{id}/followups/contacts`（以專案範圍授權，因客戶依客戶部門判斷可見範圍）、`PUT|DELETE /api/followups/{id}`、`POST /api/followups/{id}/complete|reopen`；總表也支援 `status`；專案列表支援 `followUp=pending|overdue|none` 與 `sort=nextFollowUpOn|lastFollowUpAt`。沒有 `followups:read` 時專案的跟進欄位為 null，篩選與排序被忽略。
+- 前端：專案詳細頁「跟進紀錄」頁籤（`tab=followups` 可直接開啟；上方列出全部待處理並可一鍵完成，時間軸顯示待處理與已完成標籤）、專案列表「下次聯絡」欄與跟進狀態篩選、`/followups` 總表頁（含狀態欄與篩選）。
 - 既有角色的 `followups` 由 Seeder 一次性補上，部署此版本時必須執行一次 Seeder（見 `docs/permissions-and-data-scope.md`）。
 
 #### 6.9.1 今日待辦與到期通知
 
-- **今日待辦**（首頁卡片，`GET /api/followups/todo?range=overdue|today|upcoming&mine=true|false&page&pageSize`）：列出下次聯絡日已逾期、今天、明天起 7 天內的專案，並回傳三個區間各自的件數（`counts`）。規則與專案列表的「待跟進」相同（有下次聯絡日，且專案不是未得標／已結案／已取消）。範圍一律經 `ProjectAccessService`；「只看我的」（預設）＝自己負責，或最新一筆跟進紀錄（排定下次聯絡的那一筆）是自己寫的。只需要 `followups:read`，不需要 Dashboard 權限。
-- **站內通知**（頁首鈴鐺，`GET /api/notifications`、`POST /api/notifications/{id}/read`、`POST /api/notifications/read-all`）：`notifications` 表只存收件人、專案與到期日，`(UserId, Type, ProjectId, DueOn)` 唯一，**同一個到期日只通知一次**。列表只含「仍待處理」的通知：專案目前的下次聯絡日仍是它的到期日、專案仍在進行、收件人看得到專案；跟進紀錄被刪除、改期或按了「不用跟進」時，`FollowUpService` 在重算專案狀態的同一個交易裡直接刪掉舊到期日的通知（所以不會留在鈴鐺裡，也不算未讀數），改期後的新到期日由背景工作產生新通知。通知不存專案名稱，每次查詢才依收件人目前的資料範圍組出文字。
+- **今日待辦**（首頁卡片，`GET /api/followups/todo?range=overdue|today|upcoming&mine=true|false&page&pageSize`）：列出約定日期已逾期、今天、明天起 7 天內的**待處理紀錄，一筆一列**（同一專案有多筆就有多列，每列的 `id` 是跟進紀錄、`projectId` 才是專案），並回傳三個區間各自的筆數（`counts`）。專案不是未得標／已結案／已取消才算。範圍一律經 `ProjectAccessService`；「只看我的」（預設）＝自己負責的專案裡的待辦，加上自己寫的待辦。只需要 `followups:read`，不需要 Dashboard 權限；每列有「完成」按鈕（需要 `followups:update`）。
+- **站內通知**（頁首鈴鐺，`GET /api/notifications`、`POST /api/notifications/{id}/read`、`POST /api/notifications/read-all`）：`notifications` 表只存收件人、專案、到期日與來源紀錄（`SourceId`），`(UserId, Type, ProjectId, DueOn, SourceId)` 唯一，**同一筆待辦的同一個到期日只通知一次**，同一專案的多筆待處理各有一則。列表只含「仍待處理」的通知：來源待辦仍是待處理且約定日期仍是它的到期日、專案仍在進行、收件人看得到專案；跟進紀錄被刪除、改期或標為已完成時，`FollowUpService` 在重算專案狀態的同一個交易裡直接刪掉那一筆舊的通知（所以不會留在鈴鐺裡，也不算未讀數），改期後的新到期日、重新開啟都由背景工作產生新通知。通知不存專案名稱，每次查詢才依收件人目前的資料範圍組出文字；跟進到期通知另外帶 `followUpId`（來源待辦）與 `followUpSubject`（那筆的主旨，也就是要做的事），同樣每次查詢才讀，鈴鐺把它顯示在標題下方，並提供「完成」按鈕。
 - **產生方式**：`FollowUpNotificationSweeper`（`BackgroundService`）啟動後先掃一次，之後每 `Quote__FollowUpNotificationSweepSeconds` 秒（預設 600）掃一次，每天從台灣時間 `Quote__FollowUpNotificationStartHour` 點（預設 8）起才會產生，所以通知大約在早上 8 點出現；主機停機期間錯過的，開機後第一次掃描補上。每家啟用中的公司各用一個 DI scope，以 `CompanyContext.UseCompany` 明確指定公司。
-- **收件人**：專案負責人，以及最新一筆跟進紀錄的撰寫人（兩者可能同一人）。背景工作沒有 JWT，因此為每位收件人重建登入時的 `RequestScope`（`PermissionGrantService.ForMembershipAsync` 的有效權限與資料範圍），再用 `ProjectAccessService` 判斷看不看得到專案、有沒有 `followups:read`；沒有權限、看不到專案或帳號已停用的人不會收到通知。
+- **收件人**：專案負責人，以及寫下那筆待辦的撰寫人（兩者可能同一人；同一專案的另一筆待辦若是別人寫的，只有它的撰寫人與負責人收到）。背景工作沒有 JWT，因此為每位收件人重建登入時的 `RequestScope`（`PermissionGrantService.ForMembershipAsync` 的有效權限與資料範圍），再用 `ProjectAccessService` 判斷看不看得到專案、有沒有 `followups:read`；沒有權限、看不到專案或帳號已停用的人不會收到通知。
 - **重複與多實例**：唯一索引保證多個 API 實例同時掃描也不會重複通知（撞到唯一索引時重試一次，第二次會先查到對方寫入的通知而略過），所以通知產生不需要分散式鎖；但虛擬辦公室的上線狀態仍限單一實例（見第 3 節）。
 - 目前**沒有 Email、LINE 等外部通知**，也沒有自動清除舊通知（每個到期日每位收件人一列，成長很慢）；之後要加 Email 時，掛在 `FollowUpNotificationGenerator` 產生通知的那一刻即可，仍沿用同一份收件人與可見性規則。
 
@@ -540,7 +543,7 @@ npm run dev:web:lan          # 同上，但監聽 0.0.0.0，讓區網其他裝�
     - **務必明確指定供應商並清空另一家的金鑰**：本機 `.env.development-api.local` 通常已設定真正的供應商與金鑰，沒有覆寫的話，測試（包含瀏覽器測試上傳的圖片）會真的送到 Google 或 Anthropic，產生費用。
     - Gemini：API 以 `Quote__LoginCaptchaEnabled=false Ai__Ocr__Provider=gemini Quote__GeminiApiKey=test-key Quote__GeminiBaseUrl=http://127.0.0.1:5299` 啟動。
     - 模型與強度的預期值讀自 `ai-settings.json`。要測設定檔熱更新（第 11 項），先複製一份設定檔，API 加上 `Quote__AiSettingsPath=<副本路徑>`，測試加上 `AI_SETTINGS_PATH=<副本路徑> AI_SETTINGS_RELOAD_TEST=1`；測試會改寫副本再還原，不要指向版控中的設定檔。
-  - `npm run test:smoke:notifications`：今日待辦與站內通知 11 項（待辦區間與件數、只看我的、資料範圍、分頁、背景工作產生通知與收件人、同一到期日不重複、已讀、改期與不用跟進後的已處理、換負責人後的可見性、公司隔離）。API 需以 `Quote__LoginCaptchaEnabled=false Quote__FollowUpNotificationSweepSeconds=5 Quote__FollowUpNotificationStartHour=0` 啟動（每 5 秒掃一次、不受測試時間影響）。測試會等背景工作約 1 分鐘。
+  - `npm run test:smoke:notifications`：今日待辦與站內通知 13 項（待辦一筆一列的區間與件數、只看我的、資料範圍、分頁、背景工作產生通知與收件人、同一專案多筆待處理各自通知、同一到期日不重複、已讀、改期完成重新開啟後的通知與待辦、刪除只影響自己那筆、換負責人後的可見性、公司隔離）。API 需以 `Quote__LoginCaptchaEnabled=false Quote__FollowUpNotificationSweepSeconds=5 Quote__FollowUpNotificationStartHour=0` 啟動（每 5 秒掃一次、不受測試時間影響）。測試會等背景工作約 1 分鐘。
   - `npm run test:smoke:dashboard`：第五階段 10 項（三種口徑與未稅金額、月／季／年與去年同期、排除已取消訂單、成交率、業務排行、到期保固、逾期應收、部門篩選、資料範圍、無金額權限、會計年度起始月）。每次在新建立的公司裡造資料，不受其他測試資料影響。
   - `npm run test:file`：file-server 單元測試（檔頭判斷、token 格式與 API 相容）。
   - S3 路徑已用臨時 MinIO 容器實測過上傳、下載與 Range；正式環境 compose 預設 `STORAGE_DRIVER=s3`。

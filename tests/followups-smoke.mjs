@@ -1,12 +1,14 @@
 /**
- * 專案跟進紀錄驗證：資料範圍與權限、最新一筆規則（補登、刪除最新一筆不復活前一筆的下次聯絡、不用跟進）、輸入檢查、已結案唯讀、
- * 專案內列表與跨專案總表的篩選分頁，以及專案列表的跟進狀態篩選與排序。
+ * 專案跟進紀錄驗證：資料範圍與權限、待辦狀態（有約定日期＝待處理，沒有日期＝單純記錄）、同一專案多筆待處理、完成與重新開啟、
+ * 新增時順便完成、改期與清掉日期、輸入檢查、已結案唯讀、專案內列表與跨專案總表的篩選分頁，
+ * 以及專案列表的跟進狀態篩選與排序、稽核日誌。
  *
  * 前置：API 以 Quote__LoginCaptchaEnabled=false 啟動，並已執行 Seeder（followups 權限已建立）。
  * 用法：node tests/followups-smoke.mjs [baseUrl]
  */
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 
 const baseUrl = process.argv[2] ?? 'http://127.0.0.1:5280';
 const envText = await readFile(new URL('../.env.development-api.local', import.meta.url), 'utf8');
@@ -43,13 +45,15 @@ async function step(name, fn) {
   console.log(`✓ ${name}`);
 }
 
-// 台灣日期（offsetDays 天後）與 N 小時前的 ISO 時間
+// 台灣日期（offsetDays 天後）
 const taipeiDate = (offsetDays = 0) => new Date(Date.now() + 8 * 3600_000 + offsetDays * 86400_000).toISOString().slice(0, 10);
-const hoursAgo = (hours) => new Date(Date.now() - hours * 3600_000).toISOString();
 const sameInstant = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) < 1000;
+const complete = (token, id) => call('POST', `/api/followups/${id}/complete`, { token });
+const reopen = (token, id) => call('POST', `/api/followups/${id}/reopen`, { token });
 
 const write = (token, project, body) => call('POST', `/api/projects/${project}/followups`, { token, body });
-const base = (extra = {}) => ({ type: 'call', occurredAt: hoursAgo(2), summary: '確認規格', ...extra });
+// 預設帶一個未來的約定日期（待辦）；要測單純記錄時明確傳 null。
+const base = (extra = {}) => ({ type: 'call', summary: '確認規格', nextFollowUpOn: taipeiDate(7), ...extra });
 
 const platform = await login('admin');
 let admin;
@@ -67,7 +71,8 @@ let pB;
 let pF;
 let r0;
 let r1;
-let r1At;
+let r2;
+let rLog;
 let rB;
 let rBAuthor;
 let rF;
@@ -105,134 +110,213 @@ await step('準備：客戶（兩位聯絡人）、另一個客戶、三個專�
   pF = (await ok(call('POST', '/api/projects', { token: admin, body: { name: `FU-F ${suffix}`, clientId: client, departmentId: financeDept } }))).id;
 });
 
-await step('新增：選了聯絡人就以聯絡人姓名為準，回傳重算後的下次聯絡日', async () => {
+await step('新增：有約定日期是待處理，專案的下次聯絡取最早的待處理日期；沒有日期只是單純記錄', async () => {
+  const first = await ok(write(salesA, pA, base({ type: 'visit', summary: `先前的拜訪 ${suffix}`, nextFollowUpOn: taipeiDate(10) })), [201]);
+  r0 = first.item.id;
+  assert.equal(first.item.status, 'pending');
+  assert.equal(first.item.occurredAt, undefined, '已移除發生時間');
+  assert.equal(first.item.nextAction, undefined, '已移除約定事項');
+  assert.equal(first.project.nextFollowUpOn, taipeiDate(10));
+  assert.equal(first.project.pendingCount, 1);
   const contacts = await ok(call('GET', `/api/projects/${pA}/followups/contacts?keyword=${encodeURIComponent('陳')}`, { token: salesA }));
   assert.deepEqual(contacts.map((value) => value.name), ['陳經理']);
   contactId = contacts[0].id;
-  const created = await ok(write(salesA, pA, base({ contactId, contactName: '亂打的名字', nextFollowUpOn: taipeiDate(3), nextAction: '寄修正版報價' })), [201]);
-  r1 = created.item.id;
-  r1At = created.item.occurredAt;
-  assert.equal(created.item.contactName, '陳經理');
-  assert.equal(created.item.createdBy.displayName, '業務A');
-  assert.equal(created.item.updatedBy, null);
-  assert.equal(created.project.nextFollowUpOn, taipeiDate(3));
-  assert.equal(created.project.nextAction, '寄修正版報價');
-  assert.ok(sameInstant(created.project.lastFollowUpAt, r1At));
+  const second = await ok(write(salesA, pA, base({ contactId, contactName: '亂打的名字', summary: '寄修正版報價', nextFollowUpOn: taipeiDate(3) })), [201]);
+  r1 = second.item.id;
+  assert.equal(second.item.contactName, '陳經理');
+  assert.equal(second.item.createdBy.displayName, '業務A');
+  assert.equal(second.item.updatedBy, null);
+  assert.equal(second.project.nextFollowUpOn, taipeiDate(3), '下次聯絡是最早的待處理日期，不是最新一筆的');
+  assert.equal(second.project.nextAction, '寄修正版報價', '要做的事是最早那筆待處理的主旨');
+  assert.equal(second.project.pendingCount, 2);
+  assert.ok(sameInstant(second.project.lastFollowUpAt, second.item.createdAt));
+
+  // 沒有約定日期：單純記錄，不影響專案的待辦，也不會被取代。
+  const log = await ok(write(salesA, pA, base({ type: 'meeting', summary: '閒聊了解客戶近況', nextFollowUpOn: null })), [201]);
+  rLog = log.item.id;
+  assert.equal(log.item.status, 'done');
+  assert.equal(log.item.nextFollowUpOn, null);
+  assert.equal(log.project.nextFollowUpOn, taipeiDate(3), '單純記錄不會取消先前的約定');
+  assert.equal(log.project.pendingCount, 2);
 });
 
-await step('權限：會計沒有 followups（403）；看不到專案的業務 B 讀寫皆 404', async () => {
+await step('權限：會計沒有 followups（403）；看不到專案的業務 B 讀寫、完成、重新開啟皆 404', async () => {
   assert.equal((await call('GET', `/api/projects/${pA}/followups`, { token: accountant })).status, 403);
+  assert.equal((await complete(accountant, r1)).status, 403);
   for (const result of [
     await call('GET', `/api/projects/${pA}/followups`, { token: salesB }),
     await call('GET', `/api/projects/${pA}/followups/contacts`, { token: salesB }),
     await write(salesB, pA, base()),
     await call('PUT', `/api/followups/${r1}`, { token: salesB, body: base() }),
     await call('DELETE', `/api/followups/${r1}`, { token: salesB }),
-    await call('POST', `/api/projects/${pA}/followups/dismiss-next`, { token: salesB }),
+    await complete(salesB, r1),
+    await reopen(salesB, r1),
   ]) {
     assert.equal(result.status, 404, JSON.stringify(result.data));
   }
 });
 
-await step('最新一筆：補登較早的紀錄不改變下次聯絡；新的一筆沒排定就清空；刪掉它也不會讓前一筆的下次聯絡復活', async () => {
-  const backfill = await ok(write(salesA, pA, base({ type: 'visit', occurredAt: hoursAgo(72), summary: `補登拜訪 ${suffix}`, nextFollowUpOn: taipeiDate(10) })), [201]);
-  r0 = backfill.item.id;
-  assert.equal(backfill.project.nextFollowUpOn, taipeiDate(3));
-  const newer = await ok(write(salesA, pA, base({ type: 'meeting', occurredAt: hoursAgo(1), summary: '開會' })), [201]);
-  assert.equal(newer.project.nextFollowUpOn, null);
-  assert.equal(newer.project.nextAction, null);
-  const removed = await ok(call('DELETE', `/api/followups/${newer.item.id}`, { token: salesA }));
-  assert.equal(removed.project.nextFollowUpOn, null, '前一筆較早排定的下次聯絡不會因為刪除最新一筆而復活');
-  assert.equal(removed.project.nextAction, null);
-  assert.ok(sameInstant(removed.project.lastFollowUpAt, r1At), '最後跟進時間仍回到前一筆');
-  const none = await call('POST', `/api/projects/${pA}/followups/dismiss-next`, { token: salesA });
-  assert.equal(none.status, 400, '已經沒有排定下次聯絡');
-  // 前一筆只是標成已取消，內容沒有被改動；刪掉的不是最新一筆時，專案狀態不受影響。
+await step('多筆待處理：一件一件完成，下次聯絡跟著換；全部完成後沒有下次聯絡；可重新開啟', async () => {
+  const done = await ok(complete(salesA, r1));
+  assert.equal(done.item.status, 'done');
+  assert.equal(done.item.completedBy.displayName, '業務A');
+  assert.notEqual(done.item.completedAt, null);
+  assert.equal(done.project.nextFollowUpOn, taipeiDate(10), '完成最早的，下次聯絡換成下一筆待處理');
+  assert.equal(done.project.nextAction, `先前的拜訪 ${suffix}`);
+  assert.equal(done.project.pendingCount, 1);
+  const twice = await complete(salesA, r1);
+  assert.equal(twice.status, 400);
+  assert.equal(twice.data.message, '這筆待辦已經完成。');
+
+  const all = await ok(complete(salesA, r0));
+  assert.equal(all.project.nextFollowUpOn, null, '全部完成後沒有下次聯絡');
+  assert.equal(all.project.nextAction, null);
+  assert.equal(all.project.pendingCount, 0);
+
+  const back = await ok(reopen(salesA, r1));
+  assert.equal(back.item.status, 'pending');
+  assert.equal(back.item.completedAt, null);
+  assert.equal(back.project.nextFollowUpOn, taipeiDate(3));
+  await ok(reopen(salesA, r0));
+  const notDone = await reopen(salesA, r1);
+  assert.equal(notDone.status, 400);
+  assert.equal(notDone.data.message, '這筆待辦還沒有完成。');
+  // 單純記錄沒有約定日期，不能當待辦。
+  const log = await reopen(salesA, rLog);
+  assert.equal(log.status, 400);
+  assert.match(log.data.message, /沒有約定日期/);
+  assert.equal((await complete(salesA, rLog)).status, 400, '單純記錄本來就不是待處理');
+});
+
+await step('新增時順便完成：同一個交易標完其他待處理；不存在或已完成的 id 整筆拒絕', async () => {
+  const created = await ok(write(salesA, pA, base({ type: 'meeting', summary: '確認驗收時程', nextFollowUpOn: taipeiDate(20), completeIds: [r0] })), [201]);
+  r2 = created.item.id;
   const list = await ok(call('GET', `/api/projects/${pA}/followups`, { token: salesA }));
-  const kept = list.items.find((value) => value.id === r1);
-  assert.equal(kept.nextFollowUpOn, taipeiDate(3));
-  assert.notEqual(kept.nextDismissedAt, null);
-  assert.equal(list.items.find((value) => value.id === r0).nextDismissedAt, null, '更早的紀錄不受影響');
+  assert.equal(list.items.find((value) => value.id === r0).status, 'done', '勾選的待處理已完成');
+  assert.equal(list.items.find((value) => value.id === r1).status, 'pending', '沒勾的不受影響');
+  assert.equal(created.project.pendingCount, 2);
+  assert.equal(created.project.nextFollowUpOn, taipeiDate(3));
+
+  const before = (await ok(call('GET', `/api/projects/${pA}/followups`, { token: salesA }))).total;
+  for (const completeIds of [[r0], [randomUUID()]]) {
+    const bad = await write(salesA, pA, base({ summary: '不該存進去', completeIds }));
+    assert.equal(bad.status, 400, JSON.stringify(bad.data));
+    assert.equal(bad.data.message, '要標為已完成的待處理紀錄不存在，或已經完成。');
+  }
+  assert.equal((await ok(call('GET', `/api/projects/${pA}/followups`, { token: salesA }))).total, before, '失敗時新紀錄也沒有寫入');
+  await ok(reopen(salesA, r0));
+  assert.equal((await ok(call('GET', `/api/projects/${pA}/followups`, { token: salesA }))).project.pendingCount, 3);
 });
 
-await step('不用跟進：改期重新提醒後可再按「不用跟進」、再按一次 400；主管修改日期後重新提醒', async () => {
-  // 先由主管重新排定（日期不同，才會清掉刪除時自動標的「已取消」）。
-  const rescheduled = await ok(call('PUT', `/api/followups/${r1}`, { token: manager, body: base({ occurredAt: r1At, contactId, summary: '確認規格（主管補充）', nextFollowUpOn: taipeiDate(4), nextAction: '寄修正版報價' }) }));
+await step('修改：改約定日期回到待處理、只改其他欄位不會把已完成改回去、清掉日期變單純記錄；主管也能改', async () => {
+  const rescheduled = await ok(call('PUT', `/api/followups/${r1}`, { token: manager, body: base({ contactId, summary: '寄修正版報價（主管補充）', nextFollowUpOn: taipeiDate(4) }) }));
+  assert.equal(rescheduled.item.status, 'pending');
   assert.equal(rescheduled.project.nextFollowUpOn, taipeiDate(4));
-  assert.equal(rescheduled.item.nextDismissedAt, null);
-  const dismissed = await ok(call('POST', `/api/projects/${pA}/followups/dismiss-next`, { token: salesA }));
-  assert.equal(dismissed.project.nextFollowUpOn, null);
-  const again = await call('POST', `/api/projects/${pA}/followups/dismiss-next`, { token: salesA });
-  assert.equal(again.status, 400);
-  assert.equal(again.data.message, '目前沒有排定下次聯絡。');
-  // 主管（部門樹）不是撰寫人也能改：能寫專案的人都能改紀錄。
-  const updated = await ok(call('PUT', `/api/followups/${r1}`, { token: manager, body: base({ occurredAt: r1At, contactId, summary: '確認規格（主管補充）', nextFollowUpOn: taipeiDate(5), nextAction: '寄修正版報價' }) }));
+  const updated = await ok(call('PUT', `/api/followups/${r1}`, { token: manager, body: base({ contactId, summary: '寄修正版報價（主管補充）', nextFollowUpOn: taipeiDate(5) }) }));
   assert.equal(updated.project.nextFollowUpOn, taipeiDate(5));
-  assert.equal(updated.item.nextDismissedAt, null);
   assert.equal(updated.item.updatedBy.displayName, '主管');
-  assert.equal(updated.item.createdBy.displayName, '業務A');
+  assert.equal(updated.item.createdBy.displayName, '業務A', '主管不是撰寫人也能改：能寫專案的人都能改紀錄');
+
+  await ok(complete(salesA, r0));
+  const sameDate = await ok(call('PUT', `/api/followups/${r0}`, { token: manager, body: base({ type: 'visit', summary: `先前的拜訪 ${suffix}（補充）`, nextFollowUpOn: taipeiDate(10) }) }));
+  assert.equal(sameDate.item.status, 'done', '日期沒變，只改主旨不會讓已完成的回到待處理');
+  const moved = await ok(call('PUT', `/api/followups/${r0}`, { token: manager, body: base({ type: 'visit', summary: `先前的拜訪 ${suffix}`, nextFollowUpOn: taipeiDate(11) }) }));
+  assert.equal(moved.item.status, 'pending', '改了日期代表重新排定');
+  assert.equal(moved.item.completedAt, null);
+
+  const cleared = await ok(call('PUT', `/api/followups/${r2}`, { token: salesA, body: base({ type: 'meeting', summary: '確認驗收時程', nextFollowUpOn: null }) }));
+  assert.equal(cleared.item.status, 'done', '清掉日期就只是單純記錄');
+  assert.equal(cleared.project.pendingCount, 2);
+  const again = await ok(call('PUT', `/api/followups/${r2}`, { token: salesA, body: base({ type: 'meeting', summary: '確認驗收時程', nextFollowUpOn: taipeiDate(20) }) }));
+  assert.equal(again.item.status, 'pending');
+  assert.equal(again.project.pendingCount, 3);
+  assert.equal(again.project.nextFollowUpOn, taipeiDate(5));
 });
 
-await step('輸入檢查：未來時間、下次聯絡早於發生日、別的客戶的聯絡人、空主旨、錯誤類型皆 400', async () => {
+await step('刪除：刪掉最早的待處理，下次聯絡回到下一筆；通知與待辦跟著它消失', async () => {
+  const soon = await ok(write(salesA, pA, base({ summary: '臨時要追的事', nextFollowUpOn: taipeiDate(1) })), [201]);
+  assert.equal(soon.project.nextFollowUpOn, taipeiDate(1));
+  assert.equal(soon.project.nextAction, '臨時要追的事');
+  const removed = await ok(call('DELETE', `/api/followups/${soon.item.id}`, { token: salesA }));
+  assert.equal(removed.project.nextFollowUpOn, taipeiDate(5), '回到剩下待處理裡最早的');
+  assert.equal(removed.project.nextAction, '寄修正版報價（主管補充）');
+  assert.equal(removed.project.pendingCount, 3);
+});
+
+await step('輸入檢查：約定日期選填；別的客戶的聯絡人、空主旨、主旨過長、錯誤類型皆 400', async () => {
   const bad = async (body, text) => {
     const result = await write(salesA, pA, body);
     assert.equal(result.status, 400, JSON.stringify(result.data));
     assert.equal(result.data.message, text);
   };
-  await bad(base({ occurredAt: new Date(Date.now() + 3600_000).toISOString() }), '發生時間不可晚於現在。');
-  await bad(base({ occurredAt: hoursAgo(72), nextFollowUpOn: taipeiDate(-5) }), '下次聯絡日不可早於發生日期。');
+  await bad(base({ summary: '字'.repeat(201) }), '主旨不可超過 200 字。');
   await bad(base({ contactId: otherClientContact }), '聯絡人不屬於此專案的客戶。');
   await bad(base({ summary: '  ' }), '請輸入主旨。');
   await bad(base({ type: 'fax' }), '請選擇跟進類型。');
 });
 
-await step('專案內列表：依最新一筆排序、關鍵字、類型、分頁與 total', async () => {
+await step('專案內列表：最新一筆在前、待處理清單、狀態與關鍵字、類型、分頁與 total', async () => {
   const all = await ok(call('GET', `/api/projects/${pA}/followups`, { token: salesA }));
-  assert.equal(all.total, 2);
-  assert.deepEqual(all.items.map((value) => value.id), [r1, r0]);
+  assert.equal(all.total, 4);
+  assert.deepEqual(all.items.map((value) => value.id), [r2, rLog, r1, r0], '依記錄時間新到舊');
+  assert.deepEqual(all.pending.map((value) => value.id), [r1, r0, r2], '待處理依約定日期由近到遠');
   assert.equal(all.canCreate, true);
   assert.equal(all.project.nextFollowUpOn, taipeiDate(5));
-  const byKeyword = await ok(call('GET', `/api/projects/${pA}/followups?keyword=${encodeURIComponent(`補登拜訪 ${suffix}`)}`, { token: salesA }));
+  const pending = await ok(call('GET', `/api/projects/${pA}/followups?status=pending`, { token: salesA }));
+  assert.equal(pending.total, 3);
+  const doneOnly = await ok(call('GET', `/api/projects/${pA}/followups?status=done`, { token: salesA }));
+  assert.deepEqual(doneOnly.items.map((value) => value.id), [rLog]);
+  assert.equal(doneOnly.pending.length, 3, '待處理清單不受狀態篩選影響');
+  const byKeyword = await ok(call('GET', `/api/projects/${pA}/followups?keyword=${encodeURIComponent(`先前的拜訪 ${suffix}`)}`, { token: salesA }));
   assert.deepEqual(byKeyword.items.map((value) => value.id), [r0]);
   const byType = await ok(call('GET', `/api/projects/${pA}/followups?type=visit`, { token: salesA }));
   assert.equal(byType.total, 1);
   const paged = await ok(call('GET', `/api/projects/${pA}/followups?page=2&pageSize=1`, { token: salesA }));
-  assert.equal(paged.total, 2);
-  assert.deepEqual(paged.items.map((value) => value.id), [r0]);
+  assert.equal(paged.total, 4);
+  assert.deepEqual(paged.items.map((value) => value.id), [rLog]);
   assert.equal((await call('GET', `/api/projects/${pA}/followups?type=fax`, { token: salesA })).status, 400);
+  assert.equal((await call('GET', `/api/projects/${pA}/followups?status=bogus`, { token: salesA })).status, 400);
 });
 
-await step('準備：業務 B 的逾期紀錄、財務部專案的紀錄', async () => {
-  const created = await ok(write(salesB, pB, base({ occurredAt: hoursAgo(120), summary: '催回覆', nextFollowUpOn: taipeiDate(-2) })), [201]);
+await step('準備：業務 B 的逾期待辦、財務部專案的單純記錄', async () => {
+  // 約定日期不限制早晚：補記已經過去的約定會直接逾期。
+  const created = await ok(write(salesB, pB, base({ summary: '催回覆', nextFollowUpOn: taipeiDate(-2) })), [201]);
   rB = created.item.id;
   rBAuthor = created.item.createdBy.id;
-  rF = (await ok(write(admin, pF, base({ summary: `財務部的紀錄 ${suffix}` })), [201])).item.id;
+  rF = (await ok(write(admin, pF, base({ summary: `財務部的紀錄 ${suffix}`, nextFollowUpOn: null })), [201])).item.id;
 });
 
 await step('總表：主管看得到部屬（部門樹）的紀錄、看不到財務部；業務只看到自己的；管理員看全部', async () => {
   const managerAll = await ok(call('GET', '/api/followups', { token: manager }));
-  assert.equal(managerAll.total, 3);
+  assert.equal(managerAll.total, 5);
   assert.ok(managerAll.items.every((value) => value.project.id !== pF));
-  assert.equal((await ok(call('GET', '/api/followups', { token: salesA }))).total, 2);
+  assert.equal((await ok(call('GET', '/api/followups', { token: salesA }))).total, 4);
   const adminAll = await ok(call('GET', '/api/followups', { token: admin }));
-  assert.equal(adminAll.total, 4);
+  assert.equal(adminAll.total, 6);
   assert.equal(adminAll.items[0].clientName, '跟進客戶');
   assert.equal(adminAll.items.find((value) => value.id === r1).project.nextFollowUpOn, taipeiDate(5));
+  assert.equal(adminAll.items.find((value) => value.id === r1).status, 'pending');
   assert.equal((await call('GET', '/api/followups', { token: accountant })).status, 403);
 });
 
-await step('總表：部門（含下層）、撰寫人、關鍵字、日期區間、分頁與排序', async () => {
+await step('總表：部門（含下層）、撰寫人、關鍵字、狀態、日期區間、分頁與排序', async () => {
   const ids = async (query) => (await ok(call('GET', `/api/followups?${query}`, { token: admin }))).items.map((value) => value.id);
   assert.deepEqual(await ids(`departmentId=${financeDept}`), [rF]);
-  assert.equal((await ok(call('GET', `/api/followups?departmentId=${salesDept}`, { token: admin }))).total, 3, '部門篩選含下層部門');
+  assert.equal((await ok(call('GET', `/api/followups?departmentId=${salesDept}`, { token: admin }))).total, 5, '部門篩選含下層部門');
   assert.deepEqual(await ids(`createdBy=${rBAuthor}`), [rB]);
   assert.deepEqual(await ids(`keyword=${encodeURIComponent(`FU-B ${suffix}`)}`), [rB], '關鍵字比對專案名稱');
-  assert.deepEqual(await ids(`projectId=${pA}`), [r1, r0]);
-  assert.deepEqual(await ids(`from=${taipeiDate(-4)}&to=${taipeiDate(-2)}`), [r0]);
-  const paged = await ok(call('GET', '/api/followups?page=2&pageSize=3', { token: admin }));
-  assert.equal(paged.total, 4);
-  assert.deepEqual(paged.items.map((value) => value.id), [rB], '依發生時間新到舊，最舊的在最後一頁');
-  assert.equal((await ids('sort=occurredAt&desc=false'))[0], rB);
+  assert.deepEqual(await ids(`projectId=${pA}`), [r2, rLog, r1, r0]);
+  assert.deepEqual(await ids('status=pending'), [rB, r2, r1, r0]);
+  assert.deepEqual(await ids('status=done'), [rF, rLog]);
+  assert.equal((await call('GET', '/api/followups?status=bogus', { token: admin })).status, 400);
+  assert.deepEqual(await ids(`projectId=${pA}&from=${taipeiDate()}&to=${taipeiDate()}`), [r2, rLog, r1, r0], '日期區間依記錄時間');
+  assert.deepEqual(await ids(`from=${taipeiDate(1)}`), []);
+  const paged = await ok(call('GET', '/api/followups?page=2&pageSize=4', { token: admin }));
+  assert.equal(paged.total, 6);
+  assert.deepEqual(paged.items.map((value) => value.id), [r1, r0], '依記錄時間新到舊，最早記的在最後一頁');
+  assert.equal((await ids('sort=createdAt&desc=false'))[0], r0);
+  assert.deepEqual(await ids('sort=nextFollowUpOn&desc=false'), [rB, r1, r0, r2, rF, rLog], '約定日期由近到遠，沒有日期的排最後');
+  assert.deepEqual(await ids('sort=nextFollowUpOn&desc=true'), [r2, r0, r1, rB, rF, rLog]);
   assert.equal((await call('GET', `/api/followups?from=${taipeiDate()}&to=${taipeiDate(-1)}`, { token: admin })).status, 400);
 });
 
@@ -240,12 +324,14 @@ await step('專案明細與列表：沒有 followups:read 的會計看到的跟�
   const detail = await ok(call('GET', `/api/projects/${pA}`, { token: accountant }));
   assert.equal(detail.nextFollowUpOn, null);
   assert.equal(detail.nextAction, null);
+  assert.equal(detail.pendingFollowUps, null);
   const list = await ok(call('GET', `/api/projects?keyword=${encodeURIComponent(`FU-A ${suffix}`)}`, { token: accountant }));
   assert.equal(list.items[0].nextFollowUpOn, null);
   assert.equal(list.items[0].lastFollowUpAt, null);
   const mine = await ok(call('GET', `/api/projects/${pA}`, { token: salesA }));
   assert.equal(mine.nextFollowUpOn, taipeiDate(5));
-  assert.equal(mine.nextAction, '寄修正版報價');
+  assert.equal(mine.nextAction, '寄修正版報價（主管補充）');
+  assert.equal(mine.pendingFollowUps, 3);
 });
 
 const projectIds = async (query, token = admin) => (await ok(call('GET', `/api/projects?keyword=${encodeURIComponent(suffix)}&${query}`, { token }))).items.map((value) => value.id);
@@ -265,7 +351,7 @@ await step('專案列表：已逾期、待跟進、沒有下次聯絡的篩選�
   );
 });
 
-await step('提醒範圍：未得標後不算待跟進但日期保留；已結案的專案只能讀', async () => {
+await step('提醒範圍：未得標後不算待跟進但待辦保留；已結案的專案只能讀、也不能完成', async () => {
   await ok(call('POST', `/api/projects/${pB}/status`, { token: salesB, body: { status: 'quoting' } }));
   await ok(call('POST', `/api/projects/${pB}/status`, { token: salesB, body: { status: 'lost', reason: '價格' } }));
   assert.deepEqual(await projectIds('followUp=overdue'), []);
@@ -276,6 +362,9 @@ await step('提醒範圍：未得標後不算待跟進但日期保留；已結�
   assert.equal(closed.status, 400);
   assert.equal(closed.data.message, '已結案的專案不可修改。');
   assert.equal((await call('PUT', `/api/followups/${rB}`, { token: admin, body: base() })).status, 400);
+  const lockedDone = await complete(admin, rB);
+  assert.equal(lockedDone.status, 400);
+  assert.equal(lockedDone.data.message, '已結案的專案不可修改。');
   const list = await ok(call('GET', `/api/projects/${pB}/followups`, { token: admin }));
   assert.equal(list.canCreate, false);
   assert.equal(list.canUpdate, false);
@@ -285,7 +374,22 @@ await step('提醒範圍：未得標後不算待跟進但日期保留；已結�
 await step('關鍵字可比對客戶簡稱：專案列表與跟進總表', async () => {
   const shortName = encodeURIComponent(`簡稱${suffix}`);
   assert.equal((await ok(call('GET', `/api/projects?keyword=${shortName}`, { token: admin }))).total, 3);
-  assert.equal((await ok(call('GET', `/api/followups?keyword=${shortName}`, { token: admin }))).total, 4);
+  assert.equal((await ok(call('GET', `/api/followups?keyword=${shortName}`, { token: admin }))).total, 6);
+});
+
+await step('稽核日誌：新增、修改、刪除、完成、重新開啟都查得到；風險快篩與近 7 日統計可用', async () => {
+  const logs = await ok(call('GET', '/api/admin/audit-logs?entityType=project_followup&pageSize=100', { token: admin }));
+  assert.ok(logs.items.length > 0 && logs.items.every((value) => value.entityType === 'project_followup'));
+  const actions = new Set(logs.items.map((value) => value.action));
+  for (const action of ['create', 'update', 'delete', 'complete', 'reopen']) assert.ok(actions.has(action), `稽核日誌缺少 ${action}`);
+  // 快篩與統計各自用一份動作清單查詢；清單型別選錯時整個列表會 500，這裡一次走過。
+  const destructive = await ok(call('GET', '/api/admin/audit-logs?riskPreset=destructive&entityType=project_followup', { token: admin }));
+  assert.ok(destructive.total >= 1 && destructive.items.every((value) => value.action === 'delete'));
+  assert.ok(destructive.stats.destructiveCount7d >= 1);
+  for (const preset of ['export', 'security']) {
+    const result = await ok(call('GET', `/api/admin/audit-logs?riskPreset=${preset}&entityType=project_followup`, { token: admin }));
+    assert.equal(result.total, 0, `${preset} 快篩不應包含跟進紀錄`);
+  }
 });
 
 console.log(`\n${passed} 項跟進紀錄驗證通過`);

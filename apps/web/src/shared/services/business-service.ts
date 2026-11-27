@@ -283,7 +283,7 @@ export interface ProjectRow {
   currency: string;
   createdAt: string;
   memberCount: number;
-  /** 最新一筆跟進紀錄的發生時間；沒有 followups:read 時為 null */
+  /** 最新一筆跟進紀錄的記錄時間；沒有 followups:read 時為 null */
   lastFollowUpAt: string | null;
   /** 下次聯絡日（YYYY-MM-DD）；沒有排定或沒有 followups:read 時為 null */
   nextFollowUpOn: string | null;
@@ -323,12 +323,14 @@ export interface ProjectDetail {
   description: string | null;
   wonAt: string | null;
   closedAt: string | null;
-  /** 最新一筆跟進紀錄的發生時間；沒有 followups:read 時為 null */
+  /** 最新一筆跟進紀錄的記錄時間；沒有 followups:read 時為 null */
   lastFollowUpAt: string | null;
-  /** 下次聯絡日（YYYY-MM-DD）；沒有排定或沒有 followups:read 時為 null */
+  /** 下次聯絡日：所有待處理跟進紀錄中最早的約定日期（YYYY-MM-DD）；沒有待處理或沒有 followups:read 時為 null */
   nextFollowUpOn: string | null;
-  /** 下次要做的事 */
+  /** 要做的事：最早那筆待處理跟進紀錄的主旨；沒有待處理時為 null */
   nextAction: string | null;
+  /** 待處理的跟進紀錄筆數；沒有 followups:read 時為 null */
+  pendingFollowUps: number | null;
   createdAt: string;
   updatedAt: string;
   myRole: string | null;

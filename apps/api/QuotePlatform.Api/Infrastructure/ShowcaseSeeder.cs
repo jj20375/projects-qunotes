@@ -383,32 +383,46 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
 
     private void AddFollowUps(Deal deal, Project project, Client client)
     {
-        ProjectFollowUp? latest = null;
+        var rows = new List<ProjectFollowUp>();
         foreach (var visit in deal.FollowUps)
         {
             var contact = contacts[client.Id].ElementAtOrDefault(visit.ContactIndex);
-            var occurredAt = At(Clip(visit.On), visit.Hour);
-            var row = new ProjectFollowUp
+            var createdAt = At(Clip(visit.On), visit.Hour);
+            // 主旨寫約好要做的事：有約定時以 NextAction 當主旨，原本的主旨併進內容。
+            var hasPlan = visit.Next is not null && visit.NextAction is not null;
+            rows.Add(new ProjectFollowUp
             {
                 ProjectId = project.Id,
                 Type = visit.Type,
-                OccurredAt = occurredAt,
                 ContactId = contact?.Id,
                 ContactName = contact?.Name,
-                Summary = visit.Summary,
-                Content = visit.Content,
+                Summary = hasPlan ? visit.NextAction! : visit.Summary,
+                Content = hasPlan ? (visit.Content is null ? visit.Summary : $"{visit.Summary}：{visit.Content}") : visit.Content,
                 NextFollowUpOn = visit.Next,
-                NextAction = visit.Next is null ? null : visit.NextAction,
+                Status = visit.Open && visit.Next is not null ? FollowUpStatuses.Pending : FollowUpStatuses.Done,
                 CreatedBy = users[visit.By],
-                CreatedAt = occurredAt,
-                UpdatedAt = occurredAt,
-            };
-            db.ProjectFollowUps.Add(row);
-            if (latest is null || row.OccurredAt > latest.OccurredAt) latest = row;
+                CreatedAt = createdAt,
+                UpdatedAt = createdAt,
+            });
         }
-        // 專案上的跟進快取規則與 FollowUpService 相同：最新一筆的發生時間與下次聯絡日。
-        project.LastFollowUpAt = latest?.OccurredAt;
-        project.NextFollowUpOn = latest?.NextFollowUpOn;
+
+        // 與 FollowUpService 相同的規則：最新一筆有約定日期的待辦維持待處理，被後來的紀錄取代的視為當時就處理完了。
+        var ordered = rows.OrderBy(value => value.CreatedAt).ToList();
+        var latestPlanned = ordered.LastOrDefault(value => value.NextFollowUpOn is not null);
+        for (var index = 0; index < ordered.Count; index++)
+        {
+            var row = ordered[index];
+            if (row == latestPlanned) row.Status = FollowUpStatuses.Pending;
+            if (row.NextFollowUpOn is not null && row.Status == FollowUpStatuses.Done && index + 1 < ordered.Count)
+            {
+                row.CompletedAt = ordered[index + 1].CreatedAt;
+                row.CompletedBy = ordered[index + 1].CreatedBy;
+            }
+            db.ProjectFollowUps.Add(row);
+        }
+        // 專案上的跟進快取規則與 FollowUpService 相同：最新一筆的建立時間、所有待處理中最早的約定日期。
+        project.LastFollowUpAt = ordered.LastOrDefault()?.CreatedAt;
+        project.NextFollowUpOn = ordered.Where(value => value.Status == FollowUpStatuses.Pending).Select(value => value.NextFollowUpOn).Min();
     }
 
     private async Task<Quote> NewQuoteAsync(Project project, Client client, Guid owner, Deal deal, DateOnly quoteDate, decimal discount, CancellationToken cancellationToken)
@@ -574,7 +588,7 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
                 new(M(3, 16), 10, "amy", FollowUpTypes.Visit, "現場勘查二廠新廠區", "確認三、五樓機櫃位置；客戶希望追加 40 個佈線點。", 0, M(3, 25), "提供初版規劃與報價"),
                 new(M(2, 2), 16, "amy", FollowUpTypes.Email, "寄送初版報價 R0", "依勘查結果報價，等待客戶內部簽核。", 0, M(2, 9), "確認預算與付款方式"),
                 new(M(2, 15), 14, "manager", FollowUpTypes.Meeting, "主管陪同議價", "客戶希望整體降價；同意以 95 折改版報價，付款改為三期。", 0, M(2, 20), "寄送 R1 報價"),
-                new(M(1, 20), 11, "amy", FollowUpTypes.Visit, "第一批設備到貨驗收", "交換器與防火牆已上架，客戶簽收出貨單。", 1, T(-1), "追蹤第二批到貨時間"),
+                new(M(1, 20), 11, "amy", FollowUpTypes.Visit, "第一批設備到貨驗收", "交換器與防火牆已上架，客戶簽收出貨單。", 1, T(-1), "追蹤第二批到貨時間", Open: true),
                 new(T(-1), 9, "amy", FollowUpTypes.Call, "確認第二批到貨時間", "物流顯示已出貨，預計後天送達二廠。", 1, T(3), "第二批到貨驗收"),
             ],
         };
@@ -648,5 +662,6 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
 
     private sealed record Bill(decimal Ratio, int AfterOrderDays, int DueDays, bool Paid, string? Note = null);
 
-    private sealed record Visit(DateOnly On, int Hour, string By, string Type, string Summary, string? Content = null, int ContactIndex = 0, DateOnly? Next = null, string? NextAction = null);
+    /// <summary>示範用的跟進紀錄；<c>Open</c> 讓較舊的有日期紀錄也維持待處理（預設只有最新一筆有日期的是待處理，其餘視為已完成）。</summary>
+    private sealed record Visit(DateOnly On, int Hour, string By, string Type, string Summary, string? Content = null, int ContactIndex = 0, DateOnly? Next = null, string? NextAction = null, bool Open = false);
 }

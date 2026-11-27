@@ -6,7 +6,7 @@
  */
 import { computed, ref } from 'vue';
 import dayjs from 'dayjs';
-import { message, Modal } from 'ant-design-vue';
+import { message, Modal, theme } from 'ant-design-vue';
 import { useQuery } from '@tanstack/vue-query';
 import { ApiError } from '@/shared/api/http-client';
 import { changeProjectStatusApi, deleteProjectApi, getProjectApi } from '@/shared/services/business-service';
@@ -103,6 +103,22 @@ const roleLabel = computed(() => {
   if (!p.value?.canWrite) return '檢視';
   return `${DATA_SCOPE_LABELS[me.value?.scope.dataScope ?? 'department']}範圍`;
 });
+
+// 狀態紀錄的配色取自 AdminShell 設定的主題 token，主色改了這裡會跟著變。
+// 主色 #1f4e79 偏深，Ant Design 推算出的 colorPrimaryBg 會變成灰藍，所以底色與框線改用主色混容器底色。
+const { token } = theme.useToken();
+const historyVars = computed(() => ({
+  '--h-primary': token.value.colorPrimary,
+  '--h-primary-bg': `color-mix(in srgb, ${token.value.colorPrimary} 6%, ${token.value.colorBgContainer})`,
+  '--h-primary-border': `color-mix(in srgb, ${token.value.colorPrimary} 22%, ${token.value.colorBgContainer})`,
+  '--h-line': token.value.colorBorderSecondary,
+  '--h-dot': token.value.colorTextQuaternary,
+  '--h-pill-bg': token.value.colorFillTertiary,
+  '--h-pill-border': token.value.colorBorder,
+  '--h-text': token.value.colorText,
+  '--h-muted': token.value.colorTextSecondary,
+  '--h-radius': `${token.value.borderRadiusLG}px`,
+}));
 </script>
 
 <template>
@@ -152,6 +168,7 @@ const roleLabel = computed(() => {
             {{ p.nextFollowUpOn }}
             <a-tag v-if="due.state === 'overdue'" color="red">逾期 {{ -due.days }} 天</a-tag>
             <a-tag v-else-if="due.state === 'today'" color="orange">今天</a-tag>
+            <a-tag v-if="(p.pendingFollowUps ?? 0) > 1">共 {{ p.pendingFollowUps }} 件待處理</a-tag>
           </template>
           <span v-else>—</span>
         </a-descriptions-item>
@@ -181,13 +198,20 @@ const roleLabel = computed(() => {
           </a-list>
         </a-tab-pane>
         <a-tab-pane key="history" tab="狀態紀錄">
-          <a-timeline>
-            <a-timeline-item v-for="(entry, index) in p.history" :key="index" :color="index === 0 ? 'blue' : 'gray'">
-              <strong>{{ entry.fromStatus ? `${projectStatusLabel(entry.fromStatus)} → ` : '建立為 ' }}{{ projectStatusLabel(entry.toStatus) }}</strong>
-              <div class="muted">{{ dayjs(entry.changedAt).format('YYYY-MM-DD HH:mm') }} · {{ entry.changedBy }}</div>
-              <div v-if="entry.reason">原因：{{ entry.reason }}</div>
-            </a-timeline-item>
-          </a-timeline>
+          <ol class="history" :style="historyVars">
+            <li v-for="(entry, index) in p.history" :key="index" class="entry" :class="{ current: index === 0 }">
+              <span class="rail"><span class="dot" /></span>
+              <div class="entry-body">
+                <span class="status-col">
+                  <a-tooltip :title="entry.fromStatus ? `${projectStatusLabel(entry.fromStatus)} → ${projectStatusLabel(entry.toStatus)}` : `建立為${projectStatusLabel(entry.toStatus)}`">
+                    <span class="pill">{{ projectStatusLabel(entry.toStatus) }}</span>
+                  </a-tooltip>
+                </span>
+                <span class="when">{{ dayjs(entry.changedAt).format('YYYY-MM-DD HH:mm') }} · <b>{{ entry.changedBy }}</b></span>
+                <span v-if="entry.reason" class="reason">原因：{{ entry.reason }}</span>
+              </div>
+            </li>
+          </ol>
         </a-tab-pane>
         <a-tab-pane v-if="can('followups', 'read')" key="followups" tab="跟進紀錄">
           <ProjectFollowUpsTab :project="p" />
@@ -258,11 +282,105 @@ h2 {
   display: flex;
   justify-content: flex-end;
 }
-.muted {
-  color: #999;
-  font-size: 12px;
-}
 .pre {
   white-space: pre-wrap;
+}
+.history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.entry {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid transparent;
+  border-radius: var(--h-radius);
+  padding: 0 16px;
+}
+.entry.current {
+  background: var(--h-primary-bg);
+  border-color: var(--h-primary-border);
+}
+/* 每列各畫上下兩段線，列高不同（原因換行）時線仍然連續。 */
+.rail {
+  position: relative;
+  flex: 0 0 12px;
+  display: flex;
+  align-items: center;
+}
+.rail::before,
+.rail::after {
+  content: '';
+  position: absolute;
+  left: 5px;
+  width: 2px;
+  background: var(--h-line);
+}
+.rail::before {
+  top: 0;
+  height: 50%;
+}
+.rail::after {
+  top: 50%;
+  bottom: 0;
+}
+.entry:first-child .rail::before,
+.entry:last-child .rail::after {
+  display: none;
+}
+.dot {
+  position: relative;
+  z-index: 1;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--h-dot);
+}
+.current .dot {
+  background: var(--h-primary);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--h-primary) 18%, transparent);
+}
+.entry-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 24px;
+  padding: 16px 0 16px 24px;
+}
+.status-col {
+  flex: 0 0 96px;
+}
+.pill {
+  display: inline-block;
+  padding: 2px 14px;
+  border: 1px solid var(--h-pill-border);
+  border-radius: 999px;
+  background: var(--h-pill-bg);
+  color: var(--h-muted);
+  font-size: 13px;
+  line-height: 22px;
+  white-space: nowrap;
+}
+.current .pill {
+  background: var(--h-primary);
+  border-color: var(--h-primary);
+  color: #fff;
+  font-weight: 500;
+}
+.when {
+  flex: 0 0 210px;
+  color: var(--h-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.when b {
+  color: var(--h-text);
+  font-weight: 500;
+}
+.reason {
+  flex: 1 1 240px;
+  color: var(--h-muted);
 }
 </style>

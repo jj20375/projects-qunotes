@@ -14,11 +14,6 @@ public static class FollowUpRules
     /// <summary>對象姓名長度上限。</summary>
     public const int ContactNameMaxLength = 100;
 
-    /// <summary>下次要做的事長度上限。</summary>
-    public const int NextActionMaxLength = 200;
-
-    private static readonly TimeSpan ClockSkew = TimeSpan.FromMinutes(5);
-
     /// <summary>專案列表 <c>followUp</c> 篩選可用的值：pending 待跟進、overdue 已逾期、none 沒有下次聯絡。</summary>
     public static readonly IReadOnlyList<string> FilterValues = ["pending", "overdue", "none"];
 
@@ -29,20 +24,18 @@ public static class FollowUpRules
     /// 檢查跟進紀錄輸入。
     /// </summary>
     /// <param name="input">輸入內容。</param>
-    /// <param name="now">目前時間。</param>
     /// <returns>錯誤訊息；通過時為 null。</returns>
-    public static string? Validate(FollowUpInput input, DateTimeOffset now)
+    /// <remarks>
+    /// 約定日期選填：有日期是待辦（待處理），沒有日期只是單純記錄。
+    /// 日期不限制早晚：補記一件已經約過的事時，日期可能已經過去（會直接列為逾期）。
+    /// </remarks>
+    public static string? Validate(FollowUpInput input)
     {
         if (input.Type is null || !FollowUpTypes.All.Contains(input.Type)) return "請選擇跟進類型。";
-        if (input.OccurredAt is not DateTimeOffset occurredAt) return "請輸入發生時間。";
-        // 容許使用者電腦與伺服器時鐘的小誤差，避免剛按下「現在」就被判定為未來時間。
-        if (occurredAt > now + ClockSkew) return "發生時間不可晚於現在。";
         if (string.IsNullOrWhiteSpace(input.Summary)) return "請輸入主旨。";
         if (input.Summary.Trim().Length > SummaryMaxLength) return $"主旨不可超過 {SummaryMaxLength} 字。";
         if (input.Content?.Trim().Length > ContentMaxLength) return $"內容不可超過 {ContentMaxLength} 字。";
         if (input.ContactName?.Trim().Length > ContactNameMaxLength) return $"對象姓名不可超過 {ContactNameMaxLength} 字。";
-        if (input.NextAction?.Trim().Length > NextActionMaxLength) return $"下次要做的事不可超過 {NextActionMaxLength} 字。";
-        if (input.NextFollowUpOn is DateOnly next && next < TaiwanDate(occurredAt)) return "下次聯絡日不可早於發生日期。";
         return null;
     }
 
@@ -63,26 +56,20 @@ public static class FollowUpRules
     /// <summary>供 <c>--self-test</c> 驗證輸入檢查與台灣日期換算。</summary>
     public static void AssertExamples()
     {
-        var now = new DateTimeOffset(2026, 11, 4, 2, 0, 0, TimeSpan.Zero);
-        FollowUpInput Valid() => new("call", now.AddHours(-1), null, null, "確認規格", null, null, null);
+        FollowUpInput Valid() => new("call", null, null, "確認規格", null, new DateOnly(2026, 11, 4));
 
-        Check(Validate(Valid(), now) is null, "合法輸入應通過");
-        Check(Validate(Valid() with { Type = "fax" }, now) == "請選擇跟進類型。", "不支援的類型");
-        Check(Validate(Valid() with { Type = null }, now) == "請選擇跟進類型。", "沒有類型");
-        Check(Validate(Valid() with { OccurredAt = null }, now) == "請輸入發生時間。", "沒有發生時間");
-        Check(Validate(Valid() with { OccurredAt = now.AddMinutes(4) }, now) is null, "容許 5 分鐘時鐘誤差");
-        Check(Validate(Valid() with { OccurredAt = now.AddMinutes(6) }, now) == "發生時間不可晚於現在。", "未來時間");
-        Check(Validate(Valid() with { Summary = "  " }, now) == "請輸入主旨。", "空白主旨");
-        Check(Validate(Valid() with { Summary = new string('字', 201) }, now) == "主旨不可超過 200 字。", "主旨過長");
-        Check(Validate(Valid() with { Content = new string('字', 4001) }, now) == "內容不可超過 4000 字。", "內容過長");
-        Check(Validate(Valid() with { ContactName = new string('字', 101) }, now) == "對象姓名不可超過 100 字。", "姓名過長");
-        Check(Validate(Valid() with { NextAction = new string('字', 201) }, now) == "下次要做的事不可超過 200 字。", "下次要做的事過長");
+        Check(Validate(Valid()) is null, "合法輸入應通過");
+        Check(Validate(Valid() with { NextFollowUpOn = new DateOnly(2020, 1, 1) }) is null, "約定日期不限制早晚");
+        Check(Validate(Valid() with { NextFollowUpOn = null }) is null, "沒有約定日期是單純記錄");
+        Check(Validate(Valid() with { Type = "fax" }) == "請選擇跟進類型。", "不支援的類型");
+        Check(Validate(Valid() with { Type = null }) == "請選擇跟進類型。", "沒有類型");
+        Check(Validate(Valid() with { Summary = "  " }) == "請輸入主旨。", "空白主旨");
+        Check(Validate(Valid() with { Summary = new string('字', 201) }) == "主旨不可超過 200 字。", "主旨過長");
+        Check(Validate(Valid() with { Content = new string('字', 4001) }) == "內容不可超過 4000 字。", "內容過長");
+        Check(Validate(Valid() with { ContactName = new string('字', 101) }) == "對象姓名不可超過 100 字。", "姓名過長");
 
-        // UTC 11/3 17:00 是台灣 11/4 01:00：下次聯絡日以台灣日期比較，11/3 要擋下、11/4 可以。
-        var lateNight = new DateTimeOffset(2026, 11, 3, 17, 0, 0, TimeSpan.Zero);
-        Check(TaiwanDate(lateNight) == new DateOnly(2026, 11, 4), "台灣日期換算");
-        Check(Validate(Valid() with { OccurredAt = lateNight, NextFollowUpOn = new DateOnly(2026, 11, 3) }, now) == "下次聯絡日不可早於發生日期。", "下次聯絡早於發生日");
-        Check(Validate(Valid() with { OccurredAt = lateNight, NextFollowUpOn = new DateOnly(2026, 11, 4) }, now) is null, "下次聯絡同一天可以");
+        // UTC 11/3 17:00 是台灣 11/4 01:00。
+        Check(TaiwanDate(new DateTimeOffset(2026, 11, 3, 17, 0, 0, TimeSpan.Zero)) == new DateOnly(2026, 11, 4), "台灣日期換算");
         Check(Clean("  ") is null && Clean(" 甲 ") == "甲", "Clean");
     }
 
@@ -96,19 +83,19 @@ public static class FollowUpRules
 public static class FollowUpQueryExtensions
 {
     /// <summary>
-    /// 「最新一筆」的排序：發生時間新到舊，同時間再比建立時間與 Id。
+    /// 「最新一筆」的排序：建立時間新到舊，同時間再比 Id。
     /// </summary>
     /// <param name="rows">跟進紀錄查詢。</param>
     /// <returns>排序後的查詢。</returns>
-    /// <remarks>補登一筆較早的拜訪不會變成最新一筆。重算專案狀態、取下次要做的事與時間軸都必須用這個排序，三者才會一致。</remarks>
+    /// <remarks>時間軸與專案的「最後跟進時間」都用這個排序，兩者才會一致。</remarks>
     public static IOrderedQueryable<ProjectFollowUp> LatestFirst(this IQueryable<ProjectFollowUp> rows) =>
-        rows.OrderByDescending(value => value.OccurredAt).ThenByDescending(value => value.CreatedAt).ThenByDescending(value => value.Id);
+        rows.OrderByDescending(value => value.CreatedAt).ThenByDescending(value => value.Id);
 
     /// <summary>
-    /// 還需要跟進的專案：有下次聯絡日，且專案狀態不是未得標、已結案、已取消。
+    /// 還需要跟進的專案：有下次聯絡日（至少一筆待處理），且專案狀態不是未得標、已結案、已取消。
     /// </summary>
     /// <param name="projects">專案查詢。</param>
-    /// <returns>篩選後的查詢；與專案列表「待跟進」篩選、今日待辦、到期通知使用同一條規則。</returns>
+    /// <returns>篩選後的查詢；與專案列表「待跟進」篩選使用同一條規則，今日待辦與到期通知則逐筆待處理紀錄套用同樣的專案狀態條件。</returns>
     public static IQueryable<Project> WithPendingFollowUp(this IQueryable<Project> projects)
     {
         var inactive = FollowUpRules.InactiveProjectStatuses.ToList();
