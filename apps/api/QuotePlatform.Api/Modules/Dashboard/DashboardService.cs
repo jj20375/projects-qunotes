@@ -232,7 +232,8 @@ public sealed class DashboardService(QuoteDbContext db, ProjectAccessService acc
     {
         var until = today.AddDays(90);
         return db.ProjectWarranties.AsNoTracking()
-            .Where(value => value.EndDate >= today && value.EndDate <= until)
+            // 本票已取回的保固書已經完成，不再列入即將到期提醒。
+            .Where(value => value.EndDate >= today && value.EndDate <= until && !(value.HasPromissoryNote && value.PromissoryNoteReturnedOn != null))
             .Join(projects, warranty => warranty.ProjectId, project => project.Id, (warranty, project) => new WarrantyProject { Warranty = warranty, Project = project });
     }
 

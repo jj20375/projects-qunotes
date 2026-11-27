@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
  * @component OrderPreviewDrawer
- * 訂單唯讀預覽（側邊抽屜）：訂單資料、所屬專案、來源報價，以及底下出貨單／發票／保固單的筆數與已開發票金額。
- * 開立發票、出貨單、保固單選對應訂單時，不離開表單就能確認訂單內容；來源報價可再開報價預覽（QuotePreviewDrawer）。
+ * 訂單唯讀預覽（側邊抽屜）：訂單資料、所屬專案、來源報價，以及底下出貨單／發票的筆數與已開發票金額。
+ * 開立發票、出貨單選對應訂單時，不離開表單就能確認訂單內容；來源報價可再開報價預覽（QuotePreviewDrawer）。
  */
 import { computed, ref } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
@@ -69,7 +69,6 @@ const uninvoiced = computed(() => (o.value ? o.value.total - o.value.invoicedAmo
             <a-tag v-if="uninvoiced < 0" color="red">已超開 {{ formatMoney(-uninvoiced) }}</a-tag>
           </a-descriptions-item>
           <a-descriptions-item label="出貨單">{{ o.shipmentCount }} 張</a-descriptions-item>
-          <a-descriptions-item label="保固單">{{ o.warrantyCount }} 張</a-descriptions-item>
         </a-descriptions>
         <a-button v-if="!sameProject" type="link" :href="withBasePath(`/projects/detail?id=${o.project.id}`)" target="_blank" class="link">開啟這個專案</a-button>
       </template>

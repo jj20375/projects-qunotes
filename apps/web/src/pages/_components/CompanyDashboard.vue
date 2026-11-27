@@ -163,7 +163,7 @@ const receivableColumns = computed(() => [
 
 const warrantyCol = dataColumns<WarrantyRow>();
 const warrantyColumns = [
-  warrantyCol.accessor('subject', { header: '保固' }),
+  warrantyCol.accessor('subject', { header: '保固書名稱' }),
   warrantyCol.accessor('projectName', { header: '專案／客戶' }),
   warrantyCol.accessor('endDate', { header: '到期日', meta: { width: 110 } }),
 ];

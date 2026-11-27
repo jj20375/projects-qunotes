@@ -304,6 +304,10 @@ public sealed class QuoteDbContext(DbContextOptions<QuoteDbContext> options, Com
             entity.HasKey(value => value.Id);
             entity.Property(value => value.WarrantyNo).HasMaxLength(100).IsRequired();
             entity.Property(value => value.Subject).HasMaxLength(200).IsRequired();
+            entity.Property(value => value.HasPromissoryNote).HasDefaultValue(false).HasComment("是否附銀行本票（保固保證本票），保固結束後要向客戶取回");
+            entity.Property(value => value.PromissoryNoteAmount).HasPrecision(18, 2).HasComment("本票金額（選填）");
+            entity.Property(value => value.PromissoryNoteReturnedOn).HasComment("本票取回日期（台灣日期）；NULL 表示尚未取回");
+            entity.Property(value => value.PromissoryNoteReturnedBy).HasComment("登記本票取回的使用者識別碼");
             entity.Property(value => value.Terms).HasColumnType("text");
             entity.Property(value => value.Note).HasColumnType("text");
             entity.HasIndex(value => new { value.CompanyId, value.ProjectId });

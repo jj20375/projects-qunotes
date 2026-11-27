@@ -299,11 +299,19 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
         var completedOn = Clip(orderDate.AddDays(deal.DurationDays));
         if (stages >= 1) ChangeStatus(project, ProjectStatuses.InProgress, "設備進場，開始施工", At(startedOn, 9), owner);
         if (stages >= 2) ChangeStatus(project, ProjectStatuses.Completed, "完工驗收", At(completedOn, 17), owner);
+        // 保固書附銀行本票。已結案的案子：保固已到期的，代表到期後一週取回本票、系統自動結案；
+        // 保固還沒到期的，視為人工結案（款項收齊），這張保固書不附本票，避免出現「提前取回本票」這種不自然的資料。
+        var warrantyStart = orderDate.AddDays(deal.WarrantyStartAfterOrderDays);
+        var hasWarranty = deal.WarrantyMonths > 0 && warrantyStart <= today;
+        var warrantyEnd = warrantyStart.AddMonths(deal.WarrantyMonths).AddDays(-1);
+        var closedByWarranty = stages >= 3 && hasWarranty && warrantyEnd < today;
+        DateOnly? noteReturnedOn = null;
         if (stages >= 3)
         {
-            var closedOn = Clip(completedOn.AddDays(30));
+            var closedOn = closedByWarranty ? Clip(warrantyEnd.AddDays(7)) : Clip(completedOn.AddDays(30));
+            if (closedByWarranty) noteReturnedOn = closedOn;
             project.ClosedAt = At(closedOn, 17);
-            ChangeStatus(project, ProjectStatuses.Closed, "款項收齊，結案", project.ClosedAt.Value, owner);
+            ChangeStatus(project, ProjectStatuses.Closed, closedByWarranty ? "系統：保固書皆已完成（本票已取回或保固已到期），自動結案" : "款項收齊，結案", project.ClosedAt.Value, owner);
         }
 
         var contactList = contacts[client.Id];
@@ -360,23 +368,28 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
             });
         }
 
-        if (deal.WarrantyMonths > 0)
+        if (hasWarranty)
         {
-            var start = orderDate.AddDays(deal.WarrantyStartAfterOrderDays);
-            if (start <= today)
+            db.ProjectWarranties.Add(new ProjectWarranty
             {
-                db.ProjectWarranties.Add(new ProjectWarranty
-                {
-                    ProjectId = project.Id,
-                    OrderId = order.Id,
-                    WarrantyNo = $"WR-{start:yyyyMM}-{++warrantySerial:D2}",
-                    Subject = deal.WarrantySubject ?? project.Name,
-                    StartDate = start,
-                    EndDate = start.AddMonths(deal.WarrantyMonths).AddDays(-1),
-                    Terms = $"硬體保固 {deal.WarrantyMonths} 個月，故障 4 小時內回應、次工作日到場。",
-                    CreatedBy = owner,
-                    CreatedAt = At(start, 15),
-                });
+                ProjectId = project.Id,
+                WarrantyNo = $"W{warrantyStart:yyyyMM}-{++warrantySerial:D4}",
+                Subject = deal.WarrantySubject ?? project.Name,
+                StartDate = warrantyStart,
+                EndDate = warrantyEnd,
+                Terms = $"硬體保固 {deal.WarrantyMonths} 個月，故障 4 小時內回應、次工作日到場。",
+                // 保固保證本票：訂單未稅金額的 5%，取整到千元。
+                HasPromissoryNote = stages < 3 || closedByWarranty,
+                PromissoryNoteAmount = stages < 3 || closedByWarranty ? Math.Round(order.Amount * 0.05m / 1000m, MidpointRounding.AwayFromZero) * 1000m : null,
+                PromissoryNoteReturnedOn = noteReturnedOn,
+                PromissoryNoteReturnedBy = noteReturnedOn is null ? null : owner,
+                CreatedBy = owner,
+                CreatedAt = At(warrantyStart, 15),
+            });
+            // 已完工但保固已到期、本票還沒取回：與系統規則相同，改為已過保。
+            if (deal.Status == ProjectStatuses.Completed && warrantyEnd < today)
+            {
+                ChangeStatus(project, ProjectStatuses.WarrantyExpired, "系統：保固已到期，本票尚未取回", At(warrantyEnd.AddDays(1), 9), owner);
             }
         }
     }

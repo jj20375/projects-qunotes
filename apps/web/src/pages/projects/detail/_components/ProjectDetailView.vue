@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * @component ProjectDetailView
- * 專案明細：基本資料、狀態流程、成員與狀態紀錄，以及跟進紀錄、報價單、訂單、出貨單、發票、保固單分頁（層級：定案報價 → 訂單 → 出貨／發票／保固）。
+ * 專案明細：基本資料、狀態流程、成員與狀態紀錄，以及跟進紀錄、報價單、訂單、出貨單、發票、保固書分頁（層級：定案報價 → 訂單 → 出貨／發票；保固書直接掛在專案下）。
  * 看不到的專案後端回 404，這裡顯示「找不到專案」，不區分是否存在。
  */
 import { computed, ref } from 'vue';
@@ -231,7 +231,7 @@ const historyVars = computed(() => ({
         <a-tab-pane v-if="canOption('quotes', 'view_cost')" key="profit" tab="成本與損益">
           <ProjectProfitTab :project="p" />
         </a-tab-pane>
-        <a-tab-pane v-if="can('warranties', 'read')" key="warranties" tab="保固單">
+        <a-tab-pane v-if="can('warranties', 'read')" key="warranties" tab="保固書">
           <ProjectWarrantiesTab :project="p" @changed="project.refetch()" />
         </a-tab-pane>
         <a-tab-pane key="attachments" tab="專案附件">

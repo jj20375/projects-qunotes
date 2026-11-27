@@ -49,7 +49,7 @@ public static class PermissionCatalog
             ("export_pdf", "PDF"), ("export_excel", "Excel 匯出"), ("approve", "核准"), ("view_cost", "檢視成本與毛利"),
         ]),
         new("orders", "訂單", "company", "business", null, [("download", "下載附件")]),
-        new("warranties", "保固單", "company", "business", null, [("download", "下載附件")]),
+        new("warranties", "保固書", "company", "business", null, [("download", "下載附件")]),
         new("invoices", "發票", "company", "business", null, [("download", "下載附件"), ("mark_paid", "登記收款"), ("void", "作廢")]),
 
         new("company.manager", "公司設定", "company", null, null, []),

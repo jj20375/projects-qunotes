@@ -11,6 +11,7 @@ export const PROJECT_STATUSES = [
   { value: 'lost', label: '未得標', color: 'error' },
   { value: 'in_progress', label: '執行中', color: 'blue' },
   { value: 'completed', label: '已完工', color: 'cyan' },
+  { value: 'warranty_expired', label: '已過保', color: 'orange' },
   { value: 'closed', label: '已結案', color: 'purple' },
   { value: 'cancelled', label: '已取消', color: 'default' },
 ] as const;

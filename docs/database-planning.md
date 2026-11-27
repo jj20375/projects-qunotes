@@ -18,7 +18,7 @@ DDL 草稿見 [database-schema.sql](./database-schema.sql)；實作時以 EF Cor
 - `clients`、`projects` 實作 `ISoftDelete`；EF Core 每個 entity 只能有一個 query filter，因此軟刪除條件與公司條件合併為 `CompanyId == 目前公司 && !IsDeleted`。
 - 單號由 `NumberSequenceService` 以 `INSERT … ON DUPLICATE KEY UPDATE CurrentValue = LAST_INSERT_ID(CurrentValue + 1)` 原子遞增（同一連線再 `SELECT LAST_INSERT_ID()`）；專案 `P{年}-{4 碼}` 每年重算，客戶 `C{4 碼}`。取號後寫入失敗會留下跳號，刻意接受。已驗證 8 筆併發建立不重號。
 - 搜尋「建立日」以台灣時間（UTC+8，`BusinessTime`）切日換算成 UTC 區間；開工／完工日是 `DATE` 欄位直接比較。
-- 專案狀態流程定義在 `ProjectStatuses.Transitions`：草稿→報價中→得標／未得標→執行中→已完工→已結案；未得標可重新報價（建立或送審報價時自動回到報價中）或直接改為得標、已取消可回到草稿；每次異動寫 `project_status_histories`。
+- 專案狀態流程定義在 `ProjectStatuses.Transitions`：草稿→報價中→得標／未得標→執行中→已完工→已過保→已結案（已過保與依保固書自動結案／取消結案由系統處理，見 4.5）；未得標可重新報價（建立或送審報價時自動回到報價中）或直接改為得標、已取消可回到草稿；每次異動寫 `project_status_histories`。
 
 ## 1. 部署與隔離
 
@@ -134,7 +134,7 @@ erDiagram
 
 | 資料表 | 用途與主要約束 |
 |---|---|
-| `projects` | unique(`CompanyId`,`ProjectNo`)。狀態 `draft`→`quoting`→`won`/`lost`→`in_progress`→`completed`→`closed`，另有 `cancelled`。`ExpectedAmount` 預估金額；`ContractAmount`／`ContractTotal` 由接受的報價回寫。搜尋索引：(`CompanyId`,`Status`,`CreatedAt`)、(`CompanyId`,`StartDate`)、(`CompanyId`,`EndDate`)、(`CompanyId`,`ContractAmount`)、(`CompanyId`,`ExpectedAmount`)、(`CompanyId`,`ClientId`)、(`CompanyId`,`DepartmentId`)、(`CompanyId`,`OwnerUserId`)。`LastFollowUpAt`（最新建立的一筆）、`NextFollowUpOn`（所有待處理跟進紀錄中最早的約定日期）是重算的快取（只由 FollowUpService 寫入），索引(`CompanyId`,`NextFollowUpOn`) 供下次聯絡排序與逾期篩選。 |
+| `projects` | unique(`CompanyId`,`ProjectNo`)。狀態 `draft`→`quoting`→`won`/`lost`→`in_progress`→`completed`→`warranty_expired`→`closed`，另有 `cancelled`。`ExpectedAmount` 預估金額；`ContractAmount`／`ContractTotal` 由接受的報價回寫。搜尋索引：(`CompanyId`,`Status`,`CreatedAt`)、(`CompanyId`,`StartDate`)、(`CompanyId`,`EndDate`)、(`CompanyId`,`ContractAmount`)、(`CompanyId`,`ExpectedAmount`)、(`CompanyId`,`ClientId`)、(`CompanyId`,`DepartmentId`)、(`CompanyId`,`OwnerUserId`)。`LastFollowUpAt`（最新建立的一筆）、`NextFollowUpOn`（所有待處理跟進紀錄中最早的約定日期）是重算的快取（只由 FollowUpService 寫入），索引(`CompanyId`,`NextFollowUpOn`) 供下次聯絡排序與逾期篩選。 |
 | `project_members` | PK(`ProjectId`,`UserId`)；`ProjectRole` = manager／member／viewer；索引(`CompanyId`,`UserId`) 供 `own` 資料範圍查詢 |
 | `project_status_histories` | 狀態異動紀錄 |
 | `project_followups` | 跟進紀錄（電話、拜訪、會議、Email、訊息、其他）；`Type` CHECK 限六種值；軟刪除。主旨 `Summary` 寫約好要做的事，使用者只填一個時間點：約定日期 `NextFollowUpOn`（選填），記錄時間就是 `CreatedAt`。有約定日期的是待辦：`Status` 為 `pending` 待處理或 `done` 已完成（CHECK 限兩種值），完成時記 `CompletedAt`／`CompletedBy`，一個專案可同時有多筆待處理；沒有日期的只是單純記錄，`Status` 固定為 `done`。索引(`CompanyId`,`ProjectId`,`IsDeleted`,`CreatedAt`) 供專案內時間軸，(`CompanyId`,`CreatedAt`) 供跨專案總表，(`CompanyId`,`Status`,`NextFollowUpOn`) 供到期通知、今日待辦找出「待處理且到期」的紀錄。`ContactId` 刪除聯絡人時設為 NULL，`ContactName` 保留姓名快照 |
@@ -165,13 +165,13 @@ erDiagram
 
 ### 4.5 訂單、出貨、保固、發票
 
-層級為「定案報價 → 訂單 → 出貨單／發票／保固單」。新增時 `QuoteId`、`OrderId` 必填由 API 檢查；`project_orders.QuoteId`、`project_invoices.OrderId`、`project_warranties.OrderId` 仍為 NULL 欄位，保留規則上線前沒有對應的舊資料。
+層級為「定案報價 → 訂單 → 出貨單／發票」，保固書直接掛在專案下。新增時 `QuoteId`、`OrderId` 必填由 API 檢查；`project_orders.QuoteId`、`project_invoices.OrderId` 仍為 NULL 欄位，保留規則上線前沒有對應的舊資料。
 
 | 資料表 | 用途與主要約束 |
 |---|---|
 | `project_orders` | 每專案多筆；`QuoteId` 對應定案（已接受）報價，新增時必填；`OrderNo` 存客戶 PO 號；索引(`CompanyId`,`OrderDate`)、(`CompanyId`,`ProjectId`) |
 | `project_shipments` | 每張訂單可分批出貨；`OrderId` 必填（NOT NULL，FK RESTRICT）；`Status` shipped／delivered／cancelled；收貨人、送貨地址、物流單號；軟刪除；索引(`CompanyId`,`ProjectId`)、(`CompanyId`,`OrderId`) |
-| `project_warranties` | 每專案多筆；`OrderId` 對應訂單，新增時必填；索引(`CompanyId`,`EndDate`) 供到期提醒 |
+| `project_warranties` | 保固書，每專案多張，直接掛在專案下（`OrderId` 只保留舊資料，新資料不再填）；`WarrantyNo` 新建時由系統取號 `W{yyyyMM}-{4 碼}`（`number_sequences` 的 `warranty`），舊資料保留人工號碼；`HasPromissoryNote` 是否附銀行本票、`PromissoryNoteAmount`、`PromissoryNoteReturnedOn`／`PromissoryNoteReturnedBy` 取回登記（可改回 NULL）。狀態依日期即時計算（保固中、即將到期、已過保、已過保且本票未取回、本票已取回），剩餘天數過期後為負數。專案為已完工／已過保時，系統依保固書自動轉換：有本票已到期未取回 → `warranty_expired`；全部完成（本票已取回或沒附本票且已到期）→ `closed`；只有把本票改回未取回時，已結案的專案才會退回。存檔／刪除時立即重算，日期跨過到期日由背景工作 `WarrantyStatusSweeper` 每小時重算（migration `AddWarrantyPromissoryNote`）；索引(`CompanyId`,`EndDate`) 供到期提醒 |
 | `project_invoices` | 每專案多筆；unique(`CompanyId`,`InvoiceNo`)；`InvoiceType` 二聯／三聯／電子；`Status` issued／void／allowance；`PaymentStatus`、`PaidAmount`、`DueDate`、`PaidAt`；索引(`CompanyId`,`InvoiceDate`)、(`CompanyId`,`PaymentStatus`,`DueDate`) |
 
 ### 4.6 檔案

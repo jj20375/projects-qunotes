@@ -319,18 +319,22 @@ public static class ProjectStatuses
     /// <summary>已完工狀態：所有訂單與履約交付項目完成驗收。</summary>
     public const string Completed = "completed";
 
-    /// <summary>已結案狀態：帳款已結清、保固啟動，完成專案終止閉環。</summary>
+    /// <summary>已過保狀態：保固已到期但銀行本票尚未取回；由系統依保固書自動設定。</summary>
+    public const string WarrantyExpired = "warranty_expired";
+
+    /// <summary>已結案狀態：保固書全部完成（本票已取回或保固已到期）時由系統自動結案，或由具結案權限者手動結案。</summary>
     public const string Closed = "closed";
 
     /// <summary>已取消狀態：專案因故廢止或放棄，可退回草稿重新評估。</summary>
     public const string Cancelled = "cancelled";
 
     /// <summary>所有定義的專案狀態清單。</summary>
-    public static readonly string[] All = [Draft, Quoting, Won, Lost, InProgress, Completed, Closed, Cancelled];
+    public static readonly string[] All = [Draft, Quoting, Won, Lost, InProgress, Completed, WarrantyExpired, Closed, Cancelled];
 
     /// <summary>
     /// 狀態流程：草稿 → 報價中 → 得標／未得標 → 執行中 → 已完工 → 已結案；未得標可重新報價（回到報價中），客戶回頭接受時也可直接改為得標；已取消可回到草稿。
     /// 進入 closed 另需 <c>projects:close</c> 子功能。
+    /// 已過保與「依保固書自動結案／取消結案」由系統處理（見 WarrantyProjectSync），不經過這張表；人工只能從已過保結案。
     /// </summary>
     public static readonly IReadOnlyDictionary<string, string[]> Transitions = new Dictionary<string, string[]>
     {
@@ -340,6 +344,7 @@ public static class ProjectStatuses
         [Lost] = [Quoting, Won, Closed],
         [InProgress] = [Completed, Cancelled],
         [Completed] = [Closed, InProgress],
+        [WarrantyExpired] = [Closed],
         [Closed] = [],
         [Cancelled] = [Draft],
     };

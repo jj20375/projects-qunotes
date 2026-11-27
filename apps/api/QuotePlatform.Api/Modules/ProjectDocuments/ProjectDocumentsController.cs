@@ -29,16 +29,25 @@ public sealed record OrderInput(Guid? QuoteId, string? OrderNo, DateOnly? OrderD
 public sealed record ShipmentInput(Guid? OrderId, string? ShipmentNo, DateOnly? ShipDate, string? Status, string? ReceiverName, string? DeliveryAddress, string? TrackingNo, string? Note);
 
 /// <summary>
-/// 專案保固單建立與修改之資料輸入契約。
+/// 專案保固書建立與修改之資料輸入契約；編號由系統產生，不對應訂單。
 /// </summary>
-/// <param name="OrderId">所屬訂單識別碼。</param>
-/// <param name="WarrantyNo">保固單號。</param>
-/// <param name="Subject">保固標的主題說明。</param>
+/// <param name="Subject">保固書名稱（保固標的或設備名稱）。</param>
 /// <param name="StartDate">保固起始日期。</param>
 /// <param name="EndDate">保固截止日期。</param>
 /// <param name="Terms">保固服務約定條款。</param>
 /// <param name="Note">備註說明。</param>
-public sealed record WarrantyInput(Guid? OrderId, string? WarrantyNo, string? Subject, DateOnly? StartDate, DateOnly? EndDate, string? Terms, string? Note);
+/// <param name="HasPromissoryNote">是否附銀行本票。</param>
+/// <param name="PromissoryNoteAmount">本票金額（選填，須附本票）。</param>
+/// <param name="PromissoryNoteReturnedOn">本票取回日期；null 表示尚未取回，可由有值改回 null（回溯為未取回）。</param>
+public sealed record WarrantyInput(
+    string? Subject,
+    DateOnly? StartDate,
+    DateOnly? EndDate,
+    string? Terms,
+    string? Note,
+    bool? HasPromissoryNote,
+    decimal? PromissoryNoteAmount,
+    DateOnly? PromissoryNoteReturnedOn);
 
 /// <summary>
 /// 專案發票開立與修改之資料輸入契約。
@@ -70,7 +79,7 @@ public sealed record VoidInput(string? Reason);
 
 /// <summary>
 /// 專案下游業務單據管理控制器（公司租戶範圍）。
-/// 包含訂單、出貨單、保固單與發票。單據可見性嚴格繼承所屬專案之資料範圍。
+/// 包含訂單、出貨單、保固書與發票。單據可見性嚴格繼承所屬專案之資料範圍。
 /// </summary>
 /// <param name="service">專案單據整合業務服務實體。</param>
 /// <param name="shipments">出貨單專屬業務服務實體。</param>
@@ -178,47 +187,47 @@ public sealed class ProjectDocumentsController(ProjectDocumentService service, S
     public async Task<ActionResult> DeleteShipment(Guid shipmentId, CancellationToken cancellationToken) =>
         TryCompany("orders", "delete", out var scope) ? ToResult(await shipments.DeleteAsync(scope, shipmentId, cancellationToken)) : Forbidden();
 
-    // ---------- 保固 ----------
+    // ---------- 保固書 ----------
 
     /// <summary>
-    /// 查詢指定專案之保固單列表。
+    /// 查詢指定專案之保固書列表（含本票狀態與保固剩餘天數）。
     /// </summary>
     /// <param name="projectId">專案唯一識別碼。</param>
     /// <param name="query">分頁與關鍵字條件。</param>
     /// <param name="cancellationToken">非同步取消權杖。</param>
-    /// <returns>傳回保固單清單。</returns>
+    /// <returns>傳回保固書清單。</returns>
     [HttpGet("projects/{projectId:guid}/warranties")]
     public async Task<ActionResult> ListWarranties(Guid projectId, [FromQuery] ListQuery query, CancellationToken cancellationToken) =>
         TryCompany("warranties", "read", out var scope) ? ToResult(await service.ListWarrantiesAsync(scope, projectId, query, cancellationToken)) : Forbidden();
 
     /// <summary>
-    /// 建立新保固單。
+    /// 建立新保固書；編號由系統產生，存檔後依保固書重算專案狀態。
     /// </summary>
     /// <param name="projectId">專案唯一識別碼。</param>
-    /// <param name="input">保固單輸入資料。</param>
+    /// <param name="input">保固書輸入資料。</param>
     /// <param name="cancellationToken">非同步取消權杖。</param>
-    /// <returns>傳回建立結果。</returns>
+    /// <returns>傳回建立結果（含系統編號與專案自動變更後的狀態）。</returns>
     [HttpPost("projects/{projectId:guid}/warranties")]
     public async Task<ActionResult> CreateWarranty(Guid projectId, WarrantyInput input, CancellationToken cancellationToken) =>
         TryCompany("warranties", "create", out var scope) ? ToResult(await service.SaveWarrantyAsync(scope, projectId, null, input, cancellationToken)) : Forbidden();
 
     /// <summary>
-    /// 更新既有保固單內容。
+    /// 更新既有保固書內容（含登記或撤銷本票取回）；存檔後依保固書重算專案狀態。
     /// </summary>
-    /// <param name="warrantyId">保固單唯一識別碼。</param>
-    /// <param name="input">保固單更新內容。</param>
+    /// <param name="warrantyId">保固書唯一識別碼。</param>
+    /// <param name="input">保固書更新內容。</param>
     /// <param name="cancellationToken">非同步取消權杖。</param>
-    /// <returns>傳回更新結果。</returns>
+    /// <returns>傳回更新結果（含專案自動變更後的狀態）。</returns>
     [HttpPut("warranties/{warrantyId:guid}")]
     public async Task<ActionResult> UpdateWarranty(Guid warrantyId, WarrantyInput input, CancellationToken cancellationToken) =>
         TryCompany("warranties", "update", out var scope) ? ToResult(await service.SaveWarrantyAsync(scope, null, warrantyId, input, cancellationToken)) : Forbidden();
 
     /// <summary>
-    /// 刪除指定保固單。
+    /// 刪除指定保固書；刪除後依剩餘保固書重算專案狀態。
     /// </summary>
-    /// <param name="warrantyId">保固單唯一識別碼。</param>
+    /// <param name="warrantyId">保固書唯一識別碼。</param>
     /// <param name="cancellationToken">非同步取消權杖。</param>
-    /// <returns>傳回刪除結果。</returns>
+    /// <returns>傳回刪除結果（含專案自動變更後的狀態）。</returns>
     [HttpDelete("warranties/{warrantyId:guid}")]
     public async Task<ActionResult> DeleteWarranty(Guid warrantyId, CancellationToken cancellationToken) =>
         TryCompany("warranties", "delete", out var scope) ? ToResult(await service.DeleteWarrantyAsync(scope, warrantyId, cancellationToken)) : Forbidden();

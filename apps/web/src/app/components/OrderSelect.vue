@@ -2,7 +2,7 @@
 /**
  * @component OrderSelect
  * 「對應訂單」選擇：遠端搜尋下拉（RemoteSelect）加「查看訂單」按鈕，選定後可在抽屜看訂單內容（OrderPreviewDrawer）。
- * 開立發票、出貨單、保固單共用；選項與搜尋由後端處理，fetch 由各頁決定（例如排除已取消的訂單）。
+ * 開立發票、出貨單共用；選項與搜尋由後端處理，fetch 由各頁決定（例如排除已取消的訂單）。
  */
 import { ref } from 'vue';
 import OrderPreviewDrawer from '@/app/components/OrderPreviewDrawer.vue';

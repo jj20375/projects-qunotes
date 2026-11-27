@@ -114,7 +114,7 @@ await step('準備：定案報價、訂單（含去年同月與已取消）、�
 
   await ok(call('POST', `/api/projects/${p4}/status`, { token: salesB, body: { status: 'quoting' } }));
   await ok(call('POST', `/api/projects/${p4}/status`, { token: salesB, body: { status: 'lost', reason: '價格' } }));
-  await ok(call('POST', `/api/projects/${p1}/warranties`, { token: admin, body: { orderId: p1Order, warrantyNo: 'W1', subject: '主機', startDate: today, endDate: taipei(30) } }));
+  await ok(call('POST', `/api/projects/${p1}/warranties`, { token: admin, body: { subject: '主機', startDate: today, endDate: taipei(30) } }));
 });
 
 await step('公司管理員：接單口徑的本月、去年同月、年度累計與成長率（排除已取消訂單）', async () => {
@@ -168,7 +168,8 @@ await step('業務排行、到期保固、應收帳款（逾期）', async () =>
   assert.equal((await ok(call('GET', '/api/dashboard/receivables?keyword=不存在的關鍵字', { token: admin }))).total, 0);
   const warranties = await ok(call('GET', '/api/dashboard/expiring-warranties?page=1&pageSize=10', { token: admin }));
   assert.equal(warranties.total, 1);
-  assert.equal(warranties.items[0].warrantyNo, 'W1');
+  assert.equal(warranties.items[0].subject, '主機');
+  assert.match(warranties.items[0].warrantyNo, /^W\d{6}-\d{4}$/, '保固書編號由系統產生');
   assert.equal((await ok(call('GET', '/api/dashboard/expiring-warranties?keyword=主機', { token: admin }))).total, 1);
   assert.equal((await ok(call('GET', '/api/dashboard/expiring-warranties?keyword=不存在的關鍵字', { token: admin }))).total, 0);
   assert.equal((await ok(call('GET', '/api/dashboard/expiring-warranties?page=2&pageSize=1', { token: admin }))).items.length, 0);

@@ -1665,6 +1665,12 @@ namespace QuotePlatform.Api.Migrations
                     b.Property<DateOnly>("EndDate")
                         .HasColumnType("date");
 
+                    b.Property<bool>("HasPromissoryNote")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(false)
+                        .HasComment("是否附銀行本票（保固保證本票），保固結束後要向客戶取回");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("tinyint(1)");
 
@@ -1676,6 +1682,19 @@ namespace QuotePlatform.Api.Migrations
 
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("char(36)");
+
+                    b.Property<decimal?>("PromissoryNoteAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)")
+                        .HasComment("本票金額（選填）");
+
+                    b.Property<Guid?>("PromissoryNoteReturnedBy")
+                        .HasColumnType("char(36)")
+                        .HasComment("登記本票取回的使用者識別碼");
+
+                    b.Property<DateOnly?>("PromissoryNoteReturnedOn")
+                        .HasColumnType("date")
+                        .HasComment("本票取回日期（台灣日期）；NULL 表示尚未取回");
 
                     b.Property<DateOnly>("StartDate")
                         .HasColumnType("date");

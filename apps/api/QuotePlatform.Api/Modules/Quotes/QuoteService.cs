@@ -12,7 +12,7 @@ namespace QuotePlatform.Api.Modules.Quotes;
 /// 流程：草稿 → 送審 → 核准（或退回草稿）→ 已送出 → 客戶接受／拒絕。送審後內容鎖定，要修改只能改版。
 /// 改版時舊版 IsLatest=false 但狀態不變；新版送審時舊版才標為 superseded，刪除尚未送審的新版會把舊版恢復為最新。
 /// 客戶接受時：專案成交金額回寫為所有已接受報價的合計，草稿／報價中的專案改為得標；同專案其他報價不受影響。
-/// 一個專案可以有多份定案（已接受）報價；訂單必須掛在其中一份定案報價下，出貨單、發票、保固單再掛在訂單下。
+/// 一個專案可以有多份定案（已接受）報價；訂單必須掛在其中一份定案報價下，出貨單、發票再掛在訂單下，保固書直接掛在專案下。
 /// </remarks>
 public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService access, ClientAccessService clientAccess, NumberSequenceService numbers, AuditService audit)
 {

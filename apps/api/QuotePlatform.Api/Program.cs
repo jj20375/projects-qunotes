@@ -58,6 +58,7 @@ if (args.SequenceEqual(["--self-test"]))
     FollowUpRules.AssertExamples();
     DashboardRules.AssertExamples();
     ProjectProfitRules.AssertExamples();
+    WarrantyRules.AssertExamples();
     AuditLogRules.AssertExamples();
     QuoteShareRules.AssertExamples();
     ExcelArchiveGuard.AssertExamples();
@@ -141,6 +142,7 @@ builder.Services.AddHttpClient(GeminiQuoteRecognizer.HttpClientName, client => c
 builder.Services.AddSingleton<FileTokenService>();
 builder.Services.AddScoped<AttachmentService>();
 builder.Services.AddScoped<ProjectDocumentService>();
+builder.Services.AddScoped<WarrantyProjectSync>();
 builder.Services.AddScoped<ShipmentService>();
 builder.Services.AddScoped<DashboardService>();
 builder.Services.AddSingleton(TimeProvider.System);
@@ -154,6 +156,7 @@ builder.Services.AddScoped<FollowUpNotificationGenerator>();
 builder.Services.AddSingleton<OfficeConnections>();
 builder.Services.AddHostedService<OfficeSweeper>();
 builder.Services.AddHostedService<FollowUpNotificationSweeper>();
+builder.Services.AddHostedService<WarrantyStatusSweeper>();
 builder.Services.AddSignalR(options =>
 {
     // 走動、聊天訊息都很小；限制單則大小避免被灌大封包。

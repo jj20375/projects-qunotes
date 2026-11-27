@@ -45,6 +45,8 @@ public sealed class QuoteOptions
     public int FollowUpNotificationSweepSeconds { get; init; } = 600;
     /// <summary>每天從台灣時間幾點開始產生跟進到期通知（0–23）；smoke 測試設為 0 以免受測試時間影響。</summary>
     public int FollowUpNotificationStartHour { get; init; } = 8;
+    /// <summary>依保固到期日推進專案狀態（已完工 → 已過保 → 已結案）的掃描間隔秒數（最少 5）；smoke 測試設為 5。</summary>
+    public int WarrantySweepSeconds { get; init; } = 3600;
     /// <summary>簽發 file-server 上傳／下載 token 的金鑰，必須與 file-server 的 FILE_TOKEN_KEY 相同（至少 32 字元）。</summary>
     public string FileTokenKey { get; init; } = string.Empty;
     /// <summary>file-server 回呼 API 時帶的共享密鑰，對應 FILE_CALLBACK_SECRET。</summary>

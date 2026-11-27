@@ -9,7 +9,7 @@ import { searchProjectsApi } from '@/shared/services/business-service';
 const props = defineProps<{ value?: string | null; placeholder?: string; initialLabel?: string }>();
 const emit = defineEmits<{ 'update:value': [value: string | undefined] }>();
 
-const openStatuses = ['draft', 'quoting', 'won', 'lost', 'in_progress', 'completed'];
+const openStatuses = ['draft', 'quoting', 'won', 'lost', 'in_progress', 'completed', 'warranty_expired'];
 const options = ref<{ value: string; label: string }[]>([]);
 const loading = ref(false);
 let timer: ReturnType<typeof setTimeout> | undefined;

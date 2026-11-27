@@ -184,10 +184,10 @@ public sealed class ProjectShipment : ICompanyOwned, ISoftDelete
     public DateTimeOffset? DeletedAt { get; set; }
 }
 
-/// <summary>保固單；一個專案可多筆，到期日供 Dashboard 提醒。</summary>
+/// <summary>保固書；直接掛在專案下，一個專案可多張。附銀行本票時要在保固結束後取回，取回與到期狀態會帶動專案自動過保／結案。</summary>
 public sealed class ProjectWarranty : ICompanyOwned, ISoftDelete
 {
-    /// <summary>保固單唯一識別碼。</summary>
+    /// <summary>保固書唯一識別碼。</summary>
     public Guid Id { get; set; } = Guid.NewGuid();
 
     /// <summary>所屬公司識別碼。</summary>
@@ -196,13 +196,13 @@ public sealed class ProjectWarranty : ICompanyOwned, ISoftDelete
     /// <summary>所屬專案識別碼。</summary>
     public Guid ProjectId { get; set; }
 
-    /// <summary>關聯來源訂單識別碼（選填）。</summary>
+    /// <summary>舊資料的關聯訂單識別碼；保固書已改為直接掛在專案下，新資料不再填寫。</summary>
     public Guid? OrderId { get; set; }
 
-    /// <summary>保固書／保固單號。</summary>
+    /// <summary>保固書編號；新建時由系統自動編號（W{年月}-{4 碼}），既有資料保留原本人工輸入的號碼。</summary>
     public string WarrantyNo { get; set; } = string.Empty;
 
-    /// <summary>保固標的主旨或設備名稱。</summary>
+    /// <summary>保固書名稱（保固標的或設備名稱）。</summary>
     public string Subject { get; set; } = string.Empty;
 
     /// <summary>保固起始生效日期。</summary>
@@ -216,6 +216,18 @@ public sealed class ProjectWarranty : ICompanyOwned, ISoftDelete
 
     /// <summary>備註說明。</summary>
     public string? Note { get; set; }
+
+    /// <summary>是否附銀行本票（保固保證本票），保固結束後要向客戶取回。</summary>
+    public bool HasPromissoryNote { get; set; }
+
+    /// <summary>本票金額（選填）。</summary>
+    public decimal? PromissoryNoteAmount { get; set; }
+
+    /// <summary>本票取回日期；null 表示尚未取回。可改回 null（回溯為未取回）。</summary>
+    public DateOnly? PromissoryNoteReturnedOn { get; set; }
+
+    /// <summary>登記本票取回的使用者識別碼。</summary>
+    public Guid? PromissoryNoteReturnedBy { get; set; }
 
     /// <summary>建立者使用者識別碼。</summary>
     public Guid CreatedBy { get; set; }

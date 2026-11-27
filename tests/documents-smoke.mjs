@@ -1,12 +1,15 @@
 /**
- * 第四階段端對端驗證：訂單／保固／發票（每專案多筆）、發票收款與作廢、專案金額摘要、
+ * 第四階段端對端驗證：訂單／保固書／發票（每專案多筆）、發票收款與作廢、專案金額摘要、
+ * 保固書本票與專案自動過保／結案（含背景掃描與改回未取回）、
  * 附件上傳與下載（API 簽 token → file-server 存檔 → 回呼 API）、檔頭與大小檢查、權限與資料範圍。
  *
- * 前置：API 以 Quote__LoginCaptchaEnabled=false 啟動、file-server 已啟動，且已執行 Seeder（SeedDemoData=true）。
+ * 前置：API 以 Quote__LoginCaptchaEnabled=false Quote__WarrantySweepSeconds=5 啟動（保固到期背景掃描每 5 秒一次）、
+ * file-server 已啟動，且已執行 Seeder（SeedDemoData=true）。
  * 用法：node tests/documents-smoke.mjs [apiUrl] [fileServerUrl]
  */
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 const baseUrl = process.argv[2] ?? 'http://127.0.0.1:5280';
 const fileUrl = process.argv[3] ?? 'http://127.0.0.1:5190';
@@ -44,6 +47,19 @@ async function upload(token, ownerType, ownerId, fileName, bytes, declaredSize =
   if (session.status !== 201) return { sessionStatus: session.status, session };
   const response = await fetch(`${fileUrl}${session.data.uploadUrl}`, { method: 'PUT', headers: { authorization: `Bearer ${session.data.token}` }, body: bytes });
   return { sessionStatus: 201, session: session.data, status: response.status, data: await response.json() };
+}
+
+const taipeiDate = (offsetDays = 0) => new Date(Date.now() + 8 * 3600_000 + offsetDays * 86400_000).toISOString().slice(0, 10);
+
+async function waitFor(description, probe, timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    last = await probe();
+    if (last.done) return last.value;
+    await sleep(1000);
+  }
+  assert.fail(`等不到：${description}（最後一次：${JSON.stringify(last?.value)}）`);
 }
 
 const pdf = Buffer.concat([Buffer.from('%PDF-1.7\n%測試訂單掃描檔\n'), Buffer.alloc(2048, 0x20), Buffer.from('\n%%EOF\n')]);
@@ -113,15 +129,82 @@ await step('會計：專案唯讀，但可登錄訂單（子資料權限 + 全�
   assert.equal(orders.total, 2);
 });
 
-await step('保固：起訖日檢查與到期狀態', async () => {
-  assert.equal((await call('POST', `/api/projects/${projectId}/warranties`, { token: sales, body: { orderId, warrantyNo: 'W1', subject: '主機', startDate: '2026-10-29', endDate: '2026-10-01' } })).status, 400);
-  assert.equal((await call('POST', `/api/projects/${projectId}/warranties`, { token: sales, body: { warrantyNo: 'W2', subject: '主機', startDate: '2026-10-01', endDate: '2026-10-29' } })).status, 400, '保固單必須對應訂單');
-  assert.equal((await call('POST', `/api/projects/${projectId}/warranties`, { token: sales, body: { orderId: cancelledOrderId, warrantyNo: 'W3', subject: '主機', startDate: '2026-10-01', endDate: '2026-10-29' } })).status, 400, '不能選已取消的訂單');
-  const created = await call('POST', `/api/projects/${projectId}/warranties`, { token: sales, body: { orderId, warrantyNo: `W-${suffix}`, subject: '伺服器保固', startDate: '2025-11-01', endDate: '2026-12-31' } });
+await step('保固書：不需訂單、系統自動編號、起訖日與本票欄位檢查、狀態與剩餘天數', async () => {
+  const post = (body) => call('POST', `/api/projects/${projectId}/warranties`, { token: sales, body });
+  assert.equal((await post({ subject: '主機', startDate: '2026-10-29', endDate: '2026-10-01' })).status, 400, '結束日早於開始日');
+  assert.equal((await post({ startDate: '2026-10-01', endDate: '2026-10-29' })).status, 400, '保固書名稱必填');
+  assert.equal((await post({ subject: '主機', startDate: '2026-10-01', endDate: '2026-10-29', promissoryNoteReturnedOn: '2026-10-29' })).status, 400, '沒附本票不能填取回日');
+  assert.equal((await post({ subject: '主機', startDate: '2026-10-01', endDate: '2026-10-29', hasPromissoryNote: true, promissoryNoteReturnedOn: taipeiDate(1) })).status, 400, '取回日不可晚於今天');
+  assert.equal((await post({ subject: '主機', startDate: '2026-10-01', endDate: '2026-10-29', hasPromissoryNote: true, promissoryNoteAmount: -1 })).status, 400, '本票金額不可為負');
+  const created = await post({ subject: '伺服器保固', startDate: '2025-11-01', endDate: taipeiDate(30), hasPromissoryNote: true, promissoryNoteAmount: 50000 });
   assert.equal(created.status, 201, JSON.stringify(created.data));
-  const list = (await call('GET', `/api/projects/${projectId}/warranties`, { token: sales })).data;
-  assert.equal(list.items[0].state, 'expiring');
-  assert.equal(list.items[0].orderNo, `PO-${suffix}`);
+  assert.match(created.data.warrantyNo, /^W\d{6}-\d{4}$/, '編號由系統產生');
+  assert.equal(created.data.projectStatus, null, '專案不在已完工／已過保，不會被自動變更');
+  const row = (await call('GET', `/api/projects/${projectId}/warranties`, { token: sales })).data.items[0];
+  assert.equal(row.state, 'expiring');
+  assert.equal(row.remainingDays, 30);
+  assert.equal(row.hasPromissoryNote, true);
+  assert.equal(row.promissoryNoteAmount, 50000);
+  assert.equal(row.promissoryNoteReturnedOn, null);
+  assert.equal('orderId' in row, false, '保固書不再對應訂單');
+});
+
+await step('保固書帶動專案狀態：背景掃描改為已過保 → 本票取回回到已完工 → 全部完成自動結案 → 改回未取回退回已過保（業務沒有結案權限也可以）', async () => {
+  const clientId = (await call('GET', `/api/projects/${projectId}`, { token: sales })).data.client.id;
+  const pid = (await call('POST', '/api/projects', { token: sales, body: { name: `${suffix} 保固專案`, clientId } })).data.id;
+  const project = async () => (await call('GET', `/api/projects/${pid}`, { token: sales })).data;
+  const status = async (target) => assert.equal((await call('POST', `/api/projects/${pid}/status`, { token: sales, body: { status: target } })).status, 200, target);
+  for (const target of ['quoting', 'won', 'in_progress']) await status(target);
+
+  // 執行中的專案不受保固書影響。
+  const noted = { subject: '主機保固', startDate: '2025-01-01', endDate: taipeiDate(-1), hasPromissoryNote: true, promissoryNoteAmount: 30000 };
+  const a = await call('POST', `/api/projects/${pid}/warranties`, { token: sales, body: noted });
+  assert.equal(a.status, 201, JSON.stringify(a.data));
+  assert.equal(a.data.projectStatus, null);
+  assert.equal((await project()).status, 'in_progress');
+  const rowA = (await call('GET', `/api/projects/${pid}/warranties`, { token: sales })).data.items[0];
+  assert.equal(rowA.state, 'note_outstanding');
+  assert.equal(rowA.remainingDays, -1, '過期後剩餘天數為負數');
+
+  // 人工改為已完工本身不重算；背景掃描發現保固已到期、本票未取回，改為已過保。
+  await status('completed');
+  const expired = await waitFor('背景掃描把專案改為已過保', async () => {
+    const value = await project();
+    return { done: value.status === 'warranty_expired', value };
+  });
+  assert.match(expired.history[0].reason, /^系統：保固已到期，本票尚未取回/);
+
+  // 再加一張沒附本票、仍在保固的保固書：仍有本票未取回，維持已過保。
+  const b = await call('POST', `/api/projects/${pid}/warranties`, { token: sales, body: { subject: '軟體保固', startDate: taipeiDate(-10), endDate: taipeiDate(200) } });
+  assert.equal(b.data.projectStatus, null);
+  const put = (id, body) => call('PUT', `/api/warranties/${id}`, { token: sales, body });
+
+  // 登記 A 的本票取回：A 完成、B 仍在保固 → 回到已完工。
+  const returned = await put(a.data.id, { ...noted, promissoryNoteReturnedOn: taipeiDate(0) });
+  assert.equal(returned.status, 200, JSON.stringify(returned.data));
+  assert.equal(returned.data.projectStatus, 'completed');
+
+  // B 改成已到期（沒附本票）→ 全部完成 → 自動結案；業務角色沒有 projects:close 也可以。
+  const closed = await put(b.data.id, { subject: '軟體保固', startDate: taipeiDate(-10), endDate: taipeiDate(-1) });
+  assert.equal(closed.data.projectStatus, 'closed');
+  const closedProject = await project();
+  assert.ok(closedProject.closedAt, '結案時間有寫入');
+  assert.match(closedProject.history[0].reason, /^系統：保固書皆已完成/);
+  assert.equal((await call('POST', `/api/projects/${pid}/status`, { token: sales, body: { status: 'closed' } })).status, 400, '已結案不能再人工轉換');
+
+  // 回溯：A 改回未取回 → 退回已過保，結案時間清除。
+  const reverted = await put(a.data.id, { ...noted, promissoryNoteReturnedOn: null });
+  assert.equal(reverted.data.projectStatus, 'warranty_expired');
+  const reopened = await project();
+  assert.equal(reopened.closedAt, null);
+  assert.match(reopened.history[0].reason, /取消結案/);
+  const rows = (await call('GET', `/api/projects/${pid}/warranties`, { token: sales })).data.items;
+  assert.equal(rows.find((row) => row.id === a.data.id).promissoryNoteReturnedBy, null, '改回未取回時清除登記者');
+
+  // 刪除未取回本票的保固書：只剩已到期且沒附本票的 B → 全部完成 → 結案。
+  const removed = await call('DELETE', `/api/warranties/${a.data.id}`, { token: admin });
+  assert.equal(removed.status, 200, JSON.stringify(removed.data));
+  assert.equal(removed.data.projectStatus, 'closed');
 });
 
 await step('發票：業務只能看；會計開立（號碼正規化、買受人帶客戶抬頭）；號碼不可重複', async () => {
@@ -218,7 +301,7 @@ await step('訂單內容預覽：帶出來源報價、所屬專案與底下發�
   assert.equal(detail.data.invoiceCount, issued.length);
   assert.equal(detail.data.invoicedAmount, issued.reduce((sum, item) => sum + item.totalAmount, 0));
   assert.equal(detail.data.shipmentCount, 0);
-  assert.equal(detail.data.warrantyCount, (await call('GET', `/api/projects/${projectId}/warranties?pageSize=100`, { token: sales })).data.items.filter((item) => item.orderId === orderId).length);
+  assert.equal('warrantyCount' in detail.data, false, '保固書不再對應訂單');
   assert.equal((await call('GET', `/api/orders/${orderId}`, { token: otherSales })).status, 404, '其他業務看不到這個專案的訂單');
   assert.equal((await call('GET', `/api/orders/00000000-0000-0000-0000-000000000001`, { token: sales })).status, 404);
   assert.equal((await call('GET', `/api/orders/${orderId}`, {})).status, 401);
@@ -334,7 +417,7 @@ await step('專案子資料的搜尋與分頁由後端處理：訂單、出貨�
     const no = String(i).padStart(2, '0');
     assert.equal((await call('POST', `/api/projects/${projectId}/orders`, { token: accountant, body: { quoteId: acceptedQuoteId, orderNo: `PG-${suffix}-${no}`, orderDate: '2026-01-15', amount: 1000, taxAmount: 50 } })).status, 201);
     assert.equal((await call('POST', `/api/projects/${projectId}/shipments`, { token: sales, body: { orderId, shipmentNo: `SG-${suffix}-${no}`, shipDate: '2026-01-20', receiverName: `收貨人 ${no}` } })).status, 201);
-    assert.equal((await call('POST', `/api/projects/${projectId}/warranties`, { token: sales, body: { orderId, warrantyNo: `WG-${suffix}-${no}`, subject: `分頁保固 ${no}`, startDate: '2026-01-01', endDate: '2027-01-01' } })).status, 201);
+    assert.equal((await call('POST', `/api/projects/${projectId}/warranties`, { token: sales, body: { subject: `分頁保固 ${no}`, startDate: '2026-01-01', endDate: '2027-01-01' } })).status, 201);
     assert.equal((await call('POST', `/api/projects/${projectId}/invoices`, { token: accountant, body: { orderId, invoiceNo: `PG${String(invoiceBase + i).padStart(8, '0')}`, invoiceDate: '2026-02-01', salesAmount: 1000, taxAmount: 50, dueDate: '2026-12-31' } })).status, 201);
   }
   const get = async (resource, query) => (await call('GET', `/api/projects/${projectId}/${resource}?${query}`, { token: accountant })).data;

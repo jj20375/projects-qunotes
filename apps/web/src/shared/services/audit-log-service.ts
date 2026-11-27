@@ -101,7 +101,7 @@ export const AUDIT_ENTITY_LABELS: Record<string, string> = {
   order: '訂單',
   shipment: '出貨單',
   invoice: '發票',
-  warranty: '保固單',
+  warranty: '保固書',
   product: '產品',
   file: '附件檔案',
   role: '角色權限',

@@ -6,12 +6,19 @@ using QuotePlatform.Api.Modules.Files;
 
 namespace QuotePlatform.Api.Modules.ProjectDocuments;
 
-/// <summary>訂單、保固單、發票的 CRUD 與發票收款／作廢。</summary>
+/// <summary>訂單、保固書、發票的 CRUD 與發票收款／作廢。</summary>
 /// <remarks>
-/// 層級：定案報價 → 訂單 → 出貨單／發票／保固單。新增訂單必須對應同專案已接受的報價，新增發票與保固單必須對應同專案未取消的訂單；
+/// 層級：定案報價 → 訂單 → 出貨單／發票。新增訂單必須對應同專案已接受的報價，新增發票必須對應同專案未取消的訂單；
 /// 規則上線前建立、沒有對應的舊資料，編輯時可以維持空白。
+/// 保固書直接掛在專案下（不對應訂單），編號由系統產生；本票取回與到期狀態會帶動專案自動過保／結案（見 <see cref="WarrantyProjectSync"/>）。
 /// </remarks>
-public sealed partial class ProjectDocumentService(QuoteDbContext db, ProjectAccessService access, AttachmentService attachments, AuditService audit)
+public sealed partial class ProjectDocumentService(
+    QuoteDbContext db,
+    ProjectAccessService access,
+    AttachmentService attachments,
+    AuditService audit,
+    NumberSequenceService numbers,
+    WarrantyProjectSync warrantySync)
 {
     private static readonly string[] OrderStatuses = ["received", "in_progress", "delivered", "cancelled"];
     private static readonly string[] InvoiceTypes = ["duplicate", "triplicate", "e_invoice"];
@@ -57,7 +64,7 @@ public sealed partial class ProjectDocumentService(QuoteDbContext db, ProjectAcc
         });
     }
 
-    /// <summary>單筆訂單內容（預覽用）：訂單資料、來源報價、所屬專案，以及底下出貨單／發票／保固單的筆數與已開發票金額。可見性跟著所屬專案。</summary>
+    /// <summary>單筆訂單內容（預覽用）：訂單資料、來源報價、所屬專案，以及底下出貨單／發票的筆數與已開發票金額。可見性跟著所屬專案。</summary>
     public async Task<ServiceResult<object>> GetOrderAsync(RequestScope scope, Guid orderId, CancellationToken cancellationToken)
     {
         var order = await db.ProjectOrders.AsNoTracking().SingleOrDefaultAsync(value => value.Id == orderId, cancellationToken);
@@ -81,7 +88,6 @@ public sealed partial class ProjectDocumentService(QuoteDbContext db, ProjectAcc
             order.Note,
             project = new { project.Project.Id, project.Project.ProjectNo, project.Project.Name },
             shipmentCount = await db.ProjectShipments.CountAsync(value => value.OrderId == orderId, cancellationToken),
-            warrantyCount = await db.ProjectWarranties.CountAsync(value => value.OrderId == orderId, cancellationToken),
             invoiceCount = await invoices.CountAsync(cancellationToken),
             invoicedAmount = await invoices.SumAsync(value => (decimal?)value.TotalAmount, cancellationToken) ?? 0,
         });
@@ -135,9 +141,9 @@ public sealed partial class ProjectDocumentService(QuoteDbContext db, ProjectAcc
         if (project is null) return ServiceResult<Empty>.NotFound("找不到訂單。");
         if (!project.CanWriteChild(scope, "orders", "delete")) return ServiceResult<Empty>.Forbidden("沒有刪除訂單的權限。");
         if (await db.ProjectInvoices.AnyAsync(value => value.OrderId == orderId && value.Status == "issued", cancellationToken)) return ServiceResult<Empty>.BadRequest("此訂單已有開立中的發票，請先處理發票。");
-        if (await db.ProjectShipments.AnyAsync(value => value.OrderId == orderId, cancellationToken) || await db.ProjectWarranties.AnyAsync(value => value.OrderId == orderId, cancellationToken))
+        if (await db.ProjectShipments.AnyAsync(value => value.OrderId == orderId, cancellationToken))
         {
-            return ServiceResult<Empty>.BadRequest("此訂單底下還有出貨單或保固單，請先刪除。");
+            return ServiceResult<Empty>.BadRequest("此訂單底下還有出貨單，請先刪除。");
         }
         order.IsDeleted = true;
         order.DeletedAt = DateTimeOffset.UtcNow;
@@ -146,7 +152,7 @@ public sealed partial class ProjectDocumentService(QuoteDbContext db, ProjectAcc
         return ServiceResult<Empty>.Ok(Empty.Value);
     }
 
-    // ---------------------------------------------------------------- 保固
+    // ---------------------------------------------------------------- 保固書
 
     public async Task<ServiceResult<object>> ListWarrantiesAsync(RequestScope scope, Guid projectId, ListQuery query, CancellationToken cancellationToken)
     {
@@ -156,8 +162,11 @@ public sealed partial class ProjectDocumentService(QuoteDbContext db, ProjectAcc
         if (query.KeywordText is string keyword) warranties = warranties.Where(value => value.WarrantyNo.Contains(keyword) || value.Subject.Contains(keyword));
         var total = await warranties.CountAsync(cancellationToken);
         var rows = await warranties.OrderBy(value => value.EndDate).ThenBy(value => value.WarrantyNo).Skip(query.Skip).Take(query.PageSizeValue).ToListAsync(cancellationToken);
-        var orderNos = await OrderNosAsync(rows.Where(value => value.OrderId is not null).Select(value => value.OrderId!.Value), cancellationToken);
         var counts = await AttachmentCountsAsync("warranty", rows.Select(value => value.Id), cancellationToken);
+        var returnerIds = rows.Where(value => value.PromissoryNoteReturnedBy is not null).Select(value => value.PromissoryNoteReturnedBy!.Value).Distinct().ToList();
+        var returners = returnerIds.Count == 0
+            ? new Dictionary<Guid, string>()
+            : await db.Users.AsNoTracking().Where(value => returnerIds.Contains(value.Id)).ToDictionaryAsync(value => value.Id, value => value.DisplayName, cancellationToken);
         var today = BusinessTime.Today;
         return ServiceResult<object>.Ok(new
         {
@@ -170,16 +179,18 @@ public sealed partial class ProjectDocumentService(QuoteDbContext db, ProjectAcc
             items = rows.Select(value => new
             {
                 value.Id,
-                value.OrderId,
-                orderNo = value.OrderId is Guid id ? orderNos.GetValueOrDefault(id) : null,
                 value.WarrantyNo,
                 value.Subject,
                 value.StartDate,
                 value.EndDate,
                 value.Terms,
                 value.Note,
-                // active／expiring（90 天內到期）／expired，供畫面標示。
-                state = value.EndDate < today ? "expired" : value.EndDate <= today.AddDays(90) ? "expiring" : "active",
+                value.HasPromissoryNote,
+                value.PromissoryNoteAmount,
+                value.PromissoryNoteReturnedOn,
+                promissoryNoteReturnedBy = value.PromissoryNoteReturnedBy is Guid by ? returners.GetValueOrDefault(by) : null,
+                state = WarrantyRules.StateOf(value.EndDate, value.HasPromissoryNote, value.PromissoryNoteReturnedOn, today),
+                remainingDays = WarrantyRules.RemainingDays(value.EndDate, today),
                 attachmentCount = counts.GetValueOrDefault(value.Id),
             }),
         });
@@ -188,48 +199,78 @@ public sealed partial class ProjectDocumentService(QuoteDbContext db, ProjectAcc
     public async Task<ServiceResult<object>> SaveWarrantyAsync(RequestScope scope, Guid? projectId, Guid? warrantyId, WarrantyInput input, CancellationToken cancellationToken)
     {
         var warranty = warrantyId is Guid id ? await db.ProjectWarranties.SingleOrDefaultAsync(value => value.Id == id, cancellationToken) : null;
-        if (warrantyId is not null && warranty is null) return ServiceResult<object>.NotFound("找不到保固單。");
+        if (warrantyId is not null && warranty is null) return ServiceResult<object>.NotFound("找不到保固書。");
         var project = await access.GetAsync(scope, warranty?.ProjectId ?? projectId!.Value, track: false, cancellationToken);
         if (project is null) return ServiceResult<object>.NotFound("找不到專案。");
-        if (!project.CanWriteChild(scope, "warranties", warranty is null ? "create" : "update")) return ServiceResult<object>.Forbidden("您對此專案的保固單只有檢視權限。");
+        if (!project.CanWriteChild(scope, "warranties", warranty is null ? "create" : "update")) return ServiceResult<object>.Forbidden("您對此專案的保固書只有檢視權限。");
 
-        if (string.IsNullOrWhiteSpace(input.WarrantyNo) || string.IsNullOrWhiteSpace(input.Subject)) return ServiceResult<object>.BadRequest("請輸入保固單號與保固項目。");
+        var today = BusinessTime.Today;
+        if (string.IsNullOrWhiteSpace(input.Subject)) return ServiceResult<object>.BadRequest("請輸入保固書名稱。");
+        if (input.Subject.Trim().Length > 200) return ServiceResult<object>.BadRequest("保固書名稱不可超過 200 字。");
         if (input.StartDate is null || input.EndDate is null) return ServiceResult<object>.BadRequest("請輸入保固起訖日。");
         if (input.EndDate < input.StartDate) return ServiceResult<object>.BadRequest("保固結束日不可早於開始日。");
-        if (await CheckOrderAsync(project.Project.Id, input.OrderId, warranty?.OrderId, warranty is null, cancellationToken) is string orderError) return ServiceResult<object>.BadRequest(orderError);
+        var hasNote = input.HasPromissoryNote ?? false;
+        if (!hasNote && (input.PromissoryNoteAmount is not null || input.PromissoryNoteReturnedOn is not null)) return ServiceResult<object>.BadRequest("沒有附銀行本票，不能填寫本票金額或取回日。");
+        if (input.PromissoryNoteAmount < 0) return ServiceResult<object>.BadRequest("本票金額不可為負數。");
+        if (input.PromissoryNoteReturnedOn > today) return ServiceResult<object>.BadRequest("本票取回日不可晚於今天。");
 
         var isNew = warranty is null;
+        // 新保固書的編號由系統產生；取號在交易外進行，失敗只會留下跳號（見 NumberSequenceService）。
+        var warrantyNo = isNew
+            ? await numbers.NextAsync(scope.CompanyId!.Value, "warranty", $"W{today:yyyyMM}-", today.ToString("yyyyMM"), WarrantyRules.NumberDigits, cancellationToken)
+            : null;
+        var before = isNew ? null : new { warranty!.Subject, warranty.StartDate, warranty.EndDate, warranty.HasPromissoryNote, warranty.PromissoryNoteAmount, warranty.PromissoryNoteReturnedOn };
+        var wasReturned = warranty?.HasPromissoryNote == true && warranty.PromissoryNoteReturnedOn is not null;
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         if (warranty is null)
         {
-            warranty = new ProjectWarranty { ProjectId = project.Project.Id, CreatedBy = scope.UserId };
+            warranty = new ProjectWarranty { ProjectId = project.Project.Id, WarrantyNo = warrantyNo!, CreatedBy = scope.UserId };
             db.ProjectWarranties.Add(warranty);
         }
-        warranty.OrderId = input.OrderId;
-        warranty.WarrantyNo = input.WarrantyNo.Trim();
         warranty.Subject = input.Subject.Trim();
         warranty.StartDate = input.StartDate.Value;
         warranty.EndDate = input.EndDate.Value;
         warranty.Terms = Clean(input.Terms);
         warranty.Note = Clean(input.Note);
+        warranty.HasPromissoryNote = hasNote;
+        warranty.PromissoryNoteAmount = hasNote ? input.PromissoryNoteAmount : null;
+        if (warranty.PromissoryNoteReturnedOn != input.PromissoryNoteReturnedOn)
+        {
+            warranty.PromissoryNoteReturnedOn = input.PromissoryNoteReturnedOn;
+            warranty.PromissoryNoteReturnedBy = input.PromissoryNoteReturnedOn is null ? null : scope.UserId;
+        }
         warranty.UpdatedBy = scope.UserId;
         warranty.UpdatedAt = DateTimeOffset.UtcNow;
-        audit.Add(scope.CompanyId, scope.UserId, "warranty", warranty.Id, isNew ? "create" : "update", after: new { warranty.WarrantyNo, warranty.StartDate, warranty.EndDate });
+        audit.Add(scope.CompanyId, scope.UserId, "warranty", warranty.Id, isNew ? "create" : "update", before,
+            new { warranty.WarrantyNo, warranty.Subject, warranty.StartDate, warranty.EndDate, warranty.HasPromissoryNote, warranty.PromissoryNoteAmount, warranty.PromissoryNoteReturnedOn });
         await db.SaveChangesAsync(cancellationToken);
-        return isNew ? ServiceResult<object>.Created(new { warranty.Id }) : ServiceResult<object>.Ok(new { warranty.Id });
+
+        // 只有把已取回的本票改回未取回，才允許系統把已結案的專案退回（使用者要的回溯功能）。
+        var reverted = wasReturned && warranty.PromissoryNoteReturnedOn is null;
+        var projectStatus = await warrantySync.SyncAsync(project.Project.Id, scope.UserId, allowReopen: reverted, today, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        var result = new { warranty.Id, warranty.WarrantyNo, projectStatus };
+        return isNew ? ServiceResult<object>.Created(result) : ServiceResult<object>.Ok(result);
     }
 
-    public async Task<ServiceResult<Empty>> DeleteWarrantyAsync(RequestScope scope, Guid warrantyId, CancellationToken cancellationToken)
+    public async Task<ServiceResult<object>> DeleteWarrantyAsync(RequestScope scope, Guid warrantyId, CancellationToken cancellationToken)
     {
         var warranty = await db.ProjectWarranties.SingleOrDefaultAsync(value => value.Id == warrantyId, cancellationToken);
-        if (warranty is null) return ServiceResult<Empty>.NotFound("找不到保固單。");
+        if (warranty is null) return ServiceResult<object>.NotFound("找不到保固書。");
         var project = await access.GetAsync(scope, warranty.ProjectId, track: false, cancellationToken);
-        if (project is null) return ServiceResult<Empty>.NotFound("找不到保固單。");
-        if (!project.CanWriteChild(scope, "warranties", "delete")) return ServiceResult<Empty>.Forbidden("沒有刪除保固單的權限。");
+        if (project is null) return ServiceResult<object>.NotFound("找不到保固書。");
+        if (!project.CanWriteChild(scope, "warranties", "delete")) return ServiceResult<object>.Forbidden("沒有刪除保固書的權限。");
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         warranty.IsDeleted = true;
         warranty.DeletedAt = DateTimeOffset.UtcNow;
-        audit.Add(scope.CompanyId, scope.UserId, "warranty", warrantyId, "delete", new { warranty.WarrantyNo });
+        audit.Add(scope.CompanyId, scope.UserId, "warranty", warrantyId, "delete", new { warranty.WarrantyNo, warranty.Subject });
         await db.SaveChangesAsync(cancellationToken);
-        return ServiceResult<Empty>.Ok(Empty.Value);
+        var projectStatus = await warrantySync.SyncAsync(warranty.ProjectId, scope.UserId, allowReopen: false, BusinessTime.Today, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return ServiceResult<object>.Ok(new { projectStatus });
     }
 
     // ---------------------------------------------------------------- 發票
@@ -449,7 +490,7 @@ public sealed partial class ProjectDocumentService(QuoteDbContext db, ProjectAcc
     }
 
     /// <summary>
-    /// 檢查出貨單、發票、保固單對應的訂單：新增時必填；必須屬於同專案且未取消（沿用原本已對應的已取消訂單不擋）。
+    /// 檢查出貨單、發票對應的訂單：新增時必填；必須屬於同專案且未取消（沿用原本已對應的已取消訂單不擋）。
     /// 規則上線前沒有對應訂單的舊資料，編輯時可以維持空白。回傳錯誤訊息或 null。
     /// </summary>
     internal async Task<string?> CheckOrderAsync(Guid projectId, Guid? orderId, Guid? currentOrderId, bool isNew, CancellationToken cancellationToken)

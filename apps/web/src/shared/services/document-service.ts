@@ -1,8 +1,8 @@
 /**
  * @file document-service.ts
- * 專案的訂單、出貨單、保固單、發票與附件 API。
+ * 專案的訂單、出貨單、保固書、發票與附件 API。
  *
- * 業務層級：定案報價 → 訂單 → 出貨單／發票／保固單；新增時對應的報價或訂單必填（由後端強制驗證）。
+ * 業務層級：定案報價 → 訂單 → 出貨單／發票；保固書直接掛在專案下（編號由系統產生）；新增時對應的報價或訂單必填（由後端強制驗證）。
  *
  * 附件上傳流程：向 API 申請上傳（API 檢查權限、簽發短效 token）→ 直接 PUT 到 file-server →
  * file-server 驗證並存檔後回呼 API；完成前附件不會出現在列表。
@@ -67,18 +67,20 @@ export interface Shipment {
 }
 
 /**
- * 保固單明細資料結構
+ * 保固書狀態（依日期即時計算）：
+ * active 保固中、expiring 90 天內到期、expired 已過保（沒附本票）、note_outstanding 已過保且本票未取回、note_returned 本票已取回
+ */
+export type WarrantyState = 'active' | 'expiring' | 'expired' | 'note_outstanding' | 'note_returned';
+
+/**
+ * 保固書明細資料結構；直接掛在專案下，編號由系統產生
  */
 export interface Warranty {
-  /** 保固單識別碼 */
+  /** 保固書識別碼 */
   id: string;
-  /** 關聯訂單 ID */
-  orderId: string | null;
-  /** 關聯訂單編號 */
-  orderNo: string | null;
-  /** 保固單號 */
+  /** 保固書編號（系統產生，唯讀） */
   warrantyNo: string;
-  /** 保固標的 / 專案主題 */
+  /** 保固書名稱 */
   subject: string;
   /** 保固起始日（YYYY-MM-DD） */
   startDate: string;
@@ -88,10 +90,27 @@ export interface Warranty {
   terms: string | null;
   /** 備註說明 */
   note: string | null;
-  /** 保固狀態：active（有效中）、expiring（即將到期）、expired（已過期） */
-  state: 'active' | 'expiring' | 'expired';
+  /** 是否附銀行本票 */
+  hasPromissoryNote: boolean;
+  /** 本票金額（選填） */
+  promissoryNoteAmount: number | null;
+  /** 本票取回日期（YYYY-MM-DD）；null 表示尚未取回 */
+  promissoryNoteReturnedOn: string | null;
+  /** 登記取回者顯示名稱 */
+  promissoryNoteReturnedBy: string | null;
+  /** 保固書狀態 */
+  state: WarrantyState;
+  /** 保固剩餘天數；到期後為負數 */
+  remainingDays: number;
   /** 關聯附件數量 */
   attachmentCount: number;
+}
+
+/** 保固書存檔或刪除後的結果；projectStatus 為專案被系統自動變更後的狀態（沒有變更時為 null） */
+export interface WarrantySaveResult {
+  id?: string;
+  warrantyNo?: string;
+  projectStatus: string | null;
 }
 
 /**
@@ -177,11 +196,10 @@ export function listOrdersApi(
   return apiRequest(`/api/projects/${projectId}/orders`, { query });
 }
 
-/** 單筆訂單內容（預覽用）：含所屬專案、來源報價，以及底下發票／出貨單／保固單的筆數與已開發票金額。 */
+/** 單筆訂單內容（預覽用）：含所屬專案、來源報價，以及底下發票／出貨單的筆數與已開發票金額。 */
 export interface OrderDetail extends Omit<Order, 'attachmentCount'> {
   project: { id: string; projectNo: string; name: string };
   shipmentCount: number;
-  warrantyCount: number;
   invoiceCount: number;
   invoicedAmount: number;
 }
@@ -257,11 +275,11 @@ export function deleteShipmentApi(id: string): Promise<void> {
 }
 
 /**
- * 查詢指定專案之保固單列表
+ * 查詢指定專案之保固書列表（含本票狀態與保固剩餘天數）
  *
  * @param projectId 專案識別碼
  * @param query 查詢分頁條件
- * @returns 傳回保固單清單
+ * @returns 傳回保固書清單
  */
 export function listWarrantiesApi(
   projectId: string,
@@ -270,26 +288,49 @@ export function listWarrantiesApi(
   return apiRequest(`/api/projects/${projectId}/warranties`, { query });
 }
 
-/**
- * 新增或修改專案保固單
- *
- * @param projectId 專案識別碼
- * @param warranty 保固單資料
- * @returns Promise<any>
- */
-export function saveWarrantyApi(projectId: string, warranty: Partial<Warranty>): Promise<any> {
-  return warranty.id
-    ? apiRequest(`/api/warranties/${warranty.id}`, { method: 'PUT', body: warranty })
-    : apiRequest(`/api/projects/${projectId}/warranties`, { method: 'POST', body: warranty });
+/** 保固書存檔輸入；編號由系統產生，不需輸入 */
+export interface WarrantyInput {
+  /** 編輯時的保固書識別碼；新增時省略 */
+  id?: string;
+  /** 保固書名稱 */
+  subject?: string;
+  /** 保固起始日（YYYY-MM-DD） */
+  startDate?: string;
+  /** 保固到期日（YYYY-MM-DD） */
+  endDate?: string;
+  /** 保固條款 */
+  terms?: string | null;
+  /** 備註 */
+  note?: string | null;
+  /** 是否附銀行本票 */
+  hasPromissoryNote?: boolean;
+  /** 本票金額（須附本票） */
+  promissoryNoteAmount?: number | null;
+  /** 本票取回日期（YYYY-MM-DD）；null 表示未取回，可由有值改回 null */
+  promissoryNoteReturnedOn?: string | null;
 }
 
 /**
- * 刪除指定保固單
+ * 新增或修改專案保固書；存檔後後端會依保固書重算專案狀態
  *
- * @param id 保固單識別碼
- * @returns Promise<void>
+ * @param projectId 專案識別碼
+ * @param warranty 保固書資料
+ * @returns 存檔結果，含專案被自動變更後的狀態
  */
-export function deleteWarrantyApi(id: string): Promise<void> {
+export function saveWarrantyApi(projectId: string, warranty: WarrantyInput): Promise<WarrantySaveResult> {
+  const { id, ...body } = warranty;
+  return id
+    ? apiRequest(`/api/warranties/${id}`, { method: 'PUT', body })
+    : apiRequest(`/api/projects/${projectId}/warranties`, { method: 'POST', body });
+}
+
+/**
+ * 刪除指定保固書；刪除後後端會依剩餘保固書重算專案狀態
+ *
+ * @param id 保固書識別碼
+ * @returns 刪除結果，含專案被自動變更後的狀態
+ */
+export function deleteWarrantyApi(id: string): Promise<WarrantySaveResult> {
   return apiRequest(`/api/warranties/${id}`, { method: 'DELETE' });
 }
 

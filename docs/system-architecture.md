@@ -25,7 +25,7 @@
 │       ├─ Clients/                  客戶、聯絡人
 │       ├─ Projects/                 專案、成員、搜尋
 │       ├─ Quotes/                   報價單、明細、版本、編號、PDF、Excel 匯入匯出、OCR
-│       ├─ ProjectDocuments/         訂單、出貨單、保固單、發票
+│       ├─ ProjectDocuments/         訂單、出貨單、保固書（含依保固書推進專案狀態的背景工作）、發票
 │       ├─ Files/                    檔案 metadata、上傳 session、簽章下載 token
 │       └─ Dashboard/                業績統計
 ├─ apps/web/                         Astro static + Vue 3 islands（單一後台 APP_ID=admin）
@@ -115,22 +115,24 @@ flowchart LR
 3. 前端以預覽表格讓使用者修正，可指定要匯入的專案與客戶。
 4. 確認 → 在同一交易內建立 quote 與 items（`confirmed`），`quotes.Source` 記錄來源。
 
-### 6.3 訂單、出貨、保固、發票
+### 6.3 訂單、出貨、保固書、發票
 
 單據層級：
 
 ```
 客戶 ─1:N→ 專案 ─1:N→ 報價單（含改版，可有多份定案）
-                         └ 定案報價（可多份）─1:N→ 訂單（客戶 PO）
-                                            ├ 1:N → 出貨單（可分批出貨）
-                                            ├ 1:N → 發票
-                                            └ 1:N → 保固單
+                         ├ 定案報價（可多份）─1:N→ 訂單（客戶 PO）
+                         │                  ├ 1:N → 出貨單（可分批出貨）
+                         │                  └ 1:N → 發票
+                         └ 1:N → 保固書（直接掛在專案下，可附銀行本票）
 ```
 
 - 新增訂單必須對應同專案**已接受**的報價（`QuoteId`）。
-- 新增出貨單、發票、保固單必須對應同專案**未取消**的訂單（`OrderId`）。
+- 新增出貨單、發票必須對應同專案**未取消**的訂單（`OrderId`）；保固書不對應訂單，編號由系統取號（`W{yyyyMM}-{4 碼}`），不需人工輸入。
 - 這些規則由 API 檢查；資料表欄位仍可為 NULL，規則上線前建立、沒有對應的舊資料，編輯時可以維持空白（出貨單是新功能，一律必填）。
-- 訂單底下還有開立中的發票、出貨單或保固單時不能刪除。
+- 訂單底下還有開立中的發票或出貨單時不能刪除。
+- 保固書可勾選「附銀行本票」，保固結束後要取回；可登記取回日，也可改回未取回（回溯）。列表回傳狀態與剩餘天數（過期後為負數）。
+- **專案狀態依保固書自動推進**（`WarrantyProjectSync`，只處理已完工與已過保的專案）：有附本票的保固已到期但未取回 → 已過保；保固書全部完成（本票已取回，或沒附本票且已到期）→ 已結案。這是系統代為變更，不需要 `projects:close`；把本票改回未取回時，已結案的專案會退回已過保（仍在保固期內則回到已完工）。保固書存檔、刪除時立即重算，日期跨過到期日由背景工作 `WarrantyStatusSweeper` 每 `Quote__WarrantySweepSeconds` 秒（預設 3600）重算；每次變更寫入狀態紀錄（原因以「系統：」開頭）與稽核日誌。
 - 出貨單沿用 `orders` 權限（出貨是訂單履約的一部分）。
 
 每種單據都可附多個檔案（`attachments`）；發票另外記錄收款狀態（部分收款、已收款、逾期）。上傳流程：
@@ -339,7 +341,7 @@ company scope（公司一律取自 JWT，路由不帶 companyId）
               departmentId, mine, page, pageSize, sort, desc
      回傳另含 statusCounts（套用狀態以外條件的各狀態筆數）、sumExpectedAmount、sumContractAmount
 ✅ /api/projects/{id}                            GET（含 canWrite、nextStatuses、成員、狀態紀錄）、PUT、DELETE（僅草稿／已取消）
-✅ POST /api/projects/{id}/status                狀態流程，lost／cancelled 必填原因，closed 需 projects:close
+✅ POST /api/projects/{id}/status                狀態流程，lost／cancelled 必填原因，closed 需 projects:close（已過保與依保固書自動結案由系統處理）
 ✅ PUT  /api/projects/{id}/members               整批取代成員（需 projects:assign_member）
 ```
 
@@ -368,7 +370,7 @@ company scope（公司一律取自 JWT，路由不帶 companyId）
 ```
 ✅ GET|POST /api/projects/{id}/orders、GET|PUT|DELETE /api/orders/{id}             訂單；必須對應已接受的報價，合計排除已取消；GET 單筆供「查看訂單」預覽（含所屬專案、來源報價、底下發票／出貨／保固統計）
 ✅ GET|POST /api/projects/{id}/shipments、PUT|DELETE /api/shipments/{id}           出貨單；必須對應未取消的訂單，權限沿用 orders
-✅ GET|POST /api/projects/{id}/warranties、PUT|DELETE /api/warranties/{id}         保固；回傳 active／expiring（90 天內）／expired
+✅ GET|POST /api/projects/{id}/warranties、PUT|DELETE /api/warranties/{id}         保固書；狀態 active／expiring（90 天內）／expired／note_outstanding／note_returned 與剩餘天數；存檔／刪除回傳專案被自動變更後的狀態
 ✅ GET|POST /api/projects/{id}/invoices、PUT|DELETE /api/invoices/{id}             發票；號碼正規化為 AB-12345678、公司內唯一
 ✅ POST /api/invoices/{id}/payment | void                                         登記累計收款（需 mark_paid）／作廢（需 void，需原因）
 ✅ POST /api/files/upload-sessions                                                申請上傳（ownerType：project｜quote｜order｜shipment｜warranty｜invoice）
@@ -537,7 +539,7 @@ npm run dev:web:lan          # 同上，但監聽 0.0.0.0，讓區網其他裝�
   - `npm run test:smoke:roles`：角色 × 部門矩陣 9 項。在獨立的測試部門樹（總部→甲課／乙課、稽核）裡，驗證業務、業務主管、會計、唯讀、公司管理員與「本部門」自訂角色各自看得到的客戶、專案、報價與訂單，唯讀與會計的寫入限制，個別資料範圍覆寫與成員換部門。前置條件同上，會留下以執行代號命名的測試部門、客戶與專案，測試帳號結束時停用。
   - `npm run test:smoke:quotes`：第三階段 16 項（計算與含稅反推、客戶快照、送審／退回／核准／送出／接受／拒絕、改版與版次、接受回寫專案、PDF／Excel 匯出、Excel 往返匯入、對照設定匯入、資料範圍、品項成本可見性、客戶 Excel 匯出入、未得標專案重新報價回到報價中、以客戶簡稱搜尋報價）。
   - `npm run test:smoke:quote-format`：報價單格式 8 項（條款整理 API、整段貼上儲存後條列化、Excel 往返保留條款、公司預設條款帶入新報價、單號規則與不合法規則、Logo 上傳／預覽／PDF 內含圖片、移除 Logo）。另需 file-server 已啟動；測試會暫時修改 demo 公司的公司參數，結束時還原。
-  - `npm run test:smoke:documents`：第四階段 13 項（訂單／保固／發票、收款與作廢、刪除後號碼可重用、專案摘要、附件上傳下載與 Range、檔頭／大小／token 對調檢查、資料範圍、回呼密鑰）。另需 file-server 已啟動。
+  - `npm run test:smoke:documents`：第四階段 20 項（訂單／保固書／發票、保固書本票與專案自動過保／結案／取消結案（需 `Quote__WarrantySweepSeconds=5`）、收款與作廢、刪除後號碼可重用、專案摘要、附件上傳下載與 Range、檔頭／大小／token 對調檢查、資料範圍、回呼密鑰）。另需 file-server 已啟動。
   - `npm run test:smoke:ocr`：第六階段 10 項（另有選用的熱更新 1 項；送給供應商的請求格式、模型與強度、預覽轉換與提醒、建立報價、PDF、格式／大小檢查、拒絕／金鑰錯誤／忙碌／結果壞掉、權限）。測試自己在 5299 埠啟動模擬端點（同時模擬 Claude 與 Gemini 的格式），不需要真的金鑰、不產生費用；依 API 的設定測其中一家，兩家請各跑一次：
     - Claude：API 以 `Quote__LoginCaptchaEnabled=false Ai__Ocr__Provider=claude Quote__AnthropicApiKey=test-key Quote__AnthropicBaseUrl=http://127.0.0.1:5299 Quote__GeminiApiKey=` 啟動。
     - **務必明確指定供應商並清空另一家的金鑰**：本機 `.env.development-api.local` 通常已設定真正的供應商與金鑰，沒有覆寫的話，測試（包含瀏覽器測試上傳的圖片）會真的送到 Google 或 Anthropic，產生費用。
