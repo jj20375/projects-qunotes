@@ -41,9 +41,12 @@ public static class PermissionCatalog
         new("business", "業務管理", "company", null, null, []),
         new("clients", "客戶", "company", "business", "/clients", [("import", "匯入"), ("export", "匯出")]),
         new("products", "品項價目", "company", "business", "/products", [("import", "匯入")]),
-        new("projects", "專案", "company", "business", "/projects", [("assign_member", "指定成員"), ("close", "結案"), ("export", "匯出")]),
-        new("followups", "跟進紀錄", "company", "business", "/followups", []),
-        new("quotes", "報價單", "company", "business", "/quotes",
+
+        // 左側選單的「專案管理」：專案、跟進紀錄、報價單收在同一組；訂單、保固書、發票沒有獨立頁面，仍掛在業務管理底下。
+        new("project_management", "專案管理", "company", null, null, []),
+        new("projects", "專案", "company", "project_management", "/projects", [("assign_member", "指定成員"), ("close", "結案"), ("export", "匯出")]),
+        new("followups", "跟進紀錄", "company", "project_management", "/followups", []),
+        new("quotes", "報價單", "company", "project_management", "/quotes",
         [
             ("import_excel", "Excel 範本匯入"), ("import_legacy", "舊報價匯入"), ("import_ocr", "圖像識別匯入"),
             ("export_pdf", "PDF"), ("export_excel", "Excel 匯出"), ("approve", "核准"), ("view_cost", "檢視成本與毛利"),
@@ -64,7 +67,7 @@ public static class PermissionCatalog
     public static IEnumerable<PermissionDefinition> Grantable(string scope) =>
         Definitions.Where(value => value.Scope == scope && !IsGroup(value.Code));
 
-    public static bool IsGroup(string code) => code is "platform.system_manager" or "business" or "company.manager";
+    public static bool IsGroup(string code) => code is "platform.system_manager" or "business" or "project_management" or "company.manager";
 
     private static PermissionAllowance Full(string code) =>
         new(code, true, true, true, true, Definitions.Single(value => value.Code == code).SubFeatures.Select(value => value.Key).ToArray());

@@ -170,6 +170,16 @@
 
 訂單、保固、發票與附件（第四階段）：可見性跟著所屬專案。寫入用 `ProjectAccess.CanWriteChild(scope, code, action)`：該資源的權限（例如 `invoices:create`）**加上**專案寫入身分（負責人、manager／member，或靠部門／全公司範圍看得到），**不需要** `projects:update`。所以會計（全公司範圍、專案唯讀）可以登錄訂單與發票，但只被加為 viewer 的人不行。出貨單沒有自己的權限碼，讀寫都看 `orders`。附件：讀取需所屬資源的 read（出貨單附件看 `orders`），下載訂單／出貨／保固／發票附件另需該資源的 `download` 子功能，上傳與刪除需所屬資源的 update 與寫入身分。下載連結只有 5 分鐘有效且每次都重新檢查權限。
 
+左側選單的分組（`permissions` 表裡沒有路由的節點，不可授予，底下沒有任何可見項目時整組不顯示）：
+
+| 選單群組 | 代碼 | 底下的項目 |
+|---|---|---|
+| 業務管理 | `business` | 客戶、品項價目（訂單、保固書、發票沒有獨立頁面，只在權限樹裡掛在這組） |
+| 專案管理 | `project_management` | 專案、跟進紀錄、報價單 |
+| 公司設定 | `company.manager` | 部門、帳號與成員、角色權限、公司參數、稽核日誌 |
+
+新增或調整群組只需要改 `PermissionCatalog`，不需要 migration：Seeder 每次執行都會依目錄補上節點並更新 `ParentId`（API 啟動時 `BootstrapOnStart` 開啟即會執行，或手動執行 `--seed-only`）。群組不是權限，角色與個人權限都不會授予它。
+
 公司通訊錄 `GET /api/directory/users | departments` 任何公司成員可讀，只回傳姓名與部門，用於選負責人與成員；帳號、Email 等管理資料仍需 `company.users`。
 
 ## 5. 後台 UI

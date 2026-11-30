@@ -377,6 +377,22 @@ await step('關鍵字可比對客戶簡稱：專案列表與跟進總表', async
   assert.equal((await ok(call('GET', `/api/followups?keyword=${shortName}`, { token: admin }))).total, 6);
 });
 
+await step('左側選單：專案、跟進紀錄、報價單收在「專案管理」，「業務管理」只留客戶與品項價目', async () => {
+  const menu = (await ok(call('GET', '/api/auth/menu', { token: admin })));
+  const group = (code) => menu.find((node) => node.code === code);
+  assert.equal(group('project_management').name, '專案管理');
+  assert.deepEqual(group('project_management').children.map((node) => node.code), ['projects', 'followups', 'quotes']);
+  assert.deepEqual(group('business').children.map((node) => node.code), ['clients', 'products']);
+  const order = menu.map((node) => node.code);
+  assert.ok(order.indexOf('business') < order.indexOf('project_management') && order.indexOf('project_management') < order.indexOf('company.manager'), '群組順序：業務管理、專案管理、公司設定');
+  // 業務三項都有權限，各自分組後仍在專案管理底下。
+  const sales = await ok(call('GET', '/api/auth/menu', { token: salesA }));
+  assert.deepEqual(sales.find((node) => node.code === 'project_management').children.map((node) => node.code), ['projects', 'followups', 'quotes']);
+  // 會計沒有跟進紀錄權限：專案管理底下不會出現它。
+  const accountantMenu = await ok(call('GET', '/api/auth/menu', { token: accountant }));
+  assert.ok(!accountantMenu.find((node) => node.code === 'project_management')?.children.some((node) => node.code === 'followups'));
+});
+
 await step('稽核日誌：新增、修改、刪除、完成、重新開啟都查得到；風險快篩與近 7 日統計可用', async () => {
   const logs = await ok(call('GET', '/api/admin/audit-logs?entityType=project_followup&pageSize=100', { token: admin }));
   assert.ok(logs.items.length > 0 && logs.items.every((value) => value.entityType === 'project_followup'));
