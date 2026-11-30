@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * @component ProjectShipmentsTab
- * 專案的出貨單（可多筆）；每張出貨單掛在一張訂單下（同一張訂單可分批出貨），展開列可管理簽收單等附件。
+ * 專案的出貨單（可多筆）；每張出貨單掛在一張訂單下（同一張訂單可分批出貨）。簽收單等附件可在展開列或編輯視窗管理（可一次傳多個檔案），新增時先挑檔案、儲存後才上傳。
  *
  * 出貨金額由對訂單付款條件的分配決定：一張出貨單可分配多期、一期也可分給多張出貨單，
  * 但每期分配合計不可超過該期金額。表單即時顯示各期可分配餘額與超額提示（顯示用，後端為準）。
@@ -16,7 +16,19 @@ import type { RemoteOption } from '@/app/components/RemoteSelect.vue';
 import { dataColumns } from '@/shared/table/data-table';
 import AttachmentList from '@/app/components/AttachmentList.vue';
 import type { ProjectDetail } from '@/shared/services/business-service';
-import { deleteShipmentApi, getOrderApi, listOrdersApi, listShipmentsApi, saveShipmentApi, type Order, type Shipment } from '@/shared/services/document-service';
+import {
+  ACCEPTED_FILE_TYPES,
+  deleteShipmentApi,
+  formatFileSize,
+  getOrderApi,
+  listOrdersApi,
+  listShipmentsApi,
+  MAX_FILE_BYTES,
+  saveShipmentApi,
+  uploadAttachment,
+  type Order,
+  type Shipment,
+} from '@/shared/services/document-service';
 import { formatMoney } from '@/shared/types/business';
 
 const props = defineProps<{ project: ProjectDetail }>();
@@ -48,10 +60,19 @@ const saving = ref(false);
 const amounts = reactive<Record<string, number | null>>({});
 /** 編輯中的出貨單原本的分配（計算可分配餘額時要加回自己） */
 const ownAllocations = ref<Record<string, number>>({});
+/** 新增出貨單時先挑好的附件；出貨單還沒有識別碼，儲存成功後才依序上傳。 */
+const pendingFiles = ref<File[]>([]);
+
+function stageFile(file: File) {
+  if (file.size > MAX_FILE_BYTES) message.error(`${file.name} 超過 20 MB，已略過`);
+  else pendingFiles.value.push(file);
+  return false;
+}
 
 function open(row: Shipment | null) {
   Object.keys(form).forEach((key) => delete (form as Record<string, unknown>)[key]);
   Object.keys(amounts).forEach((key) => delete amounts[key]);
+  pendingFiles.value = [];
   Object.assign(form, row ? { ...row, date: dayjs(row.shipDate) } : { date: dayjs(), status: 'shipped' });
   const own: Record<string, number> = {};
   // 已取消的出貨單不佔用額度，自己的分配不用加回。
@@ -90,7 +111,7 @@ function fillRemaining(termId: string, available: number) {
 async function save() {
   saving.value = true;
   try {
-    await saveShipmentApi(props.project.id, {
+    const saved = await saveShipmentApi(props.project.id, {
       id: form.id,
       orderId: form.orderId,
       shipmentNo: form.shipmentNo,
@@ -102,7 +123,20 @@ async function save() {
       note: form.note ?? null,
       allocations: termRows.value.filter((term) => (term.input ?? 0) > 0).map((term) => ({ orderPaymentTermId: term.id, amount: term.input! })),
     });
-    message.success('出貨單已儲存');
+    // 出貨單已建立，附件上傳失敗不回滾：只列出失敗的檔案，之後可在編輯視窗補傳。
+    const failed: string[] = [];
+    if (!form.id) {
+      for (const file of pendingFiles.value) {
+        try {
+          await uploadAttachment('shipment', saved.id, file, '簽收單', () => {});
+        } catch (error) {
+          failed.push(`${file.name}（${(error as Error).message}）`);
+        }
+      }
+    }
+    if (failed.length) message.warning(`出貨單已儲存，但這些附件上傳失敗，請編輯出貨單補傳：${failed.join('、')}`, 8);
+    else message.success('出貨單已儲存');
+    pendingFiles.value = [];
     formOpen.value = false;
     await queryClient.invalidateQueries({ queryKey: ['shipments', props.project.id] });
     await queryClient.invalidateQueries({ queryKey: ['order'] });
@@ -234,6 +268,30 @@ const columns = [
         <a-col :span="24"><a-form-item label="送貨地址"><a-input v-model:value="form.deliveryAddress" /></a-form-item></a-col>
         <a-col :span="24"><a-form-item label="物流單號"><a-input v-model:value="form.trackingNo" placeholder="貨運或快遞追蹤號碼" /></a-form-item></a-col>
         <a-col :span="24"><a-form-item label="備註"><a-textarea v-model:value="form.note" :rows="2" /></a-form-item></a-col>
+        <a-col :span="24">
+          <a-form-item
+            label="附件（例如簽收單）"
+            :extra="form.id ? '附件的上傳與刪除會立即生效，不需要按儲存。' : '可一次選多個檔案；按儲存建立出貨單後才會上傳。'"
+          >
+            <AttachmentList
+              v-if="form.id"
+              owner-type="shipment"
+              :owner-id="form.id"
+              category="簽收單"
+              @changed="queryClient.invalidateQueries({ queryKey: ['shipments', project.id] })"
+            />
+            <template v-else>
+              <a-upload :before-upload="stageFile" :show-upload-list="false" :accept="ACCEPTED_FILE_TYPES" multiple>
+                <a-button>選擇檔案</a-button>
+              </a-upload>
+              <div v-for="(file, index) in pendingFiles" :key="`${file.name}-${index}`" class="staged">
+                <span>{{ file.name }}</span>
+                <span class="muted">{{ formatFileSize(file.size) }}</span>
+                <a @click="pendingFiles.splice(index, 1)">移除</a>
+              </div>
+            </template>
+          </a-form-item>
+        </a-col>
       </a-row>
     </a-form>
   </a-modal>
@@ -289,6 +347,13 @@ const columns = [
 .error {
   color: #cf1322;
   font-size: 12px;
+}
+.staged {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-top: 6px;
+  font-size: 13px;
 }
 .term-total {
   padding-top: 8px;

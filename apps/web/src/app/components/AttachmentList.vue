@@ -26,7 +26,10 @@ const emit = defineEmits<{ changed: [] }>();
 const items = ref<AttachmentRow[]>([]);
 const can = ref({ canUpload: false, canDownload: false, canDelete: false });
 const loading = ref(false);
-const uploading = ref<{ name: string; percent: number } | null>(null);
+const uploading = ref<{ name: string; percent: number; waiting: number } | null>(null);
+// 一次選多個檔案時依序上傳：同時送出會讓進度條互相覆蓋，也不容易判斷哪個檔案失敗。
+let pending = 0;
+let queue: Promise<void> = Promise.resolve();
 
 async function load() {
   loading.value = true;
@@ -43,32 +46,40 @@ async function load() {
 
 watch(() => props.ownerId, load, { immediate: true });
 
-async function beforeUpload(file: File) {
-  if (file.size > MAX_FILE_BYTES) {
-    message.error('檔案不可超過 20 MB');
-    return false;
-  }
-  uploading.value = { name: file.name, percent: 0 };
+async function send(file: File) {
+  uploading.value = { name: file.name, percent: 0, waiting: pending - 1 };
   try {
-    await uploadAttachment(props.ownerType, props.ownerId, file, props.category, (percent) => (uploading.value = { name: file.name, percent }));
+    await uploadAttachment(props.ownerType, props.ownerId, file, props.category, (percent) => {
+      if (uploading.value) uploading.value = { ...uploading.value, percent };
+    });
     message.success(`已上傳 ${file.name}`);
     await load();
     emit('changed');
   } catch (error) {
-    message.error((error as Error).message);
+    message.error(`${file.name}：${(error as Error).message}`);
   } finally {
-    uploading.value = null;
+    pending -= 1;
+    if (pending === 0) uploading.value = null;
   }
+}
+
+function beforeUpload(file: File) {
+  if (file.size > MAX_FILE_BYTES) {
+    message.error(`${file.name} 超過 20 MB，已略過`);
+    return false;
+  }
+  pending += 1;
+  queue = queue.then(() => send(file));
   return false;
 }
 
 const previewable = (row: AttachmentRow) => row.contentType === 'application/pdf' || /^image\/(png|jpeg|webp)$/.test(row.contentType);
 
 /** 先在點擊當下開新分頁（避免被瀏覽器當成彈出視窗擋掉），取得簽章連結後再導過去。 */
-async function open(row: AttachmentRow) {
+async function preview(row: AttachmentRow) {
   const tab = window.open('about:blank', '_blank');
   try {
-    const url = withBasePath((await getDownloadUrlApi(row.id, previewable(row))).url);
+    const url = withBasePath((await getDownloadUrlApi(row.id, true)).url);
     if (tab) tab.location.href = url;
     else window.location.assign(url);
   } catch (error) {
@@ -76,6 +87,18 @@ async function open(row: AttachmentRow) {
     message.error((error as Error).message);
   }
 }
+
+/** 強制下載：連結帶 Content-Disposition attachment，直接在目前頁面導向即可，不會離開頁面也不用另開分頁。 */
+async function download(row: AttachmentRow) {
+  try {
+    window.location.assign(withBasePath((await getDownloadUrlApi(row.id, false)).url));
+  } catch (error) {
+    message.error((error as Error).message);
+  }
+}
+
+/** 標題連結：能預覽的檔案開新分頁預覽，其他直接下載。 */
+const openTitle = (row: AttachmentRow) => (previewable(row) ? preview(row) : download(row));
 
 async function remove(row: AttachmentRow) {
   try {
@@ -95,7 +118,7 @@ async function remove(row: AttachmentRow) {
         <a-list-item>
           <a-list-item-meta>
             <template #title>
-              <a v-if="can.canDownload" @click="open(item)">{{ item.fileName }}</a>
+              <a v-if="can.canDownload" @click="openTitle(item)">{{ item.fileName }}</a>
               <span v-else>{{ item.fileName }}</span>
             </template>
             <template #description>
@@ -104,7 +127,8 @@ async function remove(row: AttachmentRow) {
             </template>
           </a-list-item-meta>
           <template #actions>
-            <a-button v-if="can.canDownload" type="link" size="small" @click="open(item)">{{ previewable(item) ? '預覽' : '下載' }}</a-button>
+            <a-button v-if="can.canDownload && previewable(item)" type="link" size="small" @click="preview(item)">預覽</a-button>
+            <a-button v-if="can.canDownload" type="link" size="small" @click="download(item)">下載</a-button>
             <a-popconfirm v-if="can.canDelete" title="刪除這個附件？" @confirm="remove(item)">
               <a-button type="link" size="small" danger>刪除</a-button>
             </a-popconfirm>
@@ -116,8 +140,11 @@ async function remove(row: AttachmentRow) {
       <a-upload :before-upload="beforeUpload" :show-upload-list="false" :accept="ACCEPTED_FILE_TYPES" :disabled="!!uploading" multiple>
         <a-button :loading="!!uploading">上傳附件</a-button>
       </a-upload>
-      <span class="hint">PDF、圖片、Excel、Word，單檔 20 MB 以內</span>
-      <a-progress v-if="uploading" :percent="uploading.percent" size="small" :status="uploading.percent < 100 ? 'active' : 'normal'" class="progress" />
+      <span class="hint">可一次選多個檔案；PDF、圖片、Excel、Word，單檔 20 MB 以內</span>
+      <template v-if="uploading">
+        <span class="hint">{{ uploading.name }}<template v-if="uploading.waiting > 0">（還有 {{ uploading.waiting }} 個等待上傳）</template></span>
+        <a-progress :percent="uploading.percent" size="small" :status="uploading.percent < 100 ? 'active' : 'normal'" class="progress" />
+      </template>
     </div>
   </div>
 </template>
