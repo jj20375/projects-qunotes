@@ -4,16 +4,21 @@ using QuotePlatform.Api.Modules.Common;
 namespace QuotePlatform.Api.Modules.ProjectDocuments;
 
 /// <summary>
-/// 專案訂單建立與修改之資料輸入契約。
+/// 從定案報價產生訂單之輸入契約；其餘內容（客戶、明細、金額、付款條件）一律由報價複製。
 /// </summary>
-/// <param name="QuoteId">關聯之報價單識別碼。</param>
-/// <param name="OrderNo">訂單編號（若未填則由系統依規則自動取號）。</param>
-/// <param name="OrderDate">訂單成立日期。</param>
-/// <param name="Amount">未稅金額。</param>
-/// <param name="TaxAmount">稅額。</param>
-/// <param name="Status">訂單狀態（received 已接單、in_progress 處理中、delivered 已出清、cancelled 已取消）。</param>
+/// <param name="OrderDate">訂單日期。</param>
+/// <param name="CustomerPoNo">客戶採購單（PO）號碼，選填。</param>
 /// <param name="Note">內部備註說明。</param>
-public sealed record OrderInput(Guid? QuoteId, string? OrderNo, DateOnly? OrderDate, decimal? Amount, decimal? TaxAmount, string? Status, string? Note);
+public sealed record CreateOrderInput(DateOnly? OrderDate, string? CustomerPoNo, string? Note);
+
+/// <summary>
+/// 訂單表頭修改之輸入契約；明細與付款條件鎖定，不能從這裡修改。
+/// </summary>
+/// <param name="OrderDate">訂單日期。</param>
+/// <param name="CustomerPoNo">客戶採購單（PO）號碼，選填。</param>
+/// <param name="Status">訂單狀態（received 已接單、in_progress 處理中、delivered 已交貨、cancelled 已取消）。</param>
+/// <param name="Note">內部備註說明。</param>
+public sealed record OrderInput(DateOnly? OrderDate, string? CustomerPoNo, string? Status, string? Note);
 
 /// <summary>
 /// 專案出貨單建立與修改之資料輸入契約。
@@ -82,9 +87,10 @@ public sealed record VoidInput(string? Reason);
 /// 包含訂單、出貨單、保固書與發票。單據可見性嚴格繼承所屬專案之資料範圍。
 /// </summary>
 /// <param name="service">專案單據整合業務服務實體。</param>
+/// <param name="orders">訂單業務服務實體（由定案報價產生）。</param>
 /// <param name="shipments">出貨單專屬業務服務實體。</param>
 [Route("api")]
-public sealed class ProjectDocumentsController(ProjectDocumentService service, ShipmentService shipments) : ScopedControllerBase
+public sealed class ProjectDocumentsController(ProjectDocumentService service, OrderService orders, ShipmentService shipments) : ScopedControllerBase
 {
     // ---------- 訂單 ----------
 
@@ -98,49 +104,49 @@ public sealed class ProjectDocumentsController(ProjectDocumentService service, S
     /// <returns>傳回分頁訂單列表與有效合計金額。</returns>
     [HttpGet("projects/{projectId:guid}/orders")]
     public async Task<ActionResult> ListOrders(Guid projectId, [FromQuery] bool? activeOnly, [FromQuery] ListQuery query, CancellationToken cancellationToken) =>
-        TryCompany("orders", "read", out var scope) ? ToResult(await service.ListOrdersAsync(scope, projectId, activeOnly ?? false, query, cancellationToken)) : Forbidden();
+        TryCompany("orders", "read", out var scope) ? ToResult(await orders.ListAsync(scope, projectId, activeOnly ?? false, query, cancellationToken)) : Forbidden();
 
     /// <summary>
-    /// 取得單筆訂單之完整詳細資訊。
+    /// 取得單筆訂單之完整內容：報價快照、明細、付款條件（含已分配與餘額）與底下單據統計。
     /// </summary>
     /// <param name="orderId">訂單唯一識別碼。</param>
     /// <param name="cancellationToken">非同步取消權杖。</param>
     /// <returns>傳回訂單詳細物件。</returns>
     [HttpGet("orders/{orderId:guid}")]
     public async Task<ActionResult> GetOrder(Guid orderId, CancellationToken cancellationToken) =>
-        TryCompany("orders", "read", out var scope) ? ToResult(await service.GetOrderAsync(scope, orderId, cancellationToken)) : Forbidden();
+        TryCompany("orders", "read", out var scope) ? ToResult(await orders.GetAsync(scope, orderId, cancellationToken)) : Forbidden();
 
     /// <summary>
-    /// 於指定專案建立新訂單。
+    /// 從定案報價產生訂單：完整複製報價的客戶資料、明細、金額與付款條件；一份報價同時只能有一張有效訂單。
     /// </summary>
-    /// <param name="projectId">專案唯一識別碼。</param>
-    /// <param name="input">訂單輸入資料。</param>
+    /// <param name="quoteId">來源報價唯一識別碼（須為客戶已接受）。</param>
+    /// <param name="input">訂單日期、客戶 PO 號與備註。</param>
     /// <param name="cancellationToken">非同步取消權杖。</param>
-    /// <returns>傳回新建立訂單之結果物件。</returns>
-    [HttpPost("projects/{projectId:guid}/orders")]
-    public async Task<ActionResult> CreateOrder(Guid projectId, OrderInput input, CancellationToken cancellationToken) =>
-        TryCompany("orders", "create", out var scope) ? ToResult(await service.SaveOrderAsync(scope, projectId, null, input, cancellationToken)) : Forbidden();
+    /// <returns>傳回新訂單的識別碼與系統編號；已有有效訂單時回 409。</returns>
+    [HttpPost("quotes/{quoteId:guid}/order")]
+    public async Task<ActionResult> CreateOrderFromQuote(Guid quoteId, CreateOrderInput input, CancellationToken cancellationToken) =>
+        TryCompany("orders", "create", out var scope) ? ToResult(await orders.CreateFromQuoteAsync(scope, quoteId, input, cancellationToken)) : Forbidden();
 
     /// <summary>
-    /// 更新既有訂單資料。
+    /// 修改訂單表頭（訂單日期、客戶 PO 號、狀態、備註）；明細與付款條件鎖定。
     /// </summary>
     /// <param name="orderId">訂單唯一識別碼。</param>
-    /// <param name="input">訂單更新內容。</param>
+    /// <param name="input">訂單表頭更新內容。</param>
     /// <param name="cancellationToken">非同步取消權杖。</param>
     /// <returns>傳回更新結果。</returns>
     [HttpPut("orders/{orderId:guid}")]
     public async Task<ActionResult> UpdateOrder(Guid orderId, OrderInput input, CancellationToken cancellationToken) =>
-        TryCompany("orders", "update", out var scope) ? ToResult(await service.SaveOrderAsync(scope, null, orderId, input, cancellationToken)) : Forbidden();
+        TryCompany("orders", "update", out var scope) ? ToResult(await orders.UpdateAsync(scope, orderId, input, cancellationToken)) : Forbidden();
 
     /// <summary>
-    /// 刪除指定訂單（若已有關聯之出貨、保固或發票則拒絕刪除）。
+    /// 刪除指定訂單（底下還有出貨單或開立中的發票時拒絕）；刪除後這份報價可重新產生訂單。
     /// </summary>
     /// <param name="orderId">訂單唯一識別碼。</param>
     /// <param name="cancellationToken">非同步取消權杖。</param>
     /// <returns>傳回刪除結果。</returns>
     [HttpDelete("orders/{orderId:guid}")]
     public async Task<ActionResult> DeleteOrder(Guid orderId, CancellationToken cancellationToken) =>
-        TryCompany("orders", "delete", out var scope) ? ToResult(await service.DeleteOrderAsync(scope, orderId, cancellationToken)) : Forbidden();
+        TryCompany("orders", "delete", out var scope) ? ToResult(await orders.DeleteAsync(scope, orderId, cancellationToken)) : Forbidden();
 
     // ---------- 出貨（權限沿用訂單） ----------
 

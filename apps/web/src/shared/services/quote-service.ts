@@ -150,6 +150,8 @@ export interface QuoteDetail extends Required<Omit<QuoteHeader, 'clientId'>> {
   canSeeCost: boolean;
   actions: QuoteAction[];
   revisions: { id: string; revisionNo: number; status: string; total: number; isLatest: boolean }[];
+  /** 這份報價目前的有效訂單；沒有或沒有訂單讀取權時為 null */
+  order: { id: string; orderNo: string } | null;
   items: QuoteItem[];
   /** 付款條件分期（各期金額加總須等於 paymentBase） */
   paymentSchedule: QuotePaymentTerm[];
@@ -193,6 +195,8 @@ export interface QuoteSearchQuery {
   latestOnly?: boolean;
   page?: number;
   pageSize?: number;
+  /** 只列出還沒有有效訂單的報價（產生訂單時挑選定案報價用） */
+  withoutOrder?: boolean;
 }
 
 /**

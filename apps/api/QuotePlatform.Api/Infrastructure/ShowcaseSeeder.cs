@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using QuotePlatform.Api.Modules.ProjectDocuments;
 using QuotePlatform.Api.Modules.Quotes;
 
 namespace QuotePlatform.Api.Infrastructure;
@@ -244,7 +245,7 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
                 project.ContractTotal = quote.Total;
                 project.WonAt = quote.AcceptedAt;
                 ChangeStatus(project, ProjectStatuses.Won, $"客戶接受報價 {quote.QuoteNo}-R{quote.RevisionNo}", quote.AcceptedAt!.Value, owner);
-                AddFulfilment(deal, project, client, quote, owner);
+                await AddFulfilmentAsync(deal, project, client, quote, owner, cancellationToken);
             }
             else if (quote.Status == QuoteStatuses.Rejected)
             {
@@ -261,29 +262,22 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
     }
 
     /// <summary>訂單、出貨、發票、保固與後續的專案狀態（執行中、已完工、已結案）。</summary>
-    private void AddFulfilment(Deal deal, Project project, Client client, Quote quote, Guid owner)
+    private async Task AddFulfilmentAsync(Deal deal, Project project, Client client, Quote quote, Guid owner, CancellationToken cancellationToken)
     {
         var acceptedOn = DateOnly.FromDateTime(quote.AcceptedAt!.Value.ToOffset(BusinessTime.Offset).DateTime);
         var orderDate = Clip(acceptedOn.AddDays(deal.OrderAfterDays));
-        var order = new ProjectOrder
+        // 與正式流程相同：訂單由定案報價複製產生，編號走取號服務（以訂單月份分期，之後從畫面建立的訂單不會撞號）。
+        var orderNo = await numbers.NextAsync(companyId, "order", $"O{orderDate:yyyyMM}-", orderDate.ToString("yyyyMM"), OrderRules.NumberDigits, cancellationToken);
+        var order = OrderRules.FromQuote(quote, orderNo, orderDate, owner);
+        order.CustomerPoNo = $"PO-{client.Code}-{orderDate:yyMMdd}";
+        order.Status = deal.Status switch
         {
-            ProjectId = project.Id,
-            QuoteId = quote.Id,
-            OrderNo = $"PO-{client.Code}-{orderDate:yyMMdd}",
-            OrderDate = orderDate,
-            Amount = quote.NetAmount,
-            TaxAmount = quote.TaxAmount,
-            Total = quote.Total,
-            Status = deal.Status switch
-            {
-                ProjectStatuses.Won => "received",
-                ProjectStatuses.InProgress => "in_progress",
-                _ => "delivered",
-            },
-            Note = deal.OrderNote,
-            CreatedBy = owner,
-            CreatedAt = At(orderDate, 16),
+            ProjectStatuses.Won => "received",
+            ProjectStatuses.InProgress => "in_progress",
+            _ => "delivered",
         };
+        order.Note = deal.OrderNote;
+        order.CreatedAt = At(orderDate, 16);
         db.ProjectOrders.Add(order);
         project.StartDate = orderDate;
         project.EndDate = orderDate.AddDays(deal.DurationDays);

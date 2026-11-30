@@ -46,6 +46,8 @@ public sealed class QuoteDbContext(DbContextOptions<QuoteDbContext> options, Com
     public DbSet<ProjectOrder> ProjectOrders => Set<ProjectOrder>();
     public DbSet<ProjectShipment> ProjectShipments => Set<ProjectShipment>();
     public DbSet<ProjectWarranty> ProjectWarranties => Set<ProjectWarranty>();
+    public DbSet<OrderItem> OrderItems => Set<OrderItem>();
+    public DbSet<OrderPaymentTerm> OrderPaymentTerms => Set<OrderPaymentTerm>();
     public DbSet<ProjectInvoice> ProjectInvoices => Set<ProjectInvoice>();
     public DbSet<ProjectFollowUp> ProjectFollowUps => Set<ProjectFollowUp>();
     public DbSet<Notification> Notifications => Set<Notification>();
@@ -268,18 +270,83 @@ public sealed class QuoteDbContext(DbContextOptions<QuoteDbContext> options, Com
 
         modelBuilder.Entity<ProjectOrder>(entity =>
         {
-            entity.ToTable("project_orders");
+            entity.ToTable("project_orders", table => table.HasComment("客戶訂單；由定案報價產生並完整複製報價快照，明細與付款條件鎖定"));
             entity.HasKey(value => value.Id);
-            entity.Property(value => value.OrderNo).HasMaxLength(100).IsRequired();
-            entity.Property(value => value.Amount).HasPrecision(18, 2);
-            entity.Property(value => value.TaxAmount).HasPrecision(18, 2);
-            entity.Property(value => value.Total).HasPrecision(18, 2);
-            entity.Property(value => value.Status).HasMaxLength(20).IsRequired();
-            entity.Property(value => value.Note).HasColumnType("text");
+            entity.Property(value => value.OrderNo).HasMaxLength(100).IsRequired().HasComment("訂單編號；系統取號 O{年月}-{4 碼}");
+            entity.Property(value => value.CustomerPoNo).HasMaxLength(100).HasComment("客戶採購單（PO）號碼，選填");
+            entity.Property(value => value.ActiveQuoteId).HasComment("未取消時等於 QuoteId、取消時為 NULL；唯一索引確保一份報價同時只有一張有效訂單");
+            entity.Property(value => value.QuoteNo).HasMaxLength(50).IsRequired().HasDefaultValue(string.Empty).HasComment("來源報價單號（快照）");
+            entity.Property(value => value.QuoteRevisionNo).HasComment("來源報價版次（快照）");
+            entity.Property(value => value.OrderDate).HasComment("訂單日期");
+            entity.Property(value => value.Title).HasMaxLength(200).HasComment("案名（報價快照）");
+            entity.Property(value => value.ClientName).HasMaxLength(200).IsRequired().HasDefaultValue(string.Empty).HasComment("客戶名稱（報價快照）");
+            entity.Property(value => value.ClientTaxId).HasMaxLength(20).HasComment("客戶統一編號（報價快照）");
+            entity.Property(value => value.ClientAddress).HasMaxLength(500).HasComment("客戶地址（報價快照）");
+            entity.Property(value => value.ContactName).HasMaxLength(100).HasComment("聯絡人（報價快照）");
+            entity.Property(value => value.ContactPhone).HasMaxLength(50).HasComment("聯絡電話（報價快照）");
+            entity.Property(value => value.ContactEmail).HasMaxLength(200).HasComment("聯絡 Email（報價快照）");
+            entity.Property(value => value.Currency).HasMaxLength(3).IsFixedLength().IsRequired().HasDefaultValue("TWD").HasComment("幣別（報價快照）");
+            entity.Property(value => value.TaxType).HasMaxLength(10).IsRequired().HasDefaultValue(QuoteTaxTypes.Taxable).HasComment("稅別 taxable / zero / exempt（報價快照）");
+            entity.Property(value => value.TaxIncluded).HasComment("單價是否含稅（報價快照）；決定付款條件金額基準");
+            entity.Property(value => value.TaxRate).HasPrecision(5, 2).HasComment("營業稅率百分比（報價快照）");
+            entity.Property(value => value.Subtotal).HasPrecision(18, 2).HasComment("明細小計（報價快照）");
+            entity.Property(value => value.DiscountType).HasMaxLength(10).IsRequired().HasDefaultValue(QuoteDiscountTypes.None).HasComment("整單折扣方式 none / percent / amount（報價快照）");
+            entity.Property(value => value.DiscountValue).HasPrecision(18, 4).HasComment("整單折扣數值（報價快照）");
+            entity.Property(value => value.DiscountAmount).HasPrecision(18, 2).HasComment("整單折扣金額（報價快照）");
+            entity.Property(value => value.Amount).HasPrecision(18, 2).HasComment("未稅訂單總額");
+            entity.Property(value => value.TaxAmount).HasPrecision(18, 2).HasComment("營業稅總額");
+            entity.Property(value => value.Total).HasPrecision(18, 2).HasComment("含稅訂單總額");
+            entity.Property(value => value.PaymentBase).HasPrecision(18, 2).HasComment("付款條件各期金額加總的基準（含稅報價為含稅總額，否則為未稅總額）");
+            entity.Property(value => value.Terms).HasColumnType("text").HasComment("備註條款（報價快照，一條一行）");
+            entity.Property(value => value.Status).HasMaxLength(20).IsRequired().HasComment("訂單狀態 received / in_progress / delivered / cancelled");
+            entity.Property(value => value.Note).HasColumnType("text").HasComment("備註");
             entity.HasIndex(value => new { value.CompanyId, value.ProjectId });
             entity.HasIndex(value => new { value.CompanyId, value.OrderDate });
+            entity.HasIndex(value => new { value.CompanyId, value.ActiveQuoteId }).IsUnique();
             entity.HasOne<Project>().WithMany().HasForeignKey(value => value.ProjectId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<Quote>().WithMany().HasForeignKey(value => value.QuoteId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<OrderItem>(entity =>
+        {
+            entity.ToTable("order_items", table => table.HasComment("訂單明細；自報價明細複製，建立後鎖定"));
+            entity.HasKey(value => value.Id);
+            entity.Property(value => value.Id).HasComment("明細識別碼");
+            entity.Property(value => value.CompanyId).HasComment("所屬公司識別碼");
+            entity.Property(value => value.OrderId).HasComment("所屬訂單識別碼");
+            entity.Property(value => value.SortOrder).HasComment("排列順序");
+            entity.Property(value => value.LineType).HasMaxLength(10).IsRequired().HasComment("明細列類型 item / section / note");
+            entity.Property(value => value.ProductId).HasComment("關聯品項主檔識別碼");
+            entity.Property(value => value.ItemCode).HasMaxLength(50).HasComment("品號");
+            entity.Property(value => value.Name).HasMaxLength(500).IsRequired().HasComment("品名或分組標題");
+            entity.Property(value => value.Spec).HasColumnType("text").HasComment("規格");
+            entity.Property(value => value.Unit).HasMaxLength(20).HasComment("單位");
+            entity.Property(value => value.Quantity).HasPrecision(18, 4).HasComment("數量");
+            entity.Property(value => value.UnitPrice).HasPrecision(18, 4).HasComment("單價");
+            entity.Property(value => value.DiscountRate).HasPrecision(5, 2).HasComment("單列折扣百分比");
+            entity.Property(value => value.Amount).HasPrecision(18, 2).HasComment("單列金額");
+            entity.Property(value => value.UnitCost).HasPrecision(18, 4).HasComment("單位成本（需 view_cost 才看得到）");
+            entity.Property(value => value.Remark).HasMaxLength(500).HasComment("單列備註");
+            entity.HasIndex(value => new { value.CompanyId, value.OrderId, value.SortOrder });
+            entity.HasOne<ProjectOrder>().WithMany(value => value.Items).HasForeignKey(value => value.OrderId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<Product>().WithMany().HasForeignKey(value => value.ProductId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<OrderPaymentTerm>(entity =>
+        {
+            entity.ToTable("order_payment_terms", table => table.HasComment("訂單付款條件分期；自報價分期複製並鎖定"));
+            entity.HasKey(value => value.Id);
+            entity.Property(value => value.Id).HasComment("分期識別碼");
+            entity.Property(value => value.CompanyId).HasComment("所屬公司識別碼");
+            entity.Property(value => value.OrderId).HasComment("所屬訂單識別碼");
+            entity.Property(value => value.SortOrder).HasComment("排列順序");
+            entity.Property(value => value.Description).HasMaxLength(200).IsRequired().HasComment("款項說明（如訂金、第一批到貨、驗收後）");
+            entity.Property(value => value.InputMode).HasMaxLength(10).IsRequired().HasComment("輸入方式：percent 比例、amount 金額");
+            entity.Property(value => value.Percent).HasPrecision(7, 4).HasComment("比例（百分比）；僅比例輸入時有值");
+            entity.Property(value => value.Amount).HasPrecision(18, 2).HasComment("該期金額");
+            entity.Property(value => value.DeliveryTerms).HasMaxLength(500).HasComment("該期對應的交貨條件");
+            entity.HasIndex(value => new { value.CompanyId, value.OrderId, value.SortOrder });
+            entity.HasOne<ProjectOrder>().WithMany(value => value.PaymentSchedule).HasForeignKey(value => value.OrderId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<ProjectShipment>(entity =>

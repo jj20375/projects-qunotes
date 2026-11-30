@@ -114,6 +114,7 @@ public sealed record QuoteReasonRequest(string? Reason);
 /// <param name="Page">頁碼（由 1 起算）。</param>
 /// <param name="PageSize">每頁筆數。</param>
 /// <param name="Sort">排序欄位名稱（如 quoteNo 依單號版次、預設依報價日期）。</param>
+/// <param name="WithoutOrder">為 true 時只列出還沒有有效訂單的報價（產生訂單時挑選定案報價用）。</param>
 public sealed record QuoteSearchQuery(
     string? Keyword,
     string[]? Status,
@@ -126,4 +127,5 @@ public sealed record QuoteSearchQuery(
     bool? LatestOnly,
     int? Page,
     int? PageSize,
-    string? Sort = null);
+    string? Sort = null,
+    bool? WithoutOrder = null);

@@ -74,7 +74,10 @@ public sealed class Attachment : ICompanyOwned
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
-/// <summary>客戶訂單（PO）；一個專案可多筆。</summary>
+/// <summary>
+/// 客戶訂單：一律由定案報價產生，完整複製報價的客戶資料、明細、金額與付款條件（一份報價同時只能有一張有效訂單）。
+/// 建立後明細與付款條件鎖定，只能改訂單日期、客戶 PO 號、狀態與備註；內容要變更就取消訂單、從報價重新產生。
+/// </summary>
 public sealed class ProjectOrder : ICompanyOwned, ISoftDelete
 {
     /// <summary>訂單唯一識別碼。</summary>
@@ -86,16 +89,73 @@ public sealed class ProjectOrder : ICompanyOwned, ISoftDelete
     /// <summary>所屬專案識別碼。</summary>
     public Guid ProjectId { get; set; }
 
-    /// <summary>關聯來源報價單識別碼（若由特定報價單轉入）。</summary>
+    /// <summary>來源定案報價識別碼。</summary>
     public Guid? QuoteId { get; set; }
 
-    /// <summary>訂單編號（客戶採購單號或內部訂單號）。</summary>
+    /// <summary>未取消時等於 <see cref="QuoteId"/>、取消時為 null；唯一索引藉此擋住同一份報價同時有兩張有效訂單。</summary>
+    public Guid? ActiveQuoteId { get; set; }
+
+    /// <summary>訂單編號；由系統取號（O{年月}-{4 碼}）。</summary>
     public string OrderNo { get; set; } = string.Empty;
 
-    /// <summary>訂單下單日期。</summary>
+    /// <summary>客戶採購單（PO）號碼，選填。</summary>
+    public string? CustomerPoNo { get; set; }
+
+    /// <summary>來源報價單號（快照，顯示用）。</summary>
+    public string QuoteNo { get; set; } = string.Empty;
+
+    /// <summary>來源報價版次（快照，顯示用）。</summary>
+    public int QuoteRevisionNo { get; set; }
+
+    /// <summary>訂單日期（取代報價的報價日期與有效期限）。</summary>
     public DateOnly OrderDate { get; set; }
 
-    /// <summary>未稅訂單總額。</summary>
+    /// <summary>案名（報價快照）。</summary>
+    public string? Title { get; set; }
+
+    /// <summary>客戶名稱（報價快照）。</summary>
+    public string ClientName { get; set; } = string.Empty;
+
+    /// <summary>客戶統一編號（報價快照）。</summary>
+    public string? ClientTaxId { get; set; }
+
+    /// <summary>客戶地址（報價快照）。</summary>
+    public string? ClientAddress { get; set; }
+
+    /// <summary>聯絡人（報價快照）。</summary>
+    public string? ContactName { get; set; }
+
+    /// <summary>聯絡電話（報價快照）。</summary>
+    public string? ContactPhone { get; set; }
+
+    /// <summary>聯絡 Email（報價快照）。</summary>
+    public string? ContactEmail { get; set; }
+
+    /// <summary>幣別（報價快照）。</summary>
+    public string Currency { get; set; } = "TWD";
+
+    /// <summary>稅別（參考 <see cref="QuoteTaxTypes"/>，報價快照）。</summary>
+    public string TaxType { get; set; } = QuoteTaxTypes.Taxable;
+
+    /// <summary>單價是否含稅（報價快照）；決定付款條件金額的基準。</summary>
+    public bool TaxIncluded { get; set; }
+
+    /// <summary>營業稅率百分比（報價快照）。</summary>
+    public decimal TaxRate { get; set; }
+
+    /// <summary>明細小計（報價快照）。</summary>
+    public decimal Subtotal { get; set; }
+
+    /// <summary>整單折扣方式（報價快照）。</summary>
+    public string DiscountType { get; set; } = QuoteDiscountTypes.None;
+
+    /// <summary>整單折扣數值（報價快照）。</summary>
+    public decimal DiscountValue { get; set; }
+
+    /// <summary>整單折扣金額（報價快照）。</summary>
+    public decimal DiscountAmount { get; set; }
+
+    /// <summary>未稅訂單總額（報價的未稅金額）。</summary>
     public decimal Amount { get; set; }
 
     /// <summary>營業稅總額。</summary>
@@ -103,6 +163,12 @@ public sealed class ProjectOrder : ICompanyOwned, ISoftDelete
 
     /// <summary>含稅訂單總額。</summary>
     public decimal Total { get; set; }
+
+    /// <summary>付款條件各期金額加總的基準（含稅報價為含稅總額，否則為未稅總額）。</summary>
+    public decimal PaymentBase { get; set; }
+
+    /// <summary>備註條款（報價快照，一條一行）。</summary>
+    public string? Terms { get; set; }
 
     /// <summary>訂單處理狀態：received（已接單）／in_progress（處理中）／delivered（已交貨）／cancelled（已取消）。</summary>
     public string Status { get; set; } = "received";
@@ -127,6 +193,95 @@ public sealed class ProjectOrder : ICompanyOwned, ISoftDelete
 
     /// <summary>軟刪除時間戳記（UTC）。</summary>
     public DateTimeOffset? DeletedAt { get; set; }
+
+    /// <summary>訂單明細（自報價複製，鎖定）。</summary>
+    public List<OrderItem> Items { get; set; } = [];
+
+    /// <summary>付款條件分期（自報價複製，鎖定）。</summary>
+    public List<OrderPaymentTerm> PaymentSchedule { get; set; } = [];
+}
+
+/// <summary>訂單明細（自報價明細複製，建立後鎖定）。</summary>
+public sealed class OrderItem : ICompanyOwned
+{
+    /// <summary>明細識別碼。</summary>
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    /// <summary>所屬公司識別碼。</summary>
+    public Guid CompanyId { get; set; }
+
+    /// <summary>所屬訂單識別碼。</summary>
+    public Guid OrderId { get; set; }
+
+    /// <summary>排列順序。</summary>
+    public int SortOrder { get; set; }
+
+    /// <summary>明細列類型（參考 <see cref="QuoteLineTypes"/>）。</summary>
+    public string LineType { get; set; } = QuoteLineTypes.Item;
+
+    /// <summary>關聯品項主檔識別碼。</summary>
+    public Guid? ProductId { get; set; }
+
+    /// <summary>品號。</summary>
+    public string? ItemCode { get; set; }
+
+    /// <summary>品名或分組標題。</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>規格。</summary>
+    public string? Spec { get; set; }
+
+    /// <summary>單位。</summary>
+    public string? Unit { get; set; }
+
+    /// <summary>數量。</summary>
+    public decimal Quantity { get; set; }
+
+    /// <summary>單價。</summary>
+    public decimal UnitPrice { get; set; }
+
+    /// <summary>單列折扣百分比。</summary>
+    public decimal DiscountRate { get; set; }
+
+    /// <summary>單列金額。</summary>
+    public decimal Amount { get; set; }
+
+    /// <summary>單位成本（需 view_cost 才看得到）。</summary>
+    public decimal? UnitCost { get; set; }
+
+    /// <summary>單列備註。</summary>
+    public string? Remark { get; set; }
+}
+
+/// <summary>訂單付款條件的一期（自報價分期複製，建立後鎖定）。</summary>
+public sealed class OrderPaymentTerm : ICompanyOwned
+{
+    /// <summary>分期識別碼。</summary>
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    /// <summary>所屬公司識別碼。</summary>
+    public Guid CompanyId { get; set; }
+
+    /// <summary>所屬訂單識別碼。</summary>
+    public Guid OrderId { get; set; }
+
+    /// <summary>排列順序。</summary>
+    public int SortOrder { get; set; }
+
+    /// <summary>款項說明（如訂金、第一批到貨、驗收後）。</summary>
+    public string Description { get; set; } = string.Empty;
+
+    /// <summary>輸入方式（參考 <see cref="QuotePaymentInputModes"/>）。</summary>
+    public string InputMode { get; set; } = QuotePaymentInputModes.Percent;
+
+    /// <summary>比例（百分比）；僅比例輸入時有值。</summary>
+    public decimal? Percent { get; set; }
+
+    /// <summary>該期金額。</summary>
+    public decimal Amount { get; set; }
+
+    /// <summary>該期對應的交貨條件。</summary>
+    public string? DeliveryTerms { get; set; }
 }
 
 /// <summary>出貨單；掛在訂單下（一張訂單可分批出貨），記錄表頭與簽收單等附件。</summary>

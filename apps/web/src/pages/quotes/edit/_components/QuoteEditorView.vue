@@ -33,6 +33,8 @@ import QuoteShareModal from './QuoteShareModal.vue';
 import AttachmentList from '@/app/components/AttachmentList.vue';
 import TermsEditor from '@/app/components/TermsEditor.vue';
 import PaymentScheduleEditor from '@/app/components/PaymentScheduleEditor.vue';
+import CreateOrderModal from '@/app/components/CreateOrderModal.vue';
+import OrderPreviewDrawer from '@/app/components/OrderPreviewDrawer.vue';
 import { withBasePath } from '@/shared/utils/base-path';
 
 const params = new URLSearchParams(window.location.search);
@@ -65,6 +67,14 @@ const totals = computed(() =>
 const paymentBase = computed(() => (header.taxIncluded ? totals.value.total : totals.value.netAmount));
 
 const fitOpen = ref(false);
+// 定案報價產生訂單（一份報價同時只能有一張有效訂單）；已有訂單時改為查看。
+const createOrderOpen = ref(false);
+const viewOrderId = ref<string | null>(null);
+async function onOrderCreated(order: { id: string }) {
+  createOrderOpen.value = false;
+  fillFrom(await getQuoteApi(quoteId.value!));
+  viewOrderId.value = order.id;
+}
 const shareOpen = ref(false);
 const canShowShareLinks = computed(() => !!quote.value && !['draft', 'pending_approval'].includes(quote.value.status));
 const fitHeader = computed<QuoteHeader>(() => ({
@@ -286,6 +296,8 @@ const primaryActions = computed(() => (quote.value?.actions ?? []).filter((actio
             <a-button v-for="action in primaryActions" :key="action" :type="action === 'submit' || action === 'approve' || action === 'accept' ? 'primary' : 'default'" :danger="action === 'reject' || action === 'return'" @click="run(action)">
               {{ actionLabels[action] }}
             </a-button>
+            <a-button v-if="quote.order" @click="viewOrderId = quote.order.id">查看訂單 {{ quote.order.orderNo }}</a-button>
+            <a-button v-else-if="quote.status === 'accepted' && can('orders', 'create')" type="primary" @click="createOrderOpen = true">產生訂單</a-button>
             <a-button v-if="canShowShareLinks" @click="shareOpen = true">客戶簽回連結</a-button>
             <a-button v-if="canOption('quotes', 'export_pdf')" @click="download('pdf')">下載 PDF</a-button>
             <a-button v-if="canOption('quotes', 'export_excel')" @click="download('excel')">下載 Excel</a-button>
@@ -415,6 +427,15 @@ const primaryActions = computed(() => (quote.value?.actions ?? []).filter((actio
   </a-space>
 
   <QuoteFitTotalModal :open="fitOpen" :items="items" :header="fitHeader" :show-cost="showCost" @close="fitOpen = false" @apply="applyFit" />
+  <CreateOrderModal
+    v-if="quote"
+    :open="createOrderOpen"
+    :quote-id="quote.id"
+    :quote-label="`${quoteNumber(quote)} ${quote.title ?? ''}`"
+    @close="createOrderOpen = false"
+    @created="onOrderCreated"
+  />
+  <OrderPreviewDrawer :open="!!viewOrderId" :order-id="viewOrderId" :current-project-id="quote?.project.id" @close="viewOrderId = null" />
   <QuoteShareModal
     v-if="quote"
     :open="shareOpen"

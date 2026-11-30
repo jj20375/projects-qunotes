@@ -36,6 +36,7 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
         if (statuses.Count > 0) quotes = quotes.Where(value => statuses.Contains(value.Status));
         if (query.ProjectId is Guid projectId) quotes = quotes.Where(value => value.ProjectId == projectId);
         if (query.ClientId is Guid clientId) quotes = quotes.Where(value => value.ClientId == clientId);
+        if (query.WithoutOrder == true) quotes = quotes.Where(value => !db.ProjectOrders.Any(order => order.ActiveQuoteId == value.Id));
         if (query.From is DateOnly from) quotes = quotes.Where(value => value.QuoteDate >= from);
         if (query.To is DateOnly to) quotes = quotes.Where(value => value.QuoteDate <= to);
         if (query.AmountMin is decimal min) quotes = quotes.Where(value => value.Total >= min);
@@ -104,7 +105,11 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
         var people = await db.Users.AsNoTracking()
             .Where(value => value.Id == context.Quote.CreatedBy || value.Id == context.Quote.ApprovedBy || value.Id == context.Quote.SubmittedBy)
             .ToDictionaryAsync(value => value.Id, value => value.DisplayName, cancellationToken);
-        return ServiceResult<object>.Ok(ToDto(scope, context, revisions, people));
+        // 這份報價目前的有效訂單（取消的不算），報價頁用來顯示「產生訂單」或「查看訂單」。
+        var order = scope.Has("orders", "read")
+            ? await db.ProjectOrders.AsNoTracking().Where(value => value.ActiveQuoteId == quoteId).Select(value => new { value.Id, value.OrderNo }).FirstOrDefaultAsync(cancellationToken)
+            : null;
+        return ServiceResult<object>.Ok(ToDto(scope, context, revisions, people, order));
     }
 
     public async Task<ServiceResult<QuoteCreated>> CreateAsync(RequestScope scope, Guid projectId, QuoteInput input, string source, Guid? importJobId, CancellationToken cancellationToken)
@@ -471,7 +476,7 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
         return copy;
     }
 
-    private static object ToDto(RequestScope scope, QuoteContext context, object revisions, IReadOnlyDictionary<Guid, string> people)
+    private static object ToDto(RequestScope scope, QuoteContext context, object revisions, IReadOnlyDictionary<Guid, string> people, object? order)
     {
         var quote = context.Quote;
         var canSeeCost = scope.HasOption("quotes", "view_cost");
@@ -537,6 +542,7 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
             canSeeCost,
             actions,
             revisions,
+            order,
             items = quote.Items.OrderBy(value => value.SortOrder).Select(value => new
             {
                 value.Id,

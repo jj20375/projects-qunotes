@@ -70,7 +70,10 @@ let sales;
 let accountant;
 let projectId;
 let orderId;
+let orderNo;
 let cancelledOrderId;
+let secondQuoteId;
+let pagingQuoteId;
 let invoiceId;
 let acceptedQuoteId;
 let draftQuoteId;
@@ -89,28 +92,64 @@ await step('準備：業務、會計帳號，客戶與業務負責的專案', as
   accountant = await login(`da-${suffix}`);
   const client = await call('POST', '/api/clients', { token: sales, body: { name: `${suffix} 文件客戶`, invoiceTitle: `${suffix} 文件客戶股份有限公司`, taxId: '24536806' } });
   projectId = (await call('POST', '/api/projects', { token: sales, body: { name: `${suffix} 文件專案`, clientId: client.data.id } })).data.id;
-  // 訂單必須掛在定案（客戶已接受）的報價下：準備一份已接受、一份草稿。
-  const quoteBody = { title: '文件測試報價', items: [{ name: '伺服器', unit: '台', quantity: 1, unitPrice: 100000 }] };
-  acceptedQuoteId = (await call('POST', `/api/projects/${projectId}/quotes`, { token: sales, body: quoteBody })).data.id;
-  for (const [action, token] of [['submit', sales], ['approve', admin], ['send', sales], ['accept', sales]]) {
-    const result = await call('POST', `/api/quotes/${acceptedQuoteId}/${action}`, { token });
-    assert.equal(result.status, 200, `${action}：${JSON.stringify(result.data)}`);
-  }
+  // 訂單由定案（客戶已接受）報價產生：準備三份已接受（含付款條件分期）、一份草稿。
+  const quoteBody = {
+    title: '文件測試報價',
+    items: [{ name: '伺服器', unit: '台', quantity: 1, unitPrice: 100000 }],
+    paymentSchedule: [
+      { description: '訂金', inputMode: 'percent', percent: 30, deliveryTerms: '簽約後 7 天內出貨第一批' },
+      { description: '到貨', inputMode: 'percent', percent: 40 },
+      { description: '驗收', inputMode: 'percent', percent: 30 },
+    ],
+  };
+  const accepted = async () => {
+    const id = (await call('POST', `/api/projects/${projectId}/quotes`, { token: sales, body: quoteBody })).data.id;
+    for (const [action, token] of [['submit', sales], ['approve', admin], ['send', sales], ['accept', sales]]) {
+      const result = await call('POST', `/api/quotes/${id}/${action}`, { token });
+      assert.equal(result.status, 200, `${action}：${JSON.stringify(result.data)}`);
+    }
+    return id;
+  };
+  acceptedQuoteId = await accepted();
+  secondQuoteId = await accepted();
+  pagingQuoteId = await accepted();
   draftQuoteId = (await call('POST', `/api/projects/${projectId}/quotes`, { token: sales, body: quoteBody })).data.id;
 });
 
-await step('層級規則：訂單必須對應已接受的報價', async () => {
-  const body = { orderNo: `PX-${suffix}`, orderDate: '2026-10-29', amount: 1, taxAmount: 0 };
-  assert.equal((await call('POST', `/api/projects/${projectId}/orders`, { token: sales, body })).status, 400, '沒有報價');
-  assert.equal((await call('POST', `/api/projects/${projectId}/orders`, { token: sales, body: { ...body, quoteId: draftQuoteId } })).status, 400, '草稿報價');
-  assert.equal((await call('POST', `/api/projects/${projectId}/orders`, { token: sales, body: { ...body, quoteId: '00000000-0000-0000-0000-000000000001' } })).status, 400, '不存在的報價');
+await step('層級規則：訂單只能從定案報價產生（手動新增已移除）', async () => {
+  const fromQuote = (quoteId, body) => call('POST', `/api/quotes/${quoteId}/order`, { token: sales, body });
+  assert.equal((await fromQuote(draftQuoteId, { orderDate: '2026-10-29' })).status, 400, '草稿報價不能產生訂單');
+  assert.equal((await fromQuote('00000000-0000-0000-0000-000000000001', { orderDate: '2026-10-29' })).status, 404, '不存在的報價');
+  assert.equal((await fromQuote(acceptedQuoteId, {})).status, 400, '訂單日期必填');
+  assert.equal((await call('POST', `/api/projects/${projectId}/orders`, { token: sales, body: { quoteId: acceptedQuoteId, orderDate: '2026-10-29' } })).status, 405, '手動新增訂單的端點已移除');
 });
 
-await step('訂單：業務新增（合計自動計算）；業務沒有刪除權', async () => {
-  const created = await call('POST', `/api/projects/${projectId}/orders`, { token: sales, body: { quoteId: acceptedQuoteId, orderNo: `PO-${suffix}`, orderDate: '2026-10-29', amount: 100000, taxAmount: 5000 } });
+await step('訂單：從定案報價產生並完整複製（明細、金額、付款條件）；一份報價一張有效訂單；業務沒有刪除權', async () => {
+  const created = await call('POST', `/api/quotes/${acceptedQuoteId}/order`, { token: sales, body: { orderDate: '2026-10-29', customerPoNo: `PO-${suffix}` } });
   assert.equal(created.status, 201, JSON.stringify(created.data));
   orderId = created.data.id;
-  assert.equal((await call('POST', `/api/projects/${projectId}/orders`, { token: sales, body: { quoteId: acceptedQuoteId, orderNo: 'x', orderDate: '2026-10-29', amount: -1 } })).status, 400);
+  orderNo = created.data.orderNo;
+  assert.match(orderNo, /^O\d{6}-\d{4}$/, '訂單編號由系統產生');
+  assert.equal((await call('POST', `/api/quotes/${acceptedQuoteId}/order`, { token: sales, body: { orderDate: '2026-10-30' } })).status, 409, '同一份報價不能有兩張有效訂單');
+
+  const detail = (await call('GET', `/api/orders/${orderId}`, { token: sales })).data;
+  assert.equal(detail.customerPoNo, `PO-${suffix}`);
+  assert.equal(detail.clientName, `${suffix} 文件客戶股份有限公司`, '客戶資料自報價快照複製');
+  assert.deepEqual(detail.items.map((item) => [item.name, item.amount]), [['伺服器', 100000]]);
+  assert.deepEqual([detail.amount, detail.taxAmount, detail.total, detail.paymentBase], [100000, 5000, 105000, 100000]);
+  assert.deepEqual(detail.paymentSchedule.map((term) => [term.description, term.amount]), [['訂金', 30000], ['到貨', 40000], ['驗收', 30000]]);
+  assert.equal(detail.paymentSchedule[0].deliveryTerms, '簽約後 7 天內出貨第一批', '每期交貨條件一併複製');
+
+  const quote = (await call('GET', `/api/quotes/${acceptedQuoteId}`, { token: sales })).data;
+  assert.deepEqual(quote.order, { id: orderId, orderNo }, '報價詳情帶出它的有效訂單');
+  const orderable = (await call('GET', `/api/quotes?projectId=${projectId}&status=accepted&latestOnly=false&withoutOrder=true`, { token: sales })).data;
+  assert.equal(orderable.items.some((row) => row.id === acceptedQuoteId), false, '已產生訂單的報價不再出現在可產生清單');
+  assert.equal(orderable.items.some((row) => row.id === secondQuoteId), true);
+
+  // 只能改表頭；明細與付款條件鎖定。
+  assert.equal((await call('PUT', `/api/orders/${orderId}`, { token: sales, body: { orderDate: '2026-10-29', customerPoNo: `PO-${suffix}`, status: 'received', note: '客戶已回簽' } })).status, 200);
+  assert.equal((await call('PUT', `/api/orders/${orderId}`, { token: sales, body: { orderDate: '2026-10-29', status: 'lost' } })).status, 400, '狀態不正確');
+
   const list = (await call('GET', `/api/projects/${projectId}/orders`, { token: sales })).data;
   assert.equal(list.activeTotal, 105000);
   assert.equal(list.total, 1, 'total 是筆數（分頁用），合計金額在 activeTotal');
@@ -118,15 +157,21 @@ await step('訂單：業務新增（合計自動計算）；業務沒有刪除�
   assert.equal((await call('DELETE', `/api/orders/${orderId}`, { token: sales })).status, 403);
 });
 
-await step('會計：專案唯讀，但可登錄訂單（子資料權限 + 全公司範圍）', async () => {
+await step('會計：專案唯讀，但可從報價產生訂單；取消後可重新產生，已有新訂單時不能恢復舊的', async () => {
   const project = (await call('GET', `/api/projects/${projectId}`, { token: accountant })).data;
   assert.equal(project.canWrite, false);
-  const created = await call('POST', `/api/projects/${projectId}/orders`, { token: accountant, body: { quoteId: acceptedQuoteId, orderNo: `PO2-${suffix}`, orderDate: '2026-10-30', amount: 20000, taxAmount: 1000, status: 'cancelled' } });
-  assert.equal(created.status, 201);
+  const created = await call('POST', `/api/quotes/${secondQuoteId}/order`, { token: accountant, body: { orderDate: '2026-10-30', customerPoNo: `PO2-${suffix}` } });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
   cancelledOrderId = created.data.id;
+  assert.equal((await call('PUT', `/api/orders/${cancelledOrderId}`, { token: accountant, body: { orderDate: '2026-10-30', status: 'cancelled' } })).status, 200);
   const orders = (await call('GET', `/api/projects/${projectId}/orders`, { token: sales })).data;
   assert.equal(orders.activeTotal, 105000, '已取消的訂單不計入合計');
   assert.equal(orders.total, 2);
+  // 取消後同一份報價可以重新產生；此時舊訂單不能再恢復成有效。
+  const again = await call('POST', `/api/quotes/${secondQuoteId}/order`, { token: accountant, body: { orderDate: '2026-10-31' } });
+  assert.equal(again.status, 201, JSON.stringify(again.data));
+  assert.equal((await call('PUT', `/api/orders/${cancelledOrderId}`, { token: accountant, body: { orderDate: '2026-10-30', status: 'received' } })).status, 400, '已有新的有效訂單');
+  assert.equal((await call('DELETE', `/api/orders/${again.data.id}`, { token: accountant })).status, 204, '刪除後這份報價可再產生');
 });
 
 await step('保固書：不需訂單、系統自動編號、起訖日與本票欄位檢查、狀態與剩餘天數', async () => {
@@ -257,7 +302,7 @@ await step('發票號碼即時防呆：重複時帶出那張發票、訂單與�
   assert.equal(found.data.visible, true);
   assert.equal(found.data.invoice.id, invoiceId);
   assert.equal(found.data.invoice.totalAmount, 105000);
-  assert.equal(found.data.order.orderNo, `PO-${suffix}`);
+  assert.equal(found.data.order.orderNo, orderNo);
   assert.equal(found.data.order.quoteNo.startsWith('Q'), true, '訂單的來源報價也帶出來');
   assert.equal(found.data.project.id, projectId);
   // 編輯這張發票自己時不算重複
@@ -291,7 +336,8 @@ await step('發票號碼即時防呆：重複時帶出那張發票、訂單與�
 await step('訂單內容預覽：帶出來源報價、所屬專案與底下發票統計；看不到的專案回 404', async () => {
   const detail = await call('GET', `/api/orders/${orderId}`, { token: sales });
   assert.equal(detail.status, 200, JSON.stringify(detail.data));
-  assert.equal(detail.data.orderNo, `PO-${suffix}`);
+  assert.equal(detail.data.orderNo, orderNo);
+  assert.equal(detail.data.customerPoNo, `PO-${suffix}`);
   assert.equal(detail.data.total, 105000);
   assert.equal(detail.data.quoteId, acceptedQuoteId);
   assert.equal(detail.data.quoteNo.startsWith('Q'), true);
@@ -308,7 +354,7 @@ await step('訂單內容預覽：帶出來源報價、所屬專案與底下發�
 });
 
 let shipmentId;
-await step('出貨單：掛在訂單下（必填、不能選已取消的訂單），附件與訂單權限一致；訂單底下有出貨單不能刪', async () => {
+await step('出貨單：掛在訂單下（必填、不能選已取消的訂單），附件與訂單權限一致；訂單底下有出貨單不能取消或刪除', async () => {
   const body = { orderId, shipmentNo: `SH-${suffix}-1`, shipDate: '2026-11-01', receiverName: '王小明', deliveryAddress: '台北市信義區', trackingNo: `TRK-${suffix}` };
   assert.equal((await call('POST', `/api/projects/${projectId}/shipments`, { token: sales, body: { ...body, orderId: undefined } })).status, 400, '出貨單必須對應訂單');
   assert.equal((await call('POST', `/api/projects/${projectId}/shipments`, { token: sales, body: { ...body, orderId: cancelledOrderId } })).status, 400, '不能選已取消的訂單');
@@ -322,8 +368,9 @@ await step('出貨單：掛在訂單下（必填、不能選已取消的訂單�
   assert.equal(list.total, 2);
   assert.equal(list.canDelete, false, '業務沒有 orders:delete');
   const row = list.items.find((item) => item.id === shipmentId);
-  assert.equal(row.orderNo, `PO-${suffix}`);
+  assert.equal(row.orderNo, orderNo);
   assert.equal(row.status, 'delivered');
+  assert.equal((await call('PUT', `/api/orders/${orderId}`, { token: sales, body: { orderDate: '2026-10-29', status: 'cancelled' } })).status, 400, '還有未取消的出貨單不能取消訂單');
   // 出貨單附件：讀寫跟著 orders 權限
   const uploaded = await upload(sales, 'shipment', shipmentId, '簽收單.pdf', pdf);
   assert.equal(uploaded.status, 200, JSON.stringify(uploaded.data ?? uploaded.session));
@@ -333,7 +380,7 @@ await step('出貨單：掛在訂單下（必填、不能選已取消的訂單�
   assert.equal(link.status, 200);
   assert.equal(Buffer.compare(Buffer.from(await (await fetch(`${fileUrl}${link.data.url}`)).arrayBuffer()), pdf), 0);
   // 只有出貨單的新訂單：有出貨單時不能刪，出貨單刪掉後可以刪
-  const order = (await call('POST', `/api/projects/${projectId}/orders`, { token: accountant, body: { quoteId: acceptedQuoteId, orderNo: `PO3-${suffix}`, orderDate: '2026-10-31', amount: 10, taxAmount: 0 } })).data.id;
+  const order = (await call('POST', `/api/quotes/${secondQuoteId}/order`, { token: accountant, body: { orderDate: '2026-10-31' } })).data.id;
   const onlyShipment = (await call('POST', `/api/projects/${projectId}/shipments`, { token: accountant, body: { ...body, orderId: order, shipmentNo: `SH-${suffix}-3` } })).data.id;
   const blocked = await call('DELETE', `/api/orders/${order}`, { token: accountant });
   assert.equal(blocked.status, 400);
@@ -415,7 +462,10 @@ await step('專案子資料的搜尋與分頁由後端處理：訂單、出貨�
   // 補到 23 筆訂單（日期比前面的早，不影響其他步驟）、22 筆保固、22 筆發票。
   for (let i = 0; i < 22; i += 1) {
     const no = String(i).padStart(2, '0');
-    assert.equal((await call('POST', `/api/projects/${projectId}/orders`, { token: accountant, body: { quoteId: acceptedQuoteId, orderNo: `PG-${suffix}-${no}`, orderDate: '2026-01-15', amount: 1000, taxAmount: 50 } })).status, 201);
+    // 一份報價同時只能有一張有效訂單：產生後隨即取消，下一輪才能再從同一份報價產生。
+    const paged = await call('POST', `/api/quotes/${pagingQuoteId}/order`, { token: accountant, body: { orderDate: '2026-01-15', customerPoNo: `PG-${suffix}-${no}` } });
+    assert.equal(paged.status, 201, JSON.stringify(paged.data));
+    assert.equal((await call('PUT', `/api/orders/${paged.data.id}`, { token: accountant, body: { orderDate: '2026-01-15', customerPoNo: `PG-${suffix}-${no}`, status: 'cancelled' } })).status, 200);
     assert.equal((await call('POST', `/api/projects/${projectId}/shipments`, { token: sales, body: { orderId, shipmentNo: `SG-${suffix}-${no}`, shipDate: '2026-01-20', receiverName: `收貨人 ${no}` } })).status, 201);
     assert.equal((await call('POST', `/api/projects/${projectId}/warranties`, { token: sales, body: { subject: `分頁保固 ${no}`, startDate: '2026-01-01', endDate: '2027-01-01' } })).status, 201);
     assert.equal((await call('POST', `/api/projects/${projectId}/invoices`, { token: accountant, body: { orderId, invoiceNo: `PG${String(invoiceBase + i).padStart(8, '0')}`, invoiceDate: '2026-02-01', salesAmount: 1000, taxAmount: 50, dueDate: '2026-12-31' } })).status, 201);
@@ -438,14 +488,14 @@ await step('專案子資料的搜尋與分頁由後端處理：訂單、出貨�
   // 關鍵字由後端過濾，total 是符合條件的筆數
   const found = await get('orders', `keyword=PG-${suffix}-03`);
   assert.equal(found.total, 1);
-  assert.equal(found.items[0].orderNo, `PG-${suffix}-03`);
+  assert.equal(found.items[0].customerPoNo, `PG-${suffix}-03`, '關鍵字可搜尋客戶 PO 號');
   assert.equal((await get('warranties', `keyword=${encodeURIComponent('分頁保固 07')}`)).total, 1);
   assert.equal((await get('shipments', `keyword=${encodeURIComponent('收貨人 09')}`)).total, 1);
   assert.equal((await get('shipments', `keyword=SG-${suffix}-1`)).total, 10, '出貨單號關鍵字（SG-…-10 ~ 19）');
   assert.equal((await get('invoices', `keyword=${String(invoiceBase + 5).padStart(8, '0')}`)).total, 1, '發票號碼存成 AB-12345678 格式，用數字部分搜尋');
   // 合計是整個專案的，不因分頁或關鍵字改變
   const full = await get('orders', 'page=1&pageSize=5');
-  assert.equal(full.activeTotal, 105000 + 22 * 1050);
+  assert.equal(full.activeTotal, 105000, '分頁用的 22 張訂單產生後都已取消，不列入合計');
   assert.equal((await get('orders', `keyword=PG-${suffix}-03&pageSize=5`)).activeTotal, full.activeTotal);
   const invoices = await get('invoices', 'page=1&pageSize=5');
   const invoicesPage2 = await get('invoices', 'page=2&pageSize=5');
@@ -454,7 +504,9 @@ await step('專案子資料的搜尋與分頁由後端處理：訂單、出貨�
   // activeOnly 與分頁、關鍵字可以一起用（開發票選訂單用）
   const active = await get('orders', 'activeOnly=true&pageSize=100');
   assert.ok(active.items.every((row) => row.status !== 'cancelled'));
-  assert.equal(active.total, 1 + 22);
+  assert.equal(active.total, 1, '只有第一份報價產生的訂單有效，其餘都已取消');
+  const all = await get('orders', 'pageSize=100');
+  assert.ok(all.total >= 1 + 22, '不帶 activeOnly 時已取消的也列出');
   // 專案底下的報價也是後端分頁
   const quoted = (await call('GET', `/api/projects/${projectId}/quotes?page=1&pageSize=5`, { token: sales })).data;
   assert.equal(quoted.pageSize, 5);

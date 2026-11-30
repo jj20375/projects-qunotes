@@ -2,7 +2,8 @@
  * @file document-service.ts
  * 專案的訂單、出貨單、保固書、發票與附件 API。
  *
- * 業務層級：定案報價 → 訂單 → 出貨單／發票；保固書直接掛在專案下（編號由系統產生）；新增時對應的報價或訂單必填（由後端強制驗證）。
+ * 業務層級：定案報價 →（產生）訂單 → 出貨單／發票；保固書直接掛在專案下（編號由系統產生）。
+ * 訂單一律由定案報價產生並複製報價內容，明細與付款條件鎖定。
  *
  * 附件上傳流程：向 API 申請上傳（API 檢查權限、簽發短效 token）→ 直接 PUT 到 file-server →
  * file-server 驗證並存檔後回呼 API；完成前附件不會出現在列表。
@@ -10,32 +11,80 @@
 import { apiRequest } from '@/shared/api/http-client';
 import { withBasePath } from '@/shared/utils/base-path';
 
+/** 訂單狀態：received（已接單）、in_progress（處理中）、delivered（已交貨）、cancelled（已取消） */
+export type OrderStatus = 'received' | 'in_progress' | 'delivered' | 'cancelled';
+
 /**
- * 訂單明細資料結構
+ * 訂單列表資料（由定案報價產生）
  */
 export interface Order {
   /** 訂單識別碼 */
   id: string;
   /** 來源報價單 ID */
   quoteId: string | null;
-  /** 來源報價單號 */
+  /** 來源報價單號（含版次） */
   quoteNo: string | null;
-  /** 訂單編號 */
+  /** 訂單編號（系統產生） */
   orderNo: string;
-  /** 訂單成立日期（YYYY-MM-DD） */
+  /** 客戶 PO 號 */
+  customerPoNo: string | null;
+  /** 訂單日期（YYYY-MM-DD） */
   orderDate: string;
+  /** 案名 */
+  title: string | null;
+  /** 幣別 */
+  currency: string;
   /** 未稅金額 */
   amount: number;
   /** 稅額 */
   taxAmount: number;
   /** 總計金額（含稅） */
   total: number;
-  /** 訂單狀態：received（已接單）、in_progress（處理中）、delivered（已出清）、cancelled（已取消） */
-  status: 'received' | 'in_progress' | 'delivered' | 'cancelled';
+  /** 單價是否含稅（決定付款條件金額基準） */
+  taxIncluded: boolean;
+  /** 付款條件各期金額加總的基準 */
+  paymentBase: number;
+  /** 訂單狀態 */
+  status: OrderStatus;
   /** 備註說明 */
   note: string | null;
   /** 關聯附件數量 */
   attachmentCount: number;
+}
+
+/** 訂單付款條件的一期 */
+export interface OrderPaymentTerm {
+  /** 訂單付款條件識別碼 */
+  id: string;
+  /** 期別序號（從 1 起算） */
+  number: number;
+  /** 款項說明 */
+  description: string;
+  /** 輸入方式 */
+  inputMode: 'percent' | 'amount';
+  /** 比例（百分比） */
+  percent: number | null;
+  /** 該期金額 */
+  amount: number;
+  /** 該期交貨條件 */
+  deliveryTerms: string | null;
+}
+
+/** 訂單明細（自報價複製，鎖定） */
+export interface OrderItem {
+  id: string;
+  lineType: 'item' | 'section' | 'note';
+  itemCode: string | null;
+  name: string;
+  spec: string | null;
+  unit: string | null;
+  quantity: number;
+  unitPrice: number;
+  discountRate: number;
+  amount: number;
+  /** 單位成本；沒有 view_cost 時為 null */
+  unitCost: number | null;
+  remark: string | null;
 }
 
 /**
@@ -196,8 +245,26 @@ export function listOrdersApi(
   return apiRequest(`/api/projects/${projectId}/orders`, { query });
 }
 
-/** 單筆訂單內容（預覽用）：含所屬專案、來源報價，以及底下發票／出貨單的筆數與已開發票金額。 */
+/** 單筆訂單完整內容：報價快照、明細、付款條件、所屬專案與底下單據統計 */
 export interface OrderDetail extends Omit<Order, 'attachmentCount'> {
+  clientName: string;
+  clientTaxId: string | null;
+  clientAddress: string | null;
+  contactName: string | null;
+  contactPhone: string | null;
+  contactEmail: string | null;
+  taxType: 'taxable' | 'zero' | 'exempt';
+  taxRate: number;
+  subtotal: number;
+  discountType: 'none' | 'percent' | 'amount';
+  discountValue: number;
+  discountAmount: number;
+  terms: string | null;
+  /** 目前使用者可否修改訂單表頭 */
+  canUpdate: boolean;
+  canSeeCost: boolean;
+  items: OrderItem[];
+  paymentSchedule: OrderPaymentTerm[];
   project: { id: string; projectNo: string; name: string };
   shipmentCount: number;
   invoiceCount: number;
@@ -205,30 +272,45 @@ export interface OrderDetail extends Omit<Order, 'attachmentCount'> {
 }
 
 /**
- * 取得單筆訂單詳細資訊（包含關聯單據統計）
+ * 取得單筆訂單完整內容
  *
  * @param id 訂單識別碼
- * @returns 傳回訂單完整資訊
+ * @returns 訂單快照、明細、付款條件與單據統計
  */
 export function getOrderApi(id: string): Promise<OrderDetail> {
   return apiRequest<OrderDetail>(`/api/orders/${id}`);
 }
 
 /**
- * 新增或修改專案訂單
+ * 從定案報價產生訂單；客戶資料、明細、金額、付款條件一律由報價複製
  *
- * @param projectId 專案識別碼
- * @param order 訂單資料（若帶有 id 則執行更新，否則執行建立）
- * @returns Promise<any>
+ * @param quoteId 來源報價識別碼（須為客戶已接受）
+ * @param input 訂單日期、客戶 PO 號與備註
+ * @returns 新訂單的識別碼與系統編號
  */
-export function saveOrderApi(projectId: string, order: Partial<Order>): Promise<any> {
-  return order.id
-    ? apiRequest(`/api/orders/${order.id}`, { method: 'PUT', body: order })
-    : apiRequest(`/api/projects/${projectId}/orders`, { method: 'POST', body: order });
+export function createOrderFromQuoteApi(
+  quoteId: string,
+  input: { orderDate: string; customerPoNo?: string | null; note?: string | null },
+): Promise<{ id: string; orderNo: string }> {
+  return apiRequest(`/api/quotes/${quoteId}/order`, { method: 'POST', body: input });
 }
 
 /**
- * 刪除指定訂單
+ * 修改訂單表頭；明細與付款條件鎖定，不能修改
+ *
+ * @param id 訂單識別碼
+ * @param input 訂單日期、客戶 PO 號、狀態、備註
+ * @returns 訂單識別碼
+ */
+export function updateOrderApi(
+  id: string,
+  input: { orderDate: string; customerPoNo?: string | null; status: OrderStatus; note?: string | null },
+): Promise<{ id: string }> {
+  return apiRequest(`/api/orders/${id}`, { method: 'PUT', body: input });
+}
+
+/**
+ * 刪除指定訂單（底下還有出貨單或開立中的發票時後端會拒絕）
  *
  * @param id 訂單識別碼
  * @returns Promise<void>

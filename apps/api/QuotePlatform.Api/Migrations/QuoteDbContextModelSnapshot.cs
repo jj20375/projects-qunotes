@@ -871,6 +871,157 @@ namespace QuotePlatform.Api.Migrations
                         });
                 });
 
+            modelBuilder.Entity("QuotePlatform.Api.Infrastructure.OrderItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .HasComment("明細識別碼");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)")
+                        .HasComment("單列金額");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("char(36)")
+                        .HasComment("所屬公司識別碼");
+
+                    b.Property<decimal>("DiscountRate")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)")
+                        .HasComment("單列折扣百分比");
+
+                    b.Property<string>("ItemCode")
+                        .HasMaxLength(50)
+                        .HasColumnType("varchar(50)")
+                        .HasComment("品號");
+
+                    b.Property<string>("LineType")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)")
+                        .HasComment("明細列類型 item / section / note");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)")
+                        .HasComment("品名或分組標題");
+
+                    b.Property<Guid>("OrderId")
+                        .HasColumnType("char(36)")
+                        .HasComment("所屬訂單識別碼");
+
+                    b.Property<Guid?>("ProductId")
+                        .HasColumnType("char(36)")
+                        .HasComment("關聯品項主檔識別碼");
+
+                    b.Property<decimal>("Quantity")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)")
+                        .HasComment("數量");
+
+                    b.Property<string>("Remark")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)")
+                        .HasComment("單列備註");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("int")
+                        .HasComment("排列順序");
+
+                    b.Property<string>("Spec")
+                        .HasColumnType("text")
+                        .HasComment("規格");
+
+                    b.Property<string>("Unit")
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasComment("單位");
+
+                    b.Property<decimal?>("UnitCost")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)")
+                        .HasComment("單位成本（需 view_cost 才看得到）");
+
+                    b.Property<decimal>("UnitPrice")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)")
+                        .HasComment("單價");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrderId");
+
+                    b.HasIndex("ProductId");
+
+                    b.HasIndex("CompanyId", "OrderId", "SortOrder");
+
+                    b.ToTable("order_items", null, t =>
+                        {
+                            t.HasComment("訂單明細；自報價明細複製，建立後鎖定");
+                        });
+                });
+
+            modelBuilder.Entity("QuotePlatform.Api.Infrastructure.OrderPaymentTerm", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .HasComment("分期識別碼");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)")
+                        .HasComment("該期金額");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("char(36)")
+                        .HasComment("所屬公司識別碼");
+
+                    b.Property<string>("DeliveryTerms")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)")
+                        .HasComment("該期對應的交貨條件");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)")
+                        .HasComment("款項說明（如訂金、第一批到貨、驗收後）");
+
+                    b.Property<string>("InputMode")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)")
+                        .HasComment("輸入方式：percent 比例、amount 金額");
+
+                    b.Property<Guid>("OrderId")
+                        .HasColumnType("char(36)")
+                        .HasComment("所屬訂單識別碼");
+
+                    b.Property<decimal?>("Percent")
+                        .HasPrecision(7, 4)
+                        .HasColumnType("decimal(7,4)")
+                        .HasComment("比例（百分比）；僅比例輸入時有值");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("int")
+                        .HasComment("排列順序");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrderId");
+
+                    b.HasIndex("CompanyId", "OrderId", "SortOrder");
+
+                    b.ToTable("order_payment_terms", null, t =>
+                        {
+                            t.HasComment("訂單付款條件分期；自報價分期複製並鎖定");
+                        });
+                });
+
             modelBuilder.Entity("QuotePlatform.Api.Infrastructure.Permission", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1462,12 +1613,50 @@ namespace QuotePlatform.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("char(36)");
 
+                    b.Property<Guid?>("ActiveQuoteId")
+                        .HasColumnType("char(36)")
+                        .HasComment("未取消時等於 QuoteId、取消時為 NULL；唯一索引確保一份報價同時只有一張有效訂單");
+
                     b.Property<decimal>("Amount")
                         .HasPrecision(18, 2)
-                        .HasColumnType("decimal(18,2)");
+                        .HasColumnType("decimal(18,2)")
+                        .HasComment("未稅訂單總額");
+
+                    b.Property<string>("ClientAddress")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)")
+                        .HasComment("客戶地址（報價快照）");
+
+                    b.Property<string>("ClientName")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)")
+                        .HasDefaultValue("")
+                        .HasComment("客戶名稱（報價快照）");
+
+                    b.Property<string>("ClientTaxId")
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)")
+                        .HasComment("客戶統一編號（報價快照）");
 
                     b.Property<Guid>("CompanyId")
                         .HasColumnType("char(36)");
+
+                    b.Property<string>("ContactEmail")
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)")
+                        .HasComment("聯絡 Email（報價快照）");
+
+                    b.Property<string>("ContactName")
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)")
+                        .HasComment("聯絡人（報價快照）");
+
+                    b.Property<string>("ContactPhone")
+                        .HasMaxLength(50)
+                        .HasColumnType("varchar(50)")
+                        .HasComment("聯絡電話（報價快照）");
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("datetime(6)");
@@ -1475,22 +1664,62 @@ namespace QuotePlatform.Api.Migrations
                     b.Property<Guid>("CreatedBy")
                         .HasColumnType("char(36)");
 
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(3)
+                        .HasColumnType("char(3)")
+                        .HasDefaultValue("TWD")
+                        .IsFixedLength()
+                        .HasComment("幣別（報價快照）");
+
+                    b.Property<string>("CustomerPoNo")
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)")
+                        .HasComment("客戶採購單（PO）號碼，選填");
+
                     b.Property<DateTimeOffset?>("DeletedAt")
                         .HasColumnType("datetime(6)");
+
+                    b.Property<decimal>("DiscountAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)")
+                        .HasComment("整單折扣金額（報價快照）");
+
+                    b.Property<string>("DiscountType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)")
+                        .HasDefaultValue("none")
+                        .HasComment("整單折扣方式 none / percent / amount（報價快照）");
+
+                    b.Property<decimal>("DiscountValue")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)")
+                        .HasComment("整單折扣數值（報價快照）");
 
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("tinyint(1)");
 
                     b.Property<string>("Note")
-                        .HasColumnType("text");
+                        .HasColumnType("text")
+                        .HasComment("備註");
 
                     b.Property<DateOnly>("OrderDate")
-                        .HasColumnType("date");
+                        .HasColumnType("date")
+                        .HasComment("訂單日期");
 
                     b.Property<string>("OrderNo")
                         .IsRequired()
                         .HasMaxLength(100)
-                        .HasColumnType("varchar(100)");
+                        .HasColumnType("varchar(100)")
+                        .HasComment("訂單編號；系統取號 O{年月}-{4 碼}");
+
+                    b.Property<decimal>("PaymentBase")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)")
+                        .HasComment("付款條件各期金額加總的基準（含稅報價為含稅總額，否則為未稅總額）");
 
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("char(36)");
@@ -1498,18 +1727,64 @@ namespace QuotePlatform.Api.Migrations
                     b.Property<Guid?>("QuoteId")
                         .HasColumnType("char(36)");
 
+                    b.Property<string>("QuoteNo")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(50)
+                        .HasColumnType("varchar(50)")
+                        .HasDefaultValue("")
+                        .HasComment("來源報價單號（快照）");
+
+                    b.Property<int>("QuoteRevisionNo")
+                        .HasColumnType("int")
+                        .HasComment("來源報價版次（快照）");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(20)
-                        .HasColumnType("varchar(20)");
+                        .HasColumnType("varchar(20)")
+                        .HasComment("訂單狀態 received / in_progress / delivered / cancelled");
+
+                    b.Property<decimal>("Subtotal")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)")
+                        .HasComment("明細小計（報價快照）");
 
                     b.Property<decimal>("TaxAmount")
                         .HasPrecision(18, 2)
-                        .HasColumnType("decimal(18,2)");
+                        .HasColumnType("decimal(18,2)")
+                        .HasComment("營業稅總額");
+
+                    b.Property<bool>("TaxIncluded")
+                        .HasColumnType("tinyint(1)")
+                        .HasComment("單價是否含稅（報價快照）；決定付款條件金額基準");
+
+                    b.Property<decimal>("TaxRate")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)")
+                        .HasComment("營業稅率百分比（報價快照）");
+
+                    b.Property<string>("TaxType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)")
+                        .HasDefaultValue("taxable")
+                        .HasComment("稅別 taxable / zero / exempt（報價快照）");
+
+                    b.Property<string>("Terms")
+                        .HasColumnType("text")
+                        .HasComment("備註條款（報價快照，一條一行）");
+
+                    b.Property<string>("Title")
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)")
+                        .HasComment("案名（報價快照）");
 
                     b.Property<decimal>("Total")
                         .HasPrecision(18, 2)
-                        .HasColumnType("decimal(18,2)");
+                        .HasColumnType("decimal(18,2)")
+                        .HasComment("含稅訂單總額");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetime(6)");
@@ -1523,11 +1798,17 @@ namespace QuotePlatform.Api.Migrations
 
                     b.HasIndex("QuoteId");
 
+                    b.HasIndex("CompanyId", "ActiveQuoteId")
+                        .IsUnique();
+
                     b.HasIndex("CompanyId", "OrderDate");
 
                     b.HasIndex("CompanyId", "ProjectId");
 
-                    b.ToTable("project_orders", (string)null);
+                    b.ToTable("project_orders", null, t =>
+                        {
+                            t.HasComment("客戶訂單；由定案報價產生並完整複製報價快照，明細與付款條件鎖定");
+                        });
                 });
 
             modelBuilder.Entity("QuotePlatform.Api.Infrastructure.ProjectShipment", b =>
@@ -2760,6 +3041,29 @@ namespace QuotePlatform.Api.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("QuotePlatform.Api.Infrastructure.OrderItem", b =>
+                {
+                    b.HasOne("QuotePlatform.Api.Infrastructure.ProjectOrder", null)
+                        .WithMany("Items")
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("QuotePlatform.Api.Infrastructure.Product", null)
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.SetNull);
+                });
+
+            modelBuilder.Entity("QuotePlatform.Api.Infrastructure.OrderPaymentTerm", b =>
+                {
+                    b.HasOne("QuotePlatform.Api.Infrastructure.ProjectOrder", null)
+                        .WithMany("PaymentSchedule")
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("QuotePlatform.Api.Infrastructure.Permission", b =>
                 {
                     b.HasOne("QuotePlatform.Api.Infrastructure.Permission", null)
@@ -3073,6 +3377,13 @@ namespace QuotePlatform.Api.Migrations
             modelBuilder.Entity("QuotePlatform.Api.Infrastructure.Project", b =>
                 {
                     b.Navigation("Members");
+                });
+
+            modelBuilder.Entity("QuotePlatform.Api.Infrastructure.ProjectOrder", b =>
+                {
+                    b.Navigation("Items");
+
+                    b.Navigation("PaymentSchedule");
                 });
 
             modelBuilder.Entity("QuotePlatform.Api.Infrastructure.Quote", b =>

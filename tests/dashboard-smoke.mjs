@@ -86,7 +86,8 @@ await step('準備：定案報價、訂單（含去年同月與已取消）、�
   const p3 = (await ok(call('POST', '/api/projects', { token: admin, body: { name: 'P3 財務部', clientId: client, departmentId: financeDept } }))).id;
   const p4 = (await ok(call('POST', '/api/projects', { token: salesB, body: { name: 'P4 未得標', clientId: client } }))).id;
 
-  // 訂單必須掛在定案報價下：P1、P2、P3 各接受一份報價（報價接受口徑合計 10,000 + 20,000 + 5,000）。
+  // 訂單一律由定案報價產生（金額＝報價未稅金額，一份報價一張有效訂單），所以每張訂單各接受一份報價：
+  // P1 兩份（100,000 本月、50,000 去年同月）、P2 30,000、P3 7,000；報價接受口徑合計 187,000。
   const accept = async (project, token, unitPrice) => {
     const quote = await ok(call('POST', `/api/projects/${project}/quotes`, { token, body: { items: [{ name: '服務', quantity: 1, unitPrice }] } }));
     await ok(call('POST', `/api/quotes/${quote.id}/submit`, { token }));
@@ -95,15 +96,15 @@ await step('準備：定案報價、訂單（含去年同月與已取消）、�
     await ok(call('POST', `/api/quotes/${quote.id}/accept`, { token }));
     return quote.id;
   };
-  const quotes = { [p1]: await accept(p1, salesA, 10000), [p2]: await accept(p2, salesB, 20000), [p3]: await accept(p3, admin, 5000) };
-
-  const order = async (project, date, amount, status) =>
-    (await ok(call('POST', `/api/projects/${project}/orders`, { token: admin, body: { quoteId: quotes[project], orderNo: `O-${amount}`, orderDate: date, amount, taxAmount: 0, status } }))).id;
-  const p1Order = await order(p1, today, 100000);
-  await order(p1, taipei(0, -1), 50000);
-  const p2Order = await order(p2, today, 30000);
-  await order(p2, today, 999999, 'cancelled');
-  await order(p3, today, 7000);
+  const order = async (quoteId, date) => (await ok(call('POST', `/api/quotes/${quoteId}/order`, { token: admin, body: { orderDate: date } }))).id;
+  const p1Order = await order(await accept(p1, salesA, 100000), today);
+  await order(await accept(p1, salesA, 50000), taipei(0, -1));
+  // P2：先產生一張再取消（不列入接單口徑），再從同一份報價重新產生有效訂單。
+  const p2Quote = await accept(p2, salesB, 30000);
+  const cancelled = await order(p2Quote, today);
+  await ok(call('PUT', `/api/orders/${cancelled}`, { token: admin, body: { orderDate: today, status: 'cancelled' } }));
+  const p2Order = await order(p2Quote, today);
+  await order(await accept(p3, admin, 7000), today);
 
   const invoice = (project, orderId, no, amount, dueDate) =>
     ok(call('POST', `/api/projects/${project}/invoices`, { token: admin, body: { orderId, invoiceNo: no, invoiceDate: today, salesAmount: amount, taxAmount: amount * 0.05, dueDate } }));
@@ -132,9 +133,9 @@ await step('公司管理員：接單口徑的本月、去年同月、年度累�
 
 await step('三種業績口徑的年度合計（未稅）', async () => {
   const data = await summary(admin);
-  assert.deepEqual(data.totals, { accepted: 35000, orders: 137000, invoiced: 100000 });
+  assert.deepEqual(data.totals, { accepted: 187000, orders: 137000, invoiced: 100000 });
   const accepted = await ok(call('GET', '/api/dashboard/summary?metric=accepted', { token: admin }));
-  assert.equal(accepted.trend.thisYear[accepted.currentMonthIndex], 35000);
+  assert.equal(accepted.trend.thisYear[accepted.currentMonthIndex], 187000);
   assert.equal((await call('GET', '/api/dashboard/summary?metric=profit', { token: admin })).status, 400);
 });
 
@@ -182,7 +183,7 @@ await step('部門篩選：業務部不含財務部的專案', async () => {
 
 await step('資料範圍：業務 A 只看到自己的業績，沒有全員排行', async () => {
   const data = await summary(salesA);
-  assert.deepEqual(data.totals, { accepted: 10000, orders: 100000, invoiced: 80000 });
+  assert.deepEqual(data.totals, { accepted: 150000, orders: 100000, invoiced: 80000 });
   assert.equal(data.ranking, null);
   assert.equal(data.receivables.outstanding, 84000);
   const b = await summary(salesB);

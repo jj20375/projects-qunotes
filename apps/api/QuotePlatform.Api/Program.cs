@@ -59,6 +59,7 @@ if (args.SequenceEqual(["--self-test"]))
     DashboardRules.AssertExamples();
     ProjectProfitRules.AssertExamples();
     WarrantyRules.AssertExamples();
+    OrderRules.AssertExamples();
     AuditLogRules.AssertExamples();
     QuoteShareRules.AssertExamples();
     ExcelArchiveGuard.AssertExamples();
@@ -142,6 +143,7 @@ builder.Services.AddHttpClient(GeminiQuoteRecognizer.HttpClientName, client => c
 builder.Services.AddSingleton<FileTokenService>();
 builder.Services.AddScoped<AttachmentService>();
 builder.Services.AddScoped<ProjectDocumentService>();
+builder.Services.AddScoped<OrderService>();
 builder.Services.AddScoped<WarrantyProjectSync>();
 builder.Services.AddScoped<ShipmentService>();
 builder.Services.AddScoped<DashboardService>();

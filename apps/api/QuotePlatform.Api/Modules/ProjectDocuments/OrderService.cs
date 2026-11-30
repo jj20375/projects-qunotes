@@ -1,0 +1,272 @@
+using Microsoft.EntityFrameworkCore;
+using QuotePlatform.Api.Infrastructure;
+using QuotePlatform.Api.Modules.Common;
+
+namespace QuotePlatform.Api.Modules.ProjectDocuments;
+
+/// <summary>
+/// 訂單：一律由定案報價產生（完整複製報價），一份報價同時只能有一張有效訂單。
+/// 建立後明細與付款條件鎖定，只能改訂單日期、客戶 PO 號、狀態、備註；可見性與寫入權跟著所屬專案。
+/// </summary>
+public sealed class OrderService(QuoteDbContext db, ProjectAccessService access, ProjectDocumentService documents, NumberSequenceService numbers, AuditService audit)
+{
+    /// <summary>合法的訂單狀態。</summary>
+    public static readonly string[] Statuses = ["received", "in_progress", "delivered", "cancelled"];
+
+    /// <summary>
+    /// 專案底下的訂單（後端分頁與關鍵字）。
+    /// </summary>
+    /// <param name="scope">目前請求的權限範圍。</param>
+    /// <param name="projectId">專案識別碼。</param>
+    /// <param name="activeOnly">是否排除已取消的訂單（例如開發票選訂單時）。</param>
+    /// <param name="query">分頁與關鍵字。</param>
+    /// <param name="cancellationToken">非同步取消權杖。</param>
+    /// <returns>訂單分頁清單與整個專案的有效訂單合計。</returns>
+    public async Task<ServiceResult<object>> ListAsync(RequestScope scope, Guid projectId, bool activeOnly, ListQuery query, CancellationToken cancellationToken)
+    {
+        var project = await access.GetAsync(scope, projectId, track: false, cancellationToken);
+        if (project is null) return ServiceResult<object>.NotFound("找不到專案。");
+        var all = db.ProjectOrders.AsNoTracking().Where(value => value.ProjectId == projectId);
+        // 合計涵蓋整個專案（不受分頁、關鍵字影響）。
+        var activeTotal = await all.Where(value => value.Status != "cancelled").SumAsync(value => (decimal?)value.Total, cancellationToken) ?? 0;
+        var orders = activeOnly ? all.Where(value => value.Status != "cancelled") : all;
+        if (query.KeywordText is string keyword)
+        {
+            orders = orders.Where(value =>
+                value.OrderNo.Contains(keyword)
+                || (value.CustomerPoNo != null && value.CustomerPoNo.Contains(keyword))
+                || value.QuoteNo.Contains(keyword)
+                || (value.Note != null && value.Note.Contains(keyword)));
+        }
+        var total = await orders.CountAsync(cancellationToken);
+        var rows = await orders.OrderByDescending(value => value.OrderDate).ThenByDescending(value => value.OrderNo).Skip(query.Skip).Take(query.PageSizeValue).ToListAsync(cancellationToken);
+        var ids = rows.Select(value => value.Id).ToList();
+        var counts = await documents.AttachmentCountsAsync("order", ids, cancellationToken);
+        return ServiceResult<object>.Ok(new
+        {
+            canCreate = project.CanWriteChild(scope, "orders", "create"),
+            canUpdate = project.CanWriteChild(scope, "orders"),
+            canDelete = project.CanWriteChild(scope, "orders", "delete"),
+            activeTotal,
+            total,
+            page = query.PageValue,
+            pageSize = query.PageSizeValue,
+            items = rows.Select(value => new
+            {
+                value.Id,
+                value.QuoteId,
+                quoteNo = QuoteLabel(value),
+                value.OrderNo,
+                value.CustomerPoNo,
+                value.OrderDate,
+                value.Title,
+                value.Currency,
+                value.Amount,
+                value.TaxAmount,
+                value.Total,
+                value.TaxIncluded,
+                value.PaymentBase,
+                value.Status,
+                value.Note,
+                attachmentCount = counts.GetValueOrDefault(value.Id),
+            }),
+        });
+    }
+
+    /// <summary>
+    /// 單張訂單的完整內容：報價快照、明細、付款條件、所屬專案與底下出貨單／發票統計。
+    /// </summary>
+    /// <param name="scope">目前請求的權限範圍。</param>
+    /// <param name="orderId">訂單識別碼。</param>
+    /// <param name="cancellationToken">非同步取消權杖。</param>
+    /// <returns>訂單內容；看不到所屬專案時回 404。</returns>
+    public async Task<ServiceResult<object>> GetAsync(RequestScope scope, Guid orderId, CancellationToken cancellationToken)
+    {
+        var order = await db.ProjectOrders.AsNoTracking()
+            .Include(value => value.Items.OrderBy(item => item.SortOrder))
+            .Include(value => value.PaymentSchedule.OrderBy(row => row.SortOrder))
+            .SingleOrDefaultAsync(value => value.Id == orderId, cancellationToken);
+        if (order is null) return ServiceResult<object>.NotFound("找不到訂單。");
+        var project = await access.GetAsync(scope, order.ProjectId, track: false, cancellationToken);
+        if (project is null) return ServiceResult<object>.NotFound("找不到訂單。");
+
+        var canSeeCost = scope.HasOption("quotes", "view_cost");
+        var invoices = db.ProjectInvoices.AsNoTracking().Where(value => value.OrderId == orderId && value.Status == "issued");
+        return ServiceResult<object>.Ok(new
+        {
+            order.Id,
+            order.QuoteId,
+            quoteNo = QuoteLabel(order),
+            order.OrderNo,
+            order.CustomerPoNo,
+            order.OrderDate,
+            order.Title,
+            order.ClientName,
+            order.ClientTaxId,
+            order.ClientAddress,
+            order.ContactName,
+            order.ContactPhone,
+            order.ContactEmail,
+            order.Currency,
+            order.TaxType,
+            order.TaxIncluded,
+            order.TaxRate,
+            order.Subtotal,
+            order.DiscountType,
+            order.DiscountValue,
+            order.DiscountAmount,
+            order.Amount,
+            order.TaxAmount,
+            order.Total,
+            order.PaymentBase,
+            order.Terms,
+            order.Status,
+            order.Note,
+            canUpdate = project.CanWriteChild(scope, "orders"),
+            canSeeCost,
+            items = order.Items.Select(value => new
+            {
+                value.Id,
+                value.LineType,
+                value.ItemCode,
+                value.Name,
+                value.Spec,
+                value.Unit,
+                value.Quantity,
+                value.UnitPrice,
+                value.DiscountRate,
+                value.Amount,
+                unitCost = canSeeCost ? value.UnitCost : null,
+                value.Remark,
+            }),
+            paymentSchedule = order.PaymentSchedule.Select((value, index) => new
+            {
+                value.Id,
+                number = index + 1,
+                value.Description,
+                value.InputMode,
+                value.Percent,
+                value.Amount,
+                value.DeliveryTerms,
+            }),
+            project = new { project.Project.Id, project.Project.ProjectNo, project.Project.Name },
+            shipmentCount = await db.ProjectShipments.CountAsync(value => value.OrderId == orderId, cancellationToken),
+            invoiceCount = await invoices.CountAsync(cancellationToken),
+            invoicedAmount = await invoices.SumAsync(value => (decimal?)value.TotalAmount, cancellationToken) ?? 0,
+        });
+    }
+
+    /// <summary>
+    /// 從定案報價產生訂單：完整複製報價快照、明細與付款條件；一份報價同時只能有一張有效訂單。
+    /// </summary>
+    /// <param name="scope">目前請求的權限範圍。</param>
+    /// <param name="quoteId">來源報價識別碼。</param>
+    /// <param name="input">訂單日期、客戶 PO 號與備註。</param>
+    /// <param name="cancellationToken">非同步取消權杖。</param>
+    /// <returns>新訂單的識別碼與系統編號。</returns>
+    public async Task<ServiceResult<object>> CreateFromQuoteAsync(RequestScope scope, Guid quoteId, CreateOrderInput input, CancellationToken cancellationToken)
+    {
+        var quote = await db.Quotes
+            .Include(value => value.Items.OrderBy(item => item.SortOrder))
+            .Include(value => value.PaymentSchedule.OrderBy(row => row.SortOrder))
+            .AsNoTracking()
+            .SingleOrDefaultAsync(value => value.Id == quoteId, cancellationToken);
+        if (quote is null) return ServiceResult<object>.NotFound("找不到報價單。");
+        var project = await access.GetAsync(scope, quote.ProjectId, track: false, cancellationToken);
+        if (project is null) return ServiceResult<object>.NotFound("找不到報價單。");
+        if (!project.CanWriteChild(scope, "orders", "create")) return ServiceResult<object>.Forbidden("您對此專案的訂單只有檢視權限。");
+        if (quote.Status != QuoteStatuses.Accepted) return ServiceResult<object>.BadRequest("只有客戶已接受（定案）的報價可以產生訂單。");
+        if (input.OrderDate is null) return ServiceResult<object>.BadRequest("請輸入訂單日期。");
+        if (input.CustomerPoNo?.Trim().Length > 100) return ServiceResult<object>.BadRequest("客戶 PO 號不可超過 100 字。");
+        var existing = await db.ProjectOrders.AsNoTracking().Where(value => value.ActiveQuoteId == quoteId).Select(value => value.OrderNo).FirstOrDefaultAsync(cancellationToken);
+        if (existing is not null) return ServiceResult<object>.Conflict($"這份報價已有有效訂單 {existing}；要重新產生請先取消原訂單。");
+
+        var today = BusinessTime.Today;
+        // 取號在交易外；失敗只會留下跳號（見 NumberSequenceService）。
+        var orderNo = await numbers.NextAsync(scope.CompanyId!.Value, "order", $"O{today:yyyyMM}-", today.ToString("yyyyMM"), OrderRules.NumberDigits, cancellationToken);
+        var order = OrderRules.FromQuote(quote, orderNo, input.OrderDate.Value, scope.UserId);
+        order.CustomerPoNo = ProjectDocumentService.Clean(input.CustomerPoNo);
+        order.Note = ProjectDocumentService.Clean(input.Note);
+        db.ProjectOrders.Add(order);
+        audit.Add(scope.CompanyId, scope.UserId, "order", order.Id, "create", after: new { order.OrderNo, quote.QuoteNo, quote.RevisionNo, order.Total, terms = order.PaymentSchedule.Count });
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        // 兩人同時從同一份報價產生訂單：後到的撞到 (CompanyId, ActiveQuoteId) 唯一索引。
+        catch (DbUpdateException)
+        {
+            return ServiceResult<object>.Conflict("這份報價剛剛已產生訂單，請重新整理。");
+        }
+        return ServiceResult<object>.Created(new { order.Id, order.OrderNo });
+    }
+
+    /// <summary>
+    /// 修改訂單表頭：只接受訂單日期、客戶 PO 號、狀態與備註（明細與付款條件鎖定）。
+    /// </summary>
+    /// <param name="scope">目前請求的權限範圍。</param>
+    /// <param name="orderId">訂單識別碼。</param>
+    /// <param name="input">可修改的欄位。</param>
+    /// <param name="cancellationToken">非同步取消權杖。</param>
+    /// <returns>訂單識別碼。</returns>
+    public async Task<ServiceResult<object>> UpdateAsync(RequestScope scope, Guid orderId, OrderInput input, CancellationToken cancellationToken)
+    {
+        var order = await db.ProjectOrders.SingleOrDefaultAsync(value => value.Id == orderId, cancellationToken);
+        if (order is null) return ServiceResult<object>.NotFound("找不到訂單。");
+        var project = await access.GetAsync(scope, order.ProjectId, track: false, cancellationToken);
+        if (project is null) return ServiceResult<object>.NotFound("找不到訂單。");
+        if (!project.CanWriteChild(scope, "orders")) return ServiceResult<object>.Forbidden("您對此專案的訂單只有檢視權限。");
+        if (input.OrderDate is null) return ServiceResult<object>.BadRequest("請輸入訂單日期。");
+        if (input.Status is not null && !Statuses.Contains(input.Status)) return ServiceResult<object>.BadRequest("訂單狀態不正確。");
+        if (input.CustomerPoNo?.Trim().Length > 100) return ServiceResult<object>.BadRequest("客戶 PO 號不可超過 100 字。");
+
+        var status = input.Status ?? order.Status;
+        if (status == "cancelled" && order.Status != "cancelled"
+            && await db.ProjectShipments.AnyAsync(value => value.OrderId == orderId && value.Status != "cancelled", cancellationToken))
+        {
+            return ServiceResult<object>.BadRequest("此訂單還有未取消的出貨單，請先取消或刪除出貨單。");
+        }
+        if (status != "cancelled" && order.Status == "cancelled" && order.QuoteId is Guid quoteId
+            && await db.ProjectOrders.AnyAsync(value => value.ActiveQuoteId == quoteId && value.Id != orderId, cancellationToken))
+        {
+            return ServiceResult<object>.BadRequest("這份報價已經產生新的有效訂單，不能恢復這張已取消的訂單。");
+        }
+
+        var before = new { order.OrderDate, order.CustomerPoNo, order.Status, order.Note };
+        order.OrderDate = input.OrderDate.Value;
+        order.CustomerPoNo = ProjectDocumentService.Clean(input.CustomerPoNo);
+        order.Status = status;
+        order.ActiveQuoteId = status == "cancelled" ? null : order.QuoteId;
+        order.Note = ProjectDocumentService.Clean(input.Note);
+        order.UpdatedBy = scope.UserId;
+        order.UpdatedAt = DateTimeOffset.UtcNow;
+        audit.Add(scope.CompanyId, scope.UserId, "order", order.Id, "update", before, new { order.OrderDate, order.CustomerPoNo, order.Status, order.Note });
+        await db.SaveChangesAsync(cancellationToken);
+        return ServiceResult<object>.Ok(new { order.Id });
+    }
+
+    /// <summary>刪除訂單（軟刪除）；底下還有出貨單或開立中的發票時擋下。刪除後這份報價可重新產生訂單。</summary>
+    /// <param name="scope">目前請求的權限範圍。</param>
+    /// <param name="orderId">訂單識別碼。</param>
+    /// <param name="cancellationToken">非同步取消權杖。</param>
+    /// <returns>空結果。</returns>
+    public async Task<ServiceResult<Empty>> DeleteAsync(RequestScope scope, Guid orderId, CancellationToken cancellationToken)
+    {
+        var order = await db.ProjectOrders.SingleOrDefaultAsync(value => value.Id == orderId, cancellationToken);
+        if (order is null) return ServiceResult<Empty>.NotFound("找不到訂單。");
+        var project = await access.GetAsync(scope, order.ProjectId, track: false, cancellationToken);
+        if (project is null) return ServiceResult<Empty>.NotFound("找不到訂單。");
+        if (!project.CanWriteChild(scope, "orders", "delete")) return ServiceResult<Empty>.Forbidden("沒有刪除訂單的權限。");
+        if (await db.ProjectInvoices.AnyAsync(value => value.OrderId == orderId && value.Status == "issued", cancellationToken)) return ServiceResult<Empty>.BadRequest("此訂單已有開立中的發票，請先處理發票。");
+        if (await db.ProjectShipments.AnyAsync(value => value.OrderId == orderId, cancellationToken)) return ServiceResult<Empty>.BadRequest("此訂單底下還有出貨單，請先刪除。");
+        order.IsDeleted = true;
+        order.DeletedAt = DateTimeOffset.UtcNow;
+        order.ActiveQuoteId = null;
+        audit.Add(scope.CompanyId, scope.UserId, "order", orderId, "delete", new { order.OrderNo, order.Total });
+        await db.SaveChangesAsync(cancellationToken);
+        return ServiceResult<Empty>.Ok(Empty.Value);
+    }
+
+    private static string QuoteLabel(ProjectOrder order) =>
+        order.QuoteRevisionNo > 0 ? $"{order.QuoteNo}-R{order.QuoteRevisionNo}" : order.QuoteNo;
+}
