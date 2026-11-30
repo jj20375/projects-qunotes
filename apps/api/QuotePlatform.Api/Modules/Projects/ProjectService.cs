@@ -6,7 +6,7 @@ using QuotePlatform.Api.Modules.FollowUps;
 namespace QuotePlatform.Api.Modules.Projects;
 
 /// <summary>專案搜尋、CRUD、狀態流程與成員。</summary>
-public sealed class ProjectService(QuoteDbContext db, ProjectAccessService access, ClientAccessService clientAccess, NumberSequenceService numbers, AuditService audit, FollowUpService followUps)
+public sealed class ProjectService(QuoteDbContext db, ProjectAccessService access, ClientAccessService clientAccess, NumberSequenceService numbers, AuditService audit, FollowUpService followUps, ProjectOverviewService overviews)
 {
     private static readonly string[] SortFields = ["createdAt", "projectNo", "name", "startDate", "endDate", "expectedAmount", "contractAmount", "status", "nextFollowUpOn", "lastFollowUpAt"];
     private async Task<bool> IsDeletableAsync(Project project, CancellationToken cancellationToken) =>
@@ -122,6 +122,7 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
             ? ProjectStatuses.All.Where(value => ProjectStatuses.CanTransition(project.Status, value) && (value != ProjectStatuses.Closed || scope.HasOption("projects", "close"))).ToArray()
             : [];
         var canDelete = projectAccess.CanWrite && scope.Has("projects", "delete") && await IsDeletableAsync(project, cancellationToken);
+        var overview = await overviews.BuildAsync(scope, project, cancellationToken);
         return ServiceResult<object>.Ok(new
         {
             project.Id,
@@ -153,6 +154,7 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
             canDelete,
             nextStatuses,
             summary,
+            overview,
             members,
             history,
         });

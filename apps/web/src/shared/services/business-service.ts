@@ -341,6 +341,37 @@ export interface ProjectDetail {
   members: (ProjectMember & { displayName: string; addedAt: string })[];
   history: { fromStatus: string | null; toStatus: string; reason: string | null; changedAt: string; changedBy: string | null }[];
   summary: { orderTotal: number | null; invoicedTotal: number | null; paidTotal: number | null; activeWarranties: number | null };
+  /** 上方資訊卡的整理資料（時程、保固、金額、待開發票、報價進度、未成案原因） */
+  overview: ProjectOverview;
+}
+
+/** 保固彙總狀態：none 沒有保固書、done 全部完成，其餘同保固書狀態（多張取最需要處理的） */
+export type ProjectWarrantyState = 'none' | 'done' | 'not_started' | 'active' | 'expiring' | 'note_outstanding';
+
+/**
+ * 專案明細上方資訊卡資料；後端只給原始數字與日期，tag 文字由 `shared/utils/project-overview.ts` 組。
+ * 每一塊依對應資源的讀取權限決定，沒有權限時為 null。
+ */
+export interface ProjectOverview {
+  /** 時程：下單日期（最早有效訂單；沒有 orders:read 為 null）、預計完成日（工期結束日）、實際完成日（最後一次進入已完成，只在完成之後的階段有值） */
+  schedule: { orderDate: string | null; plannedEndDate: string | null; completedOn: string | null };
+  /** 保固彙總：張數、最早開始日、最晚到期日、狀態、天數（剩餘、已過期或距開始）、是否有本票已取回；沒有 warranties:read 為 null */
+  warranty: {
+    count: number;
+    startDate: string | null;
+    endDate: string | null;
+    state: ProjectWarrantyState;
+    days: number | null;
+    noteReturned: boolean;
+  } | null;
+  /** 金額：預估含稅（公司預設稅率換算，顯示用）、有效訂單未稅與含稅合計（沒有 orders:read 為 null） */
+  amounts: { expectedTotal: number | null; orderAmount: number | null; orderTotal: number | null };
+  /** 待開發票（含稅）：已出貨、已開票、待開發票；需同時有 orders:read 與 invoices:read */
+  billing: { shipped: number; invoiced: number; pending: number } | null;
+  /** 評估中專案的最新報價；沒有報價、不是評估中或沒有 quotes:read 時為 null */
+  quoteProgress: { quoteNo: string; revisionNo: number; status: string; sentAt: string | null } | null;
+  /** 未成案專案最近一次改為未成案的原因與時間；其他狀態為 null */
+  lostReason: { reason: string | null; changedAt: string } | null;
 }
 
 /** 專案表單輸入結構 */

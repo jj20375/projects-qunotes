@@ -341,7 +341,7 @@ company scope（公司一律取自 JWT，路由不帶 companyId）
               amountField(expected|contract), amountMin, amountMax, clientId, ownerUserId,
               departmentId, mine, page, pageSize, sort, desc
      回傳另含 statusCounts（套用狀態以外條件的各狀態筆數）、sumExpectedAmount、sumContractAmount
-✅ /api/projects/{id}                            GET（含 canWrite、nextStatuses、成員、狀態紀錄）、PUT、DELETE（僅評估中且沒有報價，或未成案）
+✅ /api/projects/{id}                            GET（含 canWrite、nextStatuses、成員、狀態紀錄，以及上方資訊卡的 overview：下單日期、預計／實際完成日、保固彙總、預估含稅與訂單金額、已出貨／已開票／待開發票、評估中的報價進度、未成案原因；各塊依對應讀取權限回傳，沒有權限為 null）、PUT、DELETE（僅評估中且沒有報價，或未成案）
 ✅ POST /api/projects/{id}/status                7 種狀態任意切換，lost 必填原因，closed 需 projects:close（保固中、已過保與依保固書自動結案由系統處理）
 ✅ PUT  /api/projects/{id}/members               整批取代成員（需 projects:assign_member）
 ```

@@ -464,6 +464,44 @@ await step('出貨單：依訂單付款條件分配金額（一張對應多期�
 });
 
 let attachmentId;
+await step('專案上方資訊卡：下單日期、訂單金額、已出貨／已開票／待開發票與保固彙總，和各分頁資料一致', async () => {
+  const overview = (await call('GET', `/api/projects/${projectId}`, { token: accountant })).data.overview;
+  const orders = (await call('GET', `/api/projects/${projectId}/orders?pageSize=100`, { token: accountant })).data.items.filter((order) => order.status !== 'cancelled');
+  assert.equal(overview.schedule.orderDate, orders.map((order) => order.orderDate).sort()[0], '下單日期＝最早一張有效訂單');
+  assert.equal(overview.amounts.orderTotal, orders.reduce((sum, order) => sum + order.total, 0));
+  // 已出貨＝各訂單付款條件已分配（不含已取消出貨單）的合計，未稅基準的訂單換算成含稅。
+  let shipped = 0;
+  for (const order of orders) {
+    const detail = (await call('GET', `/api/orders/${order.id}`, { token: accountant })).data;
+    const allocated = detail.paymentSchedule.reduce((sum, term) => sum + term.allocated, 0);
+    shipped += detail.taxIncluded || detail.amount === 0 ? allocated : Math.round((allocated * detail.total) / detail.amount);
+  }
+  const invoiced = (await call('GET', `/api/projects/${projectId}/invoices?pageSize=100`, { token: accountant })).data.items
+    .filter((invoice) => invoice.status === 'issued')
+    .reduce((sum, invoice) => sum + invoice.totalAmount, 0);
+  assert.ok(shipped > 0, '這個專案已有出貨單');
+  assert.deepEqual(overview.billing, { shipped, invoiced, pending: Math.max(shipped - invoiced, 0) });
+  assert.equal(overview.warranty.count, 1);
+  assert.equal(overview.warranty.state, 'expiring', '保固期內且 90 天內到期');
+  assert.equal(overview.warranty.days, 30);
+  assert.equal(overview.schedule.completedOn, null, '還沒完成過');
+  assert.equal(overview.quoteProgress, null, '不是評估中');
+  assert.equal(overview.lostReason, null);
+
+  // 新專案：評估中、沒有訂單與保固書；改為未成案後帶出原因。
+  const clientId = (await call('GET', `/api/projects/${projectId}`, { token: sales })).data.client.id;
+  const fresh = (await call('POST', '/api/projects', { token: sales, body: { name: `${suffix} 資訊卡`, clientId, expectedAmount: 100000 } })).data.id;
+  let card = (await call('GET', `/api/projects/${fresh}`, { token: sales })).data.overview;
+  assert.equal(card.schedule.orderDate, null);
+  assert.equal(card.warranty.state, 'none');
+  assert.equal(card.amounts.expectedTotal, 105000, '預估含稅以公司預設稅率 5% 換算');
+  assert.equal(card.quoteProgress, null, '尚未報價');
+  assert.deepEqual(card.billing, { shipped: 0, invoiced: 0, pending: 0 });
+  assert.equal((await call('POST', `/api/projects/${fresh}/status`, { token: sales, body: { status: 'lost', reason: '客戶延後採購' } })).status, 200);
+  card = (await call('GET', `/api/projects/${fresh}`, { token: sales })).data.overview;
+  assert.equal(card.lostReason.reason, '客戶延後採購');
+});
+
 await step('附件上傳：API 簽 token → file-server 存檔並回呼 → 列表出現', async () => {
   const result = await upload(sales, 'order', orderId, '客戶訂單.pdf', pdf);
   assert.equal(result.status, 200, JSON.stringify(result.data));

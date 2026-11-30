@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * @component ProjectDetailView
- * 專案明細：基本資料、狀態流程、成員與狀態紀錄，以及跟進紀錄、報價單、訂單、出貨單、發票、保固書分頁（層級：定案報價 → 訂單 → 出貨／發票；保固書直接掛在專案下）。
+ * 專案明細：上方資訊卡（ProjectOverview：基本資料、時程、金額、狀態與提醒）、狀態變更、成員與狀態紀錄，以及跟進紀錄、報價單、訂單、出貨單、發票、保固書分頁（層級：定案報價 → 訂單 → 出貨／發票；保固書直接掛在專案下）。
  * 看不到的專案後端回 404，這裡顯示「找不到專案」，不區分是否存在。
  */
 import { computed, ref } from 'vue';
@@ -10,8 +10,9 @@ import { message, Modal, theme } from 'ant-design-vue';
 import { useQuery } from '@tanstack/vue-query';
 import { ApiError } from '@/shared/api/http-client';
 import { changeProjectStatusApi, deleteProjectApi, getProjectApi } from '@/shared/services/business-service';
-import { formatDateTime, formatMoney, PROJECT_ROLES, projectStatusColor, projectStatusLabel } from '@/shared/types/business';
+import { PROJECT_ROLES, projectStatusLabel } from '@/shared/types/business';
 import ProjectFormModal from '../../_components/ProjectFormModal.vue';
+import ProjectOverview from './ProjectOverview.vue';
 import ProjectMembersModal from './ProjectMembersModal.vue';
 import ProjectQuotesTab from './ProjectQuotesTab.vue';
 import ProjectOrdersTab from './ProjectOrdersTab.vue';
@@ -20,16 +21,14 @@ import ProjectWarrantiesTab from './ProjectWarrantiesTab.vue';
 import ProjectInvoicesTab from './ProjectInvoicesTab.vue';
 import ProjectFollowUpsTab from './ProjectFollowUpsTab.vue';
 import ProjectProfitTab from './ProjectProfitTab.vue';
-import { followUpDue } from '@/shared/services/followup-service';
 import AttachmentList from '@/app/components/AttachmentList.vue';
 import { useMe } from '@/app/composables/use-me';
-import { DATA_SCOPE_LABELS } from '@/shared/types/permissions';
 import { withBasePath } from '@/shared/utils/base-path';
 
 const projectId = new URLSearchParams(window.location.search).get('id') ?? '';
 // 總表的連結會帶 tab=followups，直接開到跟進紀錄頁籤。
 const requestedTab = ref(new URLSearchParams(window.location.search).get('tab') ?? 'members');
-const { can, canOption, me } = useMe();
+const { can, canOption } = useMe();
 // 網址的 tab 可能指向沒權限或不存在的頁籤；權限資料載入後會重新計算，所以用 computed 而不是在初始化時判斷一次。
 const tabVisible: Record<string, () => boolean> = {
   members: () => true,
@@ -50,7 +49,6 @@ const activeTab = computed({
 const project = useQuery({ queryKey: ['project', projectId], queryFn: () => getProjectApi(projectId), enabled: !!projectId, retry: false });
 const notFound = computed(() => !projectId || (project.error.value instanceof ApiError && project.error.value.status === 404));
 const p = computed(() => project.data.value);
-const due = computed(() => followUpDue(p.value?.nextFollowUpOn, p.value?.status));
 
 const editOpen = ref(false);
 const membersOpen = ref(false);
@@ -99,13 +97,6 @@ function confirmDelete() {
   });
 }
 
-// 不是負責人或成員時，是因為資料範圍才看得到；顯示實際的範圍，而不是一律寫部門範圍。
-const roleLabel = computed(() => {
-  if (p.value?.myRole) return PROJECT_ROLES[p.value.myRole];
-  if (!p.value?.canWrite) return '檢視';
-  return `${DATA_SCOPE_LABELS[me.value?.scope.dataScope ?? 'department']}範圍`;
-});
-
 // 狀態紀錄的配色取自 AdminShell 設定的主題 token，主色改了這裡會跟著變。
 // 主色 #1f4e79 偏深，Ant Design 推算出的 colorPrimaryBg 會變成灰藍，所以底色與框線改用主色混容器底色。
 const { token } = theme.useToken();
@@ -130,58 +121,7 @@ const historyVars = computed(() => ({
   <a-skeleton v-else-if="!p" active />
   <a-space v-else direction="vertical" :size="16" style="width: 100%">
     <a-card :bordered="false">
-      <div class="header">
-        <div>
-          <div class="no">{{ p.projectNo }}</div>
-          <h2>
-            {{ p.name }}
-            <a-tag :color="projectStatusColor(p.status)">{{ projectStatusLabel(p.status) }}</a-tag>
-          </h2>
-          <div class="sub">
-            客戶：{{ p.client.name }} · 負責人：{{ p.owner.displayName }} · 我的身分：{{ roleLabel }}
-          </div>
-        </div>
-        <a-space wrap>
-          <a-dropdown v-if="p.nextStatuses.length">
-            <a-button type="primary">變更狀態</a-button>
-            <template #overlay>
-              <a-menu @click="({ key }: { key: string | number }) => openStatus(String(key))">
-                <a-menu-item v-for="status in p.nextStatuses" :key="status">{{ projectStatusLabel(status) }}</a-menu-item>
-              </a-menu>
-            </template>
-          </a-dropdown>
-          <a-button v-if="p.canWrite && p.status !== 'closed'" @click="editOpen = true">編輯</a-button>
-          <a-button v-if="p.canDelete" danger @click="confirmDelete">刪除</a-button>
-        </a-space>
-      </div>
-      <a-alert v-if="!p.canWrite" type="info" show-icon message="您對此專案只有檢視權限。" style="margin: 12px 0 0" />
-      <a-descriptions :column="{ xs: 1, sm: 2, lg: 3 }" size="small" class="info">
-        <a-descriptions-item label="客戶">{{ p.client.code }} {{ p.client.name }}</a-descriptions-item>
-        <a-descriptions-item label="部門">{{ p.departmentName ?? '—' }}</a-descriptions-item>
-        <a-descriptions-item label="工期">{{ p.startDate ?? '—' }} ~ {{ p.endDate ?? '—' }}</a-descriptions-item>
-        <a-descriptions-item label="預估金額（未稅）">{{ formatMoney(p.expectedAmount) }}</a-descriptions-item>
-        <a-descriptions-item label="成交金額（未稅）">{{ formatMoney(p.contractAmount) }}</a-descriptions-item>
-        <a-descriptions-item label="成交金額（含稅）">{{ formatMoney(p.contractTotal) }}</a-descriptions-item>
-        <a-descriptions-item label="成交時間">{{ formatDateTime(p.wonAt) }}</a-descriptions-item>
-        <a-descriptions-item label="建立時間">{{ formatDateTime(p.createdAt) }}</a-descriptions-item>
-        <a-descriptions-item label="最後更新">{{ formatDateTime(p.updatedAt) }}</a-descriptions-item>
-        <a-descriptions-item v-if="can('followups', 'read')" label="下次聯絡">
-          <template v-if="p.nextFollowUpOn">
-            {{ p.nextFollowUpOn }}
-            <a-tag v-if="due.state === 'overdue'" color="red">逾期 {{ -due.days }} 天</a-tag>
-            <a-tag v-else-if="due.state === 'today'" color="orange">今天</a-tag>
-            <a-tag v-if="(p.pendingFollowUps ?? 0) > 1">共 {{ p.pendingFollowUps }} 件待處理</a-tag>
-          </template>
-          <span v-else>—</span>
-        </a-descriptions-item>
-        <a-descriptions-item v-if="p.summary.orderTotal !== null" label="訂單金額（含稅）">{{ formatMoney(p.summary.orderTotal) }}</a-descriptions-item>
-        <a-descriptions-item v-if="p.summary.invoicedTotal !== null" label="已開票 ／ 已收款">
-          {{ formatMoney(p.summary.invoicedTotal) }} ／ {{ formatMoney(p.summary.paidTotal) }}
-          <a-tag v-if="(p.summary.invoicedTotal ?? 0) > (p.summary.paidTotal ?? 0)" color="orange">未收 {{ formatMoney((p.summary.invoicedTotal ?? 0) - (p.summary.paidTotal ?? 0)) }}</a-tag>
-        </a-descriptions-item>
-        <a-descriptions-item v-if="p.summary.activeWarranties !== null" label="保固中">{{ p.summary.activeWarranties }} 件</a-descriptions-item>
-        <a-descriptions-item v-if="p.description" label="說明" :span="3"><span class="pre">{{ p.description }}</span></a-descriptions-item>
-      </a-descriptions>
+      <ProjectOverview :project="p" @status="openStatus" @edit="editOpen = true" @delete="confirmDelete" />
     </a-card>
 
     <a-card :bordered="false">
@@ -270,32 +210,9 @@ const historyVars = computed(() => ({
 .status-hint {
   margin-bottom: 12px;
 }
-.header {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-.no {
-  color: #888;
-  font-size: 13px;
-}
-h2 {
-  margin: 2px 0 4px;
-  font-size: 20px;
-}
-.sub {
-  color: #666;
-}
-.info {
-  margin-top: 16px;
-}
 .tab-toolbar {
   display: flex;
   justify-content: flex-end;
-}
-.pre {
-  white-space: pre-wrap;
 }
 .history {
   list-style: none;

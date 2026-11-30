@@ -129,6 +129,7 @@ builder.Services.AddScoped<ProjectAccessService>();
 builder.Services.AddScoped<ClientAccessService>();
 builder.Services.AddScoped<ClientService>();
 builder.Services.AddScoped<ProjectService>();
+builder.Services.AddScoped<ProjectOverviewService>();
 builder.Services.AddScoped<ProjectExpenseService>();
 builder.Services.AddScoped<ClientTransferService>();
 builder.Services.AddScoped<ProductService>();

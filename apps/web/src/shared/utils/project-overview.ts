@@ -1,0 +1,121 @@
+/**
+ * @file project-overview.ts
+ * 專案明細上方資訊卡的 tag 與提示詞組字：依專案狀態與後端回傳的日期、天數決定文字與顏色。
+ * 顏色只用 Ant Design 的 tag 色（blue／green／orange／red／default），跟著系統主題。
+ */
+import { followUpDue, taipeiToday } from '@/shared/services/followup-service';
+import type { ProjectOverview } from '@/shared/services/business-service';
+import { quoteStatusLabel } from '@/shared/types/business';
+
+/** 資訊卡上的小標籤 */
+export interface OverviewTag {
+  /** 顯示文字 */
+  text: string;
+  /** Ant Design tag 顏色 */
+  color: string;
+}
+
+/**
+ * 距今天（台灣日期）幾天；過去的日期為負數。
+ *
+ * @param date 日期（YYYY-MM-DD）
+ * @returns 相差天數
+ */
+export function daysFromToday(date: string): number {
+  return Math.round((Date.parse(date) - Date.parse(taipeiToday())) / 86400_000);
+}
+
+/**
+ * 完工期限天數：預計完成日 − 下單日期。
+ *
+ * @param orderDate 下單日期
+ * @param plannedEndDate 預計完成日
+ * @returns 天數；任一日期缺少時為 null
+ */
+export function durationDays(orderDate: string | null, plannedEndDate: string | null): number | null {
+  if (!orderDate || !plannedEndDate) return null;
+  return Math.round((Date.parse(plannedEndDate) - Date.parse(orderDate)) / 86400_000);
+}
+
+/**
+ * 預計完成日的 tag：只在執行中且尚未完成時提醒剩餘或逾期天數。
+ *
+ * @param schedule 時程資料
+ * @param status 專案狀態
+ * @returns tag；不需要提醒時為 null
+ */
+export function plannedEndTag(schedule: ProjectOverview['schedule'], status: string): OverviewTag | null {
+  if (status !== 'in_progress' || !schedule.plannedEndDate || schedule.completedOn) return null;
+  const days = daysFromToday(schedule.plannedEndDate);
+  if (days < 0) return { text: `逾期 ${-days} 天`, color: 'red' };
+  if (days === 0) return { text: '今天到期', color: 'orange' };
+  return { text: `還有 ${days} 天`, color: days <= 14 ? 'orange' : 'blue' };
+}
+
+/**
+ * 保固期間的 tag（多張保固書時後端已取最需要處理的狀態）。
+ *
+ * @param warranty 保固彙總
+ * @param status 專案狀態
+ * @returns tag；評估中、未成案沒有保固書時不顯示
+ */
+export function warrantyTag(warranty: ProjectOverview['warranty'], status: string): OverviewTag | null {
+  if (!warranty) return null;
+  const days = warranty.days ?? 0;
+  switch (warranty.state) {
+    case 'none':
+      return status === 'in_progress' || status === 'completed' ? { text: '尚未上傳保固書', color: 'default' } : null;
+    case 'note_outstanding':
+      return { text: `已過保 ${days} 天・本票未取回`, color: 'orange' };
+    case 'expiring':
+      return { text: days === 0 ? '今天到期' : `剩 ${days} 天到期`, color: 'orange' };
+    case 'active':
+      return { text: `剩 ${days} 天到期`, color: 'green' };
+    case 'not_started':
+      return { text: `${days} 天後開始`, color: 'default' };
+    default:
+      return { text: warranty.noteReturned ? '保證本票已取回' : '保固已結束', color: 'default' };
+  }
+}
+
+/**
+ * 下次行程的 tag：未排定、逾期、今天或剩餘天數；專案已停止（未成案、已結案）時不再提醒。
+ *
+ * @param nextFollowUpOn 下次聯絡日
+ * @param status 專案狀態
+ * @returns tag
+ */
+export function followUpTag(nextFollowUpOn: string | null, status: string): OverviewTag {
+  const due = followUpDue(nextFollowUpOn, status);
+  switch (due.state) {
+    case 'none':
+      return { text: '未排定', color: 'default' };
+    case 'inactive':
+      return { text: '已停止提醒', color: 'default' };
+    case 'overdue':
+      return { text: `逾期 ${-due.days} 天`, color: 'red' };
+    case 'today':
+      return { text: '今天', color: 'orange' };
+    default:
+      return { text: `還有 ${due.days} 天`, color: 'blue' };
+  }
+}
+
+/**
+ * 評估中專案的報價進度提示。
+ *
+ * @param progress 最新報價（沒有報價為 null）
+ * @returns 標題（報價單號）與狀態 tag
+ */
+export function quoteProgressTag(progress: ProjectOverview['quoteProgress']): { title: string; tag: OverviewTag } {
+  if (!progress) return { title: '—', tag: { text: '尚未報價', color: 'default' } };
+  const title = progress.revisionNo > 0 ? `${progress.quoteNo}-R${progress.revisionNo}` : progress.quoteNo;
+  if (progress.status === 'sent' && progress.sentAt) {
+    // sentAt 是 UTC 時間，先換成台灣日期再算天數，避免半夜送出的報價差一天。
+    const sentOn = new Date(Date.parse(progress.sentAt) + 8 * 3600_000).toISOString().slice(0, 10);
+    const days = -daysFromToday(sentOn);
+    return { title, tag: { text: days > 0 ? `已送出 ${days} 天` : '今天送出', color: days >= 7 ? 'orange' : 'blue' } };
+  }
+  const color = progress.status === 'pending_approval' ? 'orange' : progress.status === 'approved' ? 'blue' : 'default';
+  return { title, tag: { text: quoteStatusLabel(progress.status), color } };
+}
