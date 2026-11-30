@@ -9,6 +9,10 @@
  *   Gemini：Quote__LoginCaptchaEnabled=false Ai__Ocr__Provider=gemini Quote__GeminiApiKey=test-key Quote__GeminiBaseUrl=http://127.0.0.1:5299
  * 用法：node tests/ocr-smoke.mjs [baseUrl]
  *
+ * 限流：API 對 OCR 上傳有每人每分鐘 6 次、每公司每小時 60 次的限制（QuoteImportController），測試不放寬它。
+ * 會連續上傳的步驟（錯誤情境、熱更新、限流驗證）各用新建的業務帳號，避免同一帳號一分鐘內超過 6 次；
+ * 每次執行建立新公司，所以重跑不受上一次影響，但同一次執行內新增上傳步驟時要留意每個帳號的次數。
+ *
  * 模型與強度的預期值讀自 AI 設定檔（預設 apps/api/QuotePlatform.Api/ai-settings.json；API 用 Quote__AiSettingsPath 指向別的檔案時，
  * 請以 AI_SETTINGS_PATH 指向同一個檔案）。另設 AI_SETTINGS_RELOAD_TEST=1 時會修改該檔案測試熱更新（結束後還原），
  * 只應指向測試用的副本，不要指向版控中的設定檔。
@@ -26,6 +30,8 @@ assert.ok(seedPassword, '找不到 Quote__BootstrapAdminPassword');
 
 const suffix = Date.now().toString(36);
 let passed = 0;
+// 與 QuoteImportController 的每人每分鐘上限一致；改了那邊這裡也要改。
+const ocrUserLimitPerMinute = 6;
 
 // AI 設定檔允許 // 註解；測試只需要把整行註解去掉再解析。
 // 用 fileURLToPath，不要用 URL.pathname：專案路徑有中文，pathname 會是百分比編碼。
@@ -148,6 +154,17 @@ let admin;
 let sales;
 let accountant;
 let projectId;
+let rootDepartmentId;
+let salesRoleId;
+let extraSales = 0;
+
+/** 同公司再建一個業務帳號並登入，讓會連續上傳的步驟有自己的限流額度。 */
+async function newSales() {
+  extraSales += 1;
+  const account = `ocr-s${extraSales}-${suffix}`;
+  await ok(call('POST', '/api/admin/users', { token: admin, body: { account, displayName: `OCR 業務 ${extraSales}`, password: seedPassword, departmentId: rootDepartmentId, roleId: salesRoleId } }));
+  return login(account);
+}
 
 try {
   await step('準備：新公司、業務與會計帳號、客戶與專案', async () => {
@@ -156,6 +173,8 @@ try {
     admin = await login(`ocr-${suffix}`);
     const root = (await ok(call('GET', '/api/admin/departments', { token: admin })))[0];
     const roles = await ok(call('GET', '/api/admin/roles', { token: admin }));
+    rootDepartmentId = root.id;
+    salesRoleId = roles.find((value) => value.code === 'sales').id;
     for (const [account, role] of [['s', 'sales'], ['a', 'accountant']]) {
       await ok(call('POST', '/api/admin/users', { token: admin, body: { account: `ocr-${account}-${suffix}`, displayName: `OCR ${account}`, password: seedPassword, departmentId: root.id, roleId: roles.find((value) => value.code === role).id } }));
     }
@@ -289,6 +308,8 @@ try {
   });
 
   await step('拒絕、金鑰無效、忙碌、沒有辨識到品項、結果壞掉：回傳中文訊息', async () => {
+    // Gemini 有 6 次上傳，剛好等於每人每分鐘上限；再加情境要改成另開帳號。
+    const sales = await newSales();
     reply = replies.refused;
     const refused = await upload(sales, png, 'a.png', 'image/png');
     assert.equal(refused.status, 400);
@@ -322,16 +343,34 @@ try {
     assert.equal(requests.length, 0);
   });
 
+  await step(`限流：同一帳號一分鐘內第 ${ocrUserLimitPerMinute + 1} 次上傳回 429，且不呼叫供應商；同公司其他人不受影響`, async () => {
+    const limited = await newSales();
+    const other = await newSales();
+    const heic = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypheic'), Buffer.alloc(64)]);
+    requests.length = 0;
+    // 限流在檔案檢查之前，所以格式不支援、被擋下的上傳也算一次。
+    for (let i = 0; i < ocrUserLimitPerMinute; i += 1) {
+      const result = await upload(limited, heic, `limit-${i}.heic`, 'image/heic');
+      assert.equal(result.status, 400, `第 ${i + 1} 次不應被限流：${JSON.stringify(result.data)}`);
+    }
+    const blocked = await upload(limited, png, 'limit-over.png', 'image/png');
+    assert.equal(blocked.status, 429, JSON.stringify(blocked.data));
+    assert.match(blocked.data.message, /過於頻繁/);
+    assert.equal(requests.length, 0, '被限流的上傳不可呼叫供應商');
+    reply = () => replies.ok(recognized);
+    assert.equal((await upload(other, png, 'limit-other.png', 'image/png')).status, 201, '限流以帳號計算，不影響同公司其他人');
+  });
+
   if (reloadTest) {
     await step('設定檔熱更新：改模型與強度後不重啟就生效；低於 medium 或寫錯時沿用上一份設定', async () => {
       const original = await readFile(settingsPath, 'utf8');
       const next = structuredClone(settings);
       next.Claude = { Model: 'claude-sonnet-5-5', Effort: 'high' };
       next.Gemini = { Model: 'gemini-3.5-flash-lite', ThinkingLevel: 'high' };
-      const sentWith = async () => {
+      const sentWith = async (token) => {
         reply = () => replies.ok(recognized);
         requests.length = 0;
-        await ok(upload(sales, png, 'reload.png', 'image/png'));
+        await ok(upload(token, png, 'reload.png', 'image/png'));
         const [sent] = requests;
         return provider === 'gemini'
           ? { model: sent.path.split('/').pop().replace(':generateContent', ''), strength: sent.body.generationConfig.thinkingConfig?.thinkingLevel }
@@ -340,18 +379,21 @@ try {
       const expected = provider === 'gemini' ? { model: 'gemini-3.5-flash-lite', strength: 'HIGH' } : { model: 'claude-sonnet-5-5', strength: 'high' };
       try {
         await writeFile(settingsPath, `// 熱更新測試\n${JSON.stringify({ Ai: { Ocr: next } }, null, 2)}\n`);
+        // 等待期間每次輪詢都是一次上傳，間隔拉長讓總次數不超過每人每分鐘上限，總等待時間仍是 10 秒。
+        const polling = await newSales();
         let actual;
-        for (let i = 0; i < 20; i += 1) {
-          await new Promise((resolve) => setTimeout(resolve, 500));
-          actual = await sentWith();
+        for (let i = 0; i < 5; i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+          actual = await sentWith(polling);
           if (actual.model === expected.model) break;
         }
         assert.deepEqual(actual, expected);
         // 強度低於下限 medium、或寫錯 → API 記錄錯誤、沿用上一份正確設定。
+        const checking = await newSales();
         for (const [effort, level] of [['low', 'minimal'], ['ultra', 'max']]) {
           await writeFile(settingsPath, JSON.stringify({ Ai: { Ocr: { ...next, Claude: { ...next.Claude, Effort: effort }, Gemini: { ...next.Gemini, ThinkingLevel: level } } } }));
           await new Promise((resolve) => setTimeout(resolve, 3000));
-          assert.deepEqual(await sentWith(), expected, `強度 ${effort}／${level} 應被拒絕`);
+          assert.deepEqual(await sentWith(checking), expected, `強度 ${effort}／${level} 應被拒絕`);
         }
       } finally {
         await writeFile(settingsPath, original);
