@@ -70,6 +70,56 @@ public sealed class ShipmentService(QuoteDbContext db, ProjectAccessService acce
         });
     }
 
+    /// <summary>
+    /// 單張出貨單的完整內容：表頭、所屬訂單與專案、對訂單各期付款條件的分配；供訂單內容與出貨單表單點開查看。
+    /// </summary>
+    /// <param name="scope">目前請求的權限範圍。</param>
+    /// <param name="shipmentId">出貨單識別碼。</param>
+    /// <param name="cancellationToken">非同步取消權杖。</param>
+    /// <returns>出貨單內容；看不到所屬專案時一律回找不到，不透露是否存在。</returns>
+    public async Task<ServiceResult<object>> GetAsync(RequestScope scope, Guid shipmentId, CancellationToken cancellationToken)
+    {
+        var shipment = await db.ProjectShipments.AsNoTracking().Include(value => value.Allocations)
+            .SingleOrDefaultAsync(value => value.Id == shipmentId, cancellationToken);
+        if (shipment is null) return ServiceResult<object>.NotFound("找不到出貨單。");
+        var project = await access.GetAsync(scope, shipment.ProjectId, track: false, cancellationToken);
+        if (project is null) return ServiceResult<object>.NotFound("找不到出貨單。");
+        var orderNos = await documents.OrderNosAsync([shipment.OrderId], cancellationToken);
+        // 期別序號以訂單全部付款條件的排列順序為準，與訂單內容、出貨單表單的編號一致。
+        var terms = (await db.OrderPaymentTerms.AsNoTracking().Where(value => value.OrderId == shipment.OrderId)
+                .OrderBy(value => value.SortOrder).ToListAsync(cancellationToken))
+            .Select((value, index) => new { value.Id, Number = index + 1, value.Description, value.Amount, value.DeliveryTerms })
+            .ToDictionary(value => value.Id);
+        return ServiceResult<object>.Ok(new
+        {
+            shipment.Id,
+            shipment.OrderId,
+            orderNo = orderNos.GetValueOrDefault(shipment.OrderId),
+            shipment.ShipmentNo,
+            shipment.ShipDate,
+            shipment.Status,
+            shipment.ReceiverName,
+            shipment.DeliveryAddress,
+            shipment.TrackingNo,
+            shipment.Note,
+            amount = shipment.Allocations.Sum(allocation => allocation.Amount),
+            canUpdate = project.CanWriteChild(scope, "orders"),
+            allocations = shipment.Allocations
+                .Where(allocation => terms.ContainsKey(allocation.OrderPaymentTermId))
+                .OrderBy(allocation => terms[allocation.OrderPaymentTermId].Number)
+                .Select(allocation => new
+                {
+                    allocation.OrderPaymentTermId,
+                    number = terms[allocation.OrderPaymentTermId].Number,
+                    terms[allocation.OrderPaymentTermId].Description,
+                    termAmount = terms[allocation.OrderPaymentTermId].Amount,
+                    terms[allocation.OrderPaymentTermId].DeliveryTerms,
+                    allocation.Amount,
+                }),
+            project = new { project.Project.Id, project.Project.ProjectNo, project.Project.Name },
+        });
+    }
+
     public async Task<ServiceResult<object>> SaveAsync(RequestScope scope, Guid? projectId, Guid? shipmentId, ShipmentInput input, CancellationToken cancellationToken)
     {
         var shipment = shipmentId is Guid id ? await db.ProjectShipments.Include(value => value.Allocations).SingleOrDefaultAsync(value => value.Id == id, cancellationToken) : null;

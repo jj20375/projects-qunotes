@@ -371,7 +371,7 @@ company scope（公司一律取自 JWT，路由不帶 companyId）
 
 ```
 ✅ GET /api/projects/{id}/orders、POST /api/quotes/{id}/order、GET|PUT|DELETE /api/orders/{id}  訂單；由定案報價產生（一份報價一張有效訂單），PUT 只改表頭，合計排除已取消；GET 單筆供「查看訂單」預覽（含所屬專案、來源報價、底下發票／出貨／保固統計）
-✅ GET|POST /api/projects/{id}/shipments、PUT|DELETE /api/shipments/{id}           出貨單；必須對應未取消的訂單並分配付款條件金額（不可超過各期餘額），權限沿用 orders
+✅ GET|POST /api/projects/{id}/shipments、GET|PUT|DELETE /api/shipments/{id}   出貨單；GET 單筆供訂單內容與出貨單表單點開查看（含各期分配與所屬專案）；必須對應未取消的訂單並分配付款條件金額（不可超過各期餘額），權限沿用 orders
 ✅ GET|POST /api/projects/{id}/warranties、PUT|DELETE /api/warranties/{id}         保固書；狀態 active／expiring（90 天內）／expired／note_outstanding／note_returned 與剩餘天數；存檔／刪除回傳專案被自動變更後的狀態
 ✅ GET|POST /api/projects/{id}/invoices、PUT|DELETE /api/invoices/{id}             發票；號碼正規化為 AB-12345678、公司內唯一
 ✅ POST /api/invoices/{id}/payment | void                                         登記累計收款（需 mark_paid）／作廢（需 void，需原因）

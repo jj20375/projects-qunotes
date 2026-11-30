@@ -383,6 +383,22 @@ await step('出貨單：依訂單付款條件分配金額（一張對應多期�
   assert.match(full.data.message, /餘額只剩 0/);
   let remaining = (await call('GET', `/api/orders/${orderId}`, { token: sales })).data.paymentSchedule.map((term) => term.remaining);
   assert.deepEqual(remaining, [0, 0, 29000]);
+  // 訂單內容要看得到每期分給了哪幾張出貨單：訂金 1 張、到貨 2 張（一期分給多張）、驗收 1 張。
+  let schedule = (await call('GET', `/api/orders/${orderId}`, { token: sales })).data.paymentSchedule;
+  assert.deepEqual(schedule.map((term) => term.shipmentCount), [1, 2, 1]);
+  assert.deepEqual(schedule[1].shipments.map((line) => line.amount).sort((x, y) => x - y), [10000, 30000]);
+  assert.ok(schedule[1].shipments.every((line) => line.counted && line.shipmentNo && line.shipDate));
+  // 點開單張出貨單：表頭與各期分配（含期別序號與該期金額），其他業務看不到、未登入被擋。
+  const shipmentDetail = await call('GET', `/api/shipments/${shipmentId}`, { token: sales });
+  assert.equal(shipmentDetail.status, 200, JSON.stringify(shipmentDetail.data));
+  assert.equal(shipmentDetail.data.shipmentNo, `SH-${suffix}-1`);
+  assert.equal(shipmentDetail.data.orderNo, orderNo);
+  assert.equal(shipmentDetail.data.amount, 40000);
+  assert.equal(shipmentDetail.data.project.id, projectId);
+  assert.deepEqual(shipmentDetail.data.allocations.map((line) => [line.number, line.description, line.termAmount, line.amount]), [[1, '訂金', 30000, 30000], [2, '到貨', 40000, 10000]]);
+  assert.equal((await call('GET', `/api/shipments/${shipmentId}`, { token: otherSales })).status, 404, '其他業務看不到這個專案的出貨單');
+  assert.equal((await call('GET', `/api/shipments/00000000-0000-0000-0000-000000000001`, { token: sales })).status, 404);
+  assert.equal((await call('GET', `/api/shipments/${shipmentId}`, {})).status, 401);
 
   // 編輯時排除自己：原分配不變可以存檔。
   assert.equal((await call('PUT', `/api/shipments/${shipmentId}`, { token: sales, body: { ...body, status: 'delivered' } })).status, 200);
@@ -391,6 +407,10 @@ await step('出貨單：依訂單付款條件分配金額（一張對應多期�
   assert.equal((await call('PUT', `/api/shipments/${second.data.id}`, { token: sales, body: { ...secondBody, status: 'cancelled' } })).status, 200);
   remaining = (await call('GET', `/api/orders/${orderId}`, { token: sales })).data.paymentSchedule.map((term) => term.remaining);
   assert.deepEqual(remaining, [0, 30000, 30000], '已取消的出貨單不佔用額度');
+  schedule = (await call('GET', `/api/orders/${orderId}`, { token: sales })).data.paymentSchedule;
+  assert.deepEqual(schedule.map((term) => term.shipmentCount), [1, 1, 0], '張數不含已取消的出貨單');
+  const cancelledLine = schedule[1].shipments.find((line) => line.status === 'cancelled');
+  assert.ok(cancelledLine && cancelledLine.amount === 30000 && cancelledLine.counted === false, '已取消的出貨單仍列出但不佔額度');
   assert.equal((await post({ ...base, shipmentNo: `SH-${suffix}-3`, allocations: [{ orderPaymentTermId: arrival, amount: 20000 }] })).status, 201);
   assert.equal((await call('PUT', `/api/shipments/${second.data.id}`, { token: sales, body: { ...secondBody, status: 'shipped' } })).status, 400, '恢復時第 2 期只剩 10,000');
 

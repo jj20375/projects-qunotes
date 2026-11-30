@@ -74,6 +74,10 @@ export interface OrderPaymentTerm {
   allocated: number;
   /** 尚可分配的餘額 */
   remaining: number;
+  /** 分配到這一期的有效出貨單張數（不含已取消） */
+  shipmentCount: number;
+  /** 分配到這一期的出貨單明細；已取消的也會列出但不佔額度（counted 為 false） */
+  shipments: { shipmentId: string; shipmentNo: string; shipDate: string; status: 'shipped' | 'delivered' | 'cancelled'; amount: number; counted: boolean }[];
 }
 
 /** 訂單明細（自報價複製，鎖定） */
@@ -123,6 +127,16 @@ export interface Shipment {
   allocations: { orderPaymentTermId: string; description: string | null; amount: number }[];
   /** 關聯附件數量 */
   attachmentCount: number;
+}
+
+/** 單張出貨單的完整內容（點開查看用）：表頭、所屬訂單與專案、對訂單各期付款條件的分配 */
+export interface ShipmentDetail extends Omit<Shipment, 'allocations' | 'attachmentCount'> {
+  /** 目前使用者能否修改出貨單 */
+  canUpdate: boolean;
+  /** 對訂單各期付款條件的分配（依期別排序） */
+  allocations: { orderPaymentTermId: string; number: number; description: string; termAmount: number; deliveryTerms: string | null; amount: number }[];
+  /** 所屬專案 */
+  project: { id: string; projectNo: string; name: string };
 }
 
 /** 出貨單存檔輸入；allocations 至少一期 */
@@ -342,6 +356,16 @@ export function updateOrderApi(
  */
 export function deleteOrderApi(id: string): Promise<void> {
   return apiRequest(`/api/orders/${id}`, { method: 'DELETE' });
+}
+
+/**
+ * 取得單張出貨單的完整內容
+ *
+ * @param shipmentId 出貨單識別碼
+ * @returns 傳回出貨單詳細內容；看不到所屬專案時由後端回 404
+ */
+export function getShipmentApi(shipmentId: string): Promise<ShipmentDetail> {
+  return apiRequest(`/api/shipments/${shipmentId}`);
 }
 
 /**

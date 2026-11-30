@@ -4,6 +4,7 @@
  * 訂單內容（側邊抽屜）：由定案報價產生的訂單快照，版面沿用報價單，表頭以「訂單日期」取代報價日期與有效期限。
  *
  * - 顯示客戶資料、明細、金額、付款條件（每期金額、已出貨分配、餘額、交貨條件）與底下出貨單／發票統計。
+ * - 付款條件每期可展開，列出分到這一期的出貨單；點單號開出貨單內容彈窗（ShipmentPreviewModal）。
  * - 明細與付款條件鎖定；有權限時可在這裡修改訂單表頭（訂單日期、客戶 PO 號、狀態、備註）。
  * - 開立發票、建立出貨單選對應訂單時，也用這個抽屜確認訂單內容；來源報價可再開報價預覽（QuotePreviewDrawer）。
  */
@@ -13,6 +14,7 @@ import { message } from 'ant-design-vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import DataTable from '@/app/components/DataTable.vue';
 import QuotePreviewDrawer from '@/app/components/QuotePreviewDrawer.vue';
+import ShipmentPreviewModal from '@/app/components/ShipmentPreviewModal.vue';
 import TermsEditor from '@/app/components/TermsEditor.vue';
 import { dataColumns } from '@/shared/table/data-table';
 import { getOrderApi, updateOrderApi, type OrderItem, type OrderPaymentTerm, type OrderStatus } from '@/shared/services/document-service';
@@ -30,6 +32,7 @@ const order = useQuery({
 });
 const o = computed(() => order.data.value);
 const previewQuoteId = ref<string | null>(null);
+const previewShipmentId = ref<string | null>(null);
 
 const statusLabels: Record<OrderStatus, [string, string]> = {
   received: ['已接單', 'blue'],
@@ -72,8 +75,15 @@ const termColumns = [
   termCol.accessor('deliveryTerms', { header: '交貨條件' }),
   termCol.accessor('amount', { header: '金額', meta: { width: 100, align: 'right' } }),
   termCol.accessor('allocated', { header: '已出貨', meta: { width: 100, align: 'right' } }),
+  termCol.accessor('shipmentCount', { header: '出貨單', meta: { width: 70, align: 'center' } }),
   termCol.accessor('remaining', { header: '餘額', meta: { width: 100, align: 'right' } }),
 ];
+
+const shipmentStatusLabels: Record<string, [string, string]> = {
+  shipped: ['已出貨', 'blue'],
+  delivered: ['已簽收', 'green'],
+  cancelled: ['已取消', 'default'],
+};
 
 const editing = ref(false);
 const saving = ref(false);
@@ -182,16 +192,29 @@ async function saveHeader() {
         </div>
 
         <h4 class="section">付款與交貨條件（金額為{{ baseLabel }}，出貨單依此分配）</h4>
-        <DataTable :data="o.paymentSchedule" :columns="termColumns" row-key="id" size="small" :scroll-x="680" empty-text="沒有付款條件">
+        <DataTable :data="o.paymentSchedule" :columns="termColumns" row-key="id" size="small" :scroll-x="760" empty-text="沒有付款條件">
           <template #cell="{ columnId, record }">
             <template v-if="columnId === 'description'">
               {{ record.description }}<span v-if="record.inputMode === 'percent' && record.percent !== null" class="muted"> {{ record.percent }}%</span>
             </template>
             <template v-else-if="columnId === 'deliveryTerms'"><span class="pre">{{ record.deliveryTerms || '—' }}</span></template>
             <template v-else-if="columnId === 'amount' || columnId === 'allocated'">{{ formatMoney(record[columnId as 'amount']) }}</template>
+            <template v-else-if="columnId === 'shipmentCount'">{{ record.shipmentCount }} 張</template>
             <template v-else-if="columnId === 'remaining'">
               <span :class="{ done: record.remaining === 0 }">{{ formatMoney(record.remaining) }}</span>
             </template>
+          </template>
+          <!-- 展開看這一期分給了哪幾張出貨單；已取消的列出但不佔額度。 -->
+          <template #expanded="{ record }">
+            <div v-if="record.shipments.length" class="term-shipments">
+              <div v-for="line in record.shipments" :key="line.shipmentId" class="term-shipment" :class="{ muted: !line.counted }">
+                <a class="ship-no" @click="previewShipmentId = line.shipmentId">{{ line.shipmentNo }}</a>
+                <span>{{ line.shipDate }}</span>
+                <a-tag :color="shipmentStatusLabels[line.status]?.[1]">{{ shipmentStatusLabels[line.status]?.[0] ?? line.status }}</a-tag>
+                <span class="amt">{{ formatMoney(line.amount) }}<span v-if="!line.counted">（不佔額度）</span></span>
+              </div>
+            </div>
+            <span v-else class="muted">這一期還沒有出貨單</span>
           </template>
         </DataTable>
 
@@ -213,6 +236,7 @@ async function saveHeader() {
       <a-empty v-else-if="!order.isFetching.value" description="找不到訂單" />
     </a-spin>
     <QuotePreviewDrawer :open="!!previewQuoteId" :quote-id="previewQuoteId" @close="previewQuoteId = null" />
+    <ShipmentPreviewModal :open="!!previewShipmentId" :shipment-id="previewShipmentId" @close="previewShipmentId = null" />
   </a-drawer>
 </template>
 
@@ -240,6 +264,21 @@ async function saveHeader() {
 }
 .pre {
   white-space: pre-wrap;
+}
+.term-shipments {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.term-shipment {
+  display: grid;
+  grid-template-columns: 160px 110px 80px 1fr;
+  align-items: center;
+  font-size: 13px;
+}
+.term-shipment .amt {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 .done {
   color: #8c8c8c;

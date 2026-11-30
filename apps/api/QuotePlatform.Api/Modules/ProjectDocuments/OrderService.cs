@@ -94,6 +94,14 @@ public sealed class OrderService(QuoteDbContext db, ProjectAccessService access,
 
         var termIds = order.PaymentSchedule.Select(value => value.Id).ToList();
         var allocated = await AllocatedByTermAsync(termIds, excludeShipmentId: null, cancellationToken);
+        // 已取消的出貨單也列出來供對照，但不計入已分配與張數（counted = false）。
+        var shipmentLines = (await db.ShipmentPaymentAllocations.AsNoTracking()
+                .Where(value => termIds.Contains(value.OrderPaymentTermId))
+                .Join(db.ProjectShipments.AsNoTracking(), allocation => allocation.ShipmentId, shipment => shipment.Id,
+                    (allocation, shipment) => new { allocation.OrderPaymentTermId, ShipmentId = shipment.Id, shipment.ShipmentNo, shipment.ShipDate, shipment.Status, allocation.Amount })
+                .OrderBy(value => value.ShipDate).ThenBy(value => value.ShipmentNo)
+                .ToListAsync(cancellationToken))
+            .ToLookup(value => value.OrderPaymentTermId);
         var canSeeCost = scope.HasOption("quotes", "view_cost");
         var invoices = db.ProjectInvoices.AsNoTracking().Where(value => value.OrderId == orderId && value.Status == "issued");
         return ServiceResult<object>.Ok(new
@@ -154,6 +162,16 @@ public sealed class OrderService(QuoteDbContext db, ProjectAccessService access,
                 value.DeliveryTerms,
                 allocated = allocated.GetValueOrDefault(value.Id),
                 remaining = value.Amount - allocated.GetValueOrDefault(value.Id),
+                shipmentCount = shipmentLines[value.Id].Count(line => line.Status != "cancelled"),
+                shipments = shipmentLines[value.Id].Select(line => new
+                {
+                    line.ShipmentId,
+                    line.ShipmentNo,
+                    line.ShipDate,
+                    line.Status,
+                    line.Amount,
+                    counted = line.Status != "cancelled",
+                }),
             }),
             project = new { project.Project.Id, project.Project.ProjectNo, project.Project.Name },
             shipmentCount = await db.ProjectShipments.CountAsync(value => value.OrderId == orderId, cancellationToken),

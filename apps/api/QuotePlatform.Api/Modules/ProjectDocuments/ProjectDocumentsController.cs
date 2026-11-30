@@ -179,6 +179,16 @@ public sealed class ProjectDocumentsController(ProjectDocumentService service, O
         TryCompany("orders", "read", out var scope) ? ToResult(await shipments.ListAsync(scope, projectId, query, cancellationToken)) : Forbidden();
 
     /// <summary>
+    /// 取得單張出貨單之完整內容：表頭、所屬訂單與專案、對訂單各期付款條件的分配金額。
+    /// </summary>
+    /// <param name="shipmentId">出貨單唯一識別碼。</param>
+    /// <param name="cancellationToken">非同步取消權杖。</param>
+    /// <returns>傳回出貨單詳細物件；看不到所屬專案時回 404。</returns>
+    [HttpGet("shipments/{shipmentId:guid}")]
+    public async Task<ActionResult> GetShipment(Guid shipmentId, CancellationToken cancellationToken) =>
+        TryCompany("orders", "read", out var scope) ? ToResult(await shipments.GetAsync(scope, shipmentId, cancellationToken)) : Forbidden();
+
+    /// <summary>
     /// 於指定專案建立新出貨單。
     /// </summary>
     /// <param name="projectId">專案唯一識別碼。</param>

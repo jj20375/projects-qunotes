@@ -4,7 +4,7 @@
  * 專案的出貨單（可多筆）；每張出貨單掛在一張訂單下（同一張訂單可分批出貨）。簽收單等附件可在展開列或編輯視窗管理（可一次傳多個檔案），新增時先挑檔案、儲存後才上傳。
  *
  * 出貨金額由對訂單付款條件的分配決定：一張出貨單可分配多期、一期也可分給多張出貨單，
- * 但每期分配合計不可超過該期金額。表單即時顯示各期可分配餘額與超額提示（顯示用，後端為準）。
+ * 但每期分配合計不可超過該期金額。表單即時顯示各期可分配餘額與超額提示（顯示用，後端為準），並列出每期已開立的出貨單（點單號開內容彈窗）供開單前對照。
  */
 import { computed, reactive, ref } from 'vue';
 import dayjs, { type Dayjs } from 'dayjs';
@@ -15,6 +15,7 @@ import OrderSelect from '@/app/components/OrderSelect.vue';
 import type { RemoteOption } from '@/app/components/RemoteSelect.vue';
 import { dataColumns } from '@/shared/table/data-table';
 import AttachmentList from '@/app/components/AttachmentList.vue';
+import ShipmentPreviewModal from '@/app/components/ShipmentPreviewModal.vue';
 import type { ProjectDetail } from '@/shared/services/business-service';
 import {
   ACCEPTED_FILE_TYPES,
@@ -56,6 +57,8 @@ const statusLabels: Record<Shipment['status'], [string, string]> = {
 const formOpen = ref(false);
 const form = reactive<Partial<Shipment> & { date?: Dayjs }>({});
 const saving = ref(false);
+/** 點開「已開立的出貨單」查看內容（彈窗疊在表單上方） */
+const previewShipmentId = ref<string | null>(null);
 /** 本次分配金額，以訂單付款條件識別碼為鍵 */
 const amounts = reactive<Record<string, number | null>>({});
 /** 編輯中的出貨單原本的分配（計算可分配餘額時要加回自己） */
@@ -240,17 +243,34 @@ const columns = [
                 <div class="term-head">
                   <span>付款條件</span><span>交貨條件</span><span class="num">可分配</span><span class="num">本次金額</span>
                 </div>
-                <div v-for="term in termRows" :key="term.id" class="term-row">
-                  <span>{{ term.number }}. {{ term.description }}<span class="muted">（{{ formatMoney(term.amount) }}）</span></span>
-                  <span class="muted pre">{{ term.deliveryTerms || '—' }}</span>
-                  <span class="num">
-                    {{ formatMoney(term.available) }}
-                    <a v-if="term.available > 0" class="fill" @click="fillRemaining(term.id, term.available)">全帶</a>
-                  </span>
-                  <span class="num">
-                    <a-input-number v-model:value="amounts[term.id]" :min="0" style="width: 100%" :status="term.over ? 'error' : undefined" />
-                    <div v-if="term.over" class="error">超過可分配餘額</div>
-                  </span>
+                <div v-for="term in termRows" :key="term.id" class="term-block">
+                  <div class="term-row">
+                    <span>
+                      {{ term.number }}. {{ term.description }}<span class="muted">（{{ formatMoney(term.amount) }}）</span>
+                      <span class="muted count">已開立 {{ term.shipmentCount }} 張</span>
+                    </span>
+                    <span class="muted pre">{{ term.deliveryTerms || '—' }}</span>
+                    <span class="num">
+                      {{ formatMoney(term.available) }}
+                      <a v-if="term.available > 0" class="fill" @click="fillRemaining(term.id, term.available)">全帶</a>
+                    </span>
+                    <span class="num">
+                      <a-input-number v-model:value="amounts[term.id]" :min="0" style="width: 100%" :status="term.over ? 'error' : undefined" />
+                      <div v-if="term.over" class="error">超過可分配餘額</div>
+                    </span>
+                  </div>
+                  <!-- 這一期已開立的出貨單：開新單前先對照有哪些、各分了多少；已取消的列出但不佔額度。 -->
+                  <div v-if="term.shipments.length" class="existing">
+                    <div v-for="line in term.shipments" :key="line.shipmentId" class="existing-line" :class="{ muted: !line.counted }">
+                      <a @click="previewShipmentId = line.shipmentId">{{ line.shipmentNo }}</a>
+                      <span>{{ line.shipDate }}</span>
+                      <span>
+                        <a-tag :color="statusLabels[line.status]?.[1]">{{ statusLabels[line.status]?.[0] ?? line.status }}</a-tag>
+                        <a-tag v-if="line.shipmentId === form.id" color="gold">本張</a-tag>
+                      </span>
+                      <span class="num">{{ formatMoney(line.amount) }}<span v-if="!line.counted">（不佔額度）</span></span>
+                    </div>
+                  </div>
                 </div>
                 <div class="term-total">本次出貨金額合計：<strong>{{ formatMoney(allocationTotal) }}</strong></div>
               </div>
@@ -295,6 +315,8 @@ const columns = [
       </a-row>
     </a-form>
   </a-modal>
+
+  <ShipmentPreviewModal :open="!!previewShipmentId" :shipment-id="previewShipmentId" @close="previewShipmentId = null" />
 </template>
 
 <style scoped>
@@ -325,9 +347,29 @@ const columns = [
   padding-bottom: 6px;
   border-bottom: 1px solid #f0f0f0;
 }
-.term-row {
+.term-block {
   padding: 8px 0;
   border-bottom: 1px dashed #f0f0f0;
+}
+.count {
+  display: inline-block;
+  margin-left: 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.existing {
+  margin-top: 6px;
+  padding: 6px 8px;
+  background: #fafafa;
+  border-radius: 4px;
+}
+.existing-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) 100px 120px 1fr;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 24px;
 }
 .num {
   text-align: right;
