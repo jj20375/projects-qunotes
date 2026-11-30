@@ -354,6 +354,7 @@ company scope（公司一律取自 JWT，路由不帶 companyId）
 ✅ GET|PUT|DELETE /api/quotes/{id}                只有草稿可改、可刪
 ✅ POST /api/quotes/{id}/submit | approve | return | send | accept | reject   return、reject 需原因；approve、return 需 quotes:approve
 ✅ POST /api/quotes/{id}/revise                  改版為同單號的新草稿
+✅ POST /api/quotes/{id}/copy                    複製為同專案的新草稿（新單號、版次 0）；任何狀態與版本都能複製，來源不受影響；需 quotes:create
 ✅ POST /api/quotes/fit-total                    試算「調整至目標總價」（整單折讓或分攤到未鎖定品項），只試算不寫入
 ✅ GET  /api/quotes/{id}/pdf | excel             需 export_pdf／export_excel
 ✅ GET  /api/quotes/import-template              匯入範本（與匯出同版面）

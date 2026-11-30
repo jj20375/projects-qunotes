@@ -12,6 +12,7 @@ import { useMe } from '@/app/composables/use-me';
 import { ApiError } from '@/shared/api/http-client';
 import { getClientApi, getProjectApi, type ProjectDetail } from '@/shared/services/business-service';
 import {
+  copyQuoteApi,
   createQuoteApi,
   deleteQuoteApi,
   getQuoteApi,
@@ -237,6 +238,25 @@ async function run(action: QuoteAction) {
   }
 }
 
+/** 複製成同專案的新草稿：新單號，內容沿用目前這一版（含客戶資料、明細與付款條件），來源報價不受影響。 */
+function copyQuote() {
+  Modal.confirm({
+    title: `複製報價單 ${quoteNumber(quote.value!)}？`,
+    content: '會在同一專案建立一張新的草稿報價（新單號），內容沿用這一份；原報價不會改變。',
+    okText: '複製',
+    onOk: async () => {
+      try {
+        const created = await copyQuoteApi(quoteId.value!);
+        message.success(`已複製為 ${created.quoteNo}`);
+        window.location.assign(withBasePath(`/quotes/edit?id=${created.id}`));
+      } catch (error) {
+        message.error((error as Error).message);
+        throw error;
+      }
+    },
+  });
+}
+
 async function submitReason() {
   if (!reason.value.trim()) {
     message.warning('請填寫原因');
@@ -298,6 +318,7 @@ const primaryActions = computed(() => (quote.value?.actions ?? []).filter((actio
             </a-button>
             <a-button v-if="quote.order" @click="viewOrderId = quote.order.id">查看訂單 {{ quote.order.orderNo }}</a-button>
             <a-button v-else-if="quote.status === 'accepted' && can('orders', 'create')" type="primary" @click="createOrderOpen = true">產生訂單</a-button>
+            <a-button v-if="quote.canCopy && can('quotes', 'create')" @click="copyQuote">複製報價單</a-button>
             <a-button v-if="canShowShareLinks" @click="shareOpen = true">客戶簽回連結</a-button>
             <a-button v-if="canOption('quotes', 'export_pdf')" @click="download('pdf')">下載 PDF</a-button>
             <a-button v-if="canOption('quotes', 'export_excel')" @click="download('excel')">下載 Excel</a-button>

@@ -135,6 +135,16 @@ public sealed class QuotesController(QuoteService service, QuoteDocumentService 
         TryCompany("quotes", "update", out var scope) ? ToResult(await service.ReviseAsync(scope, quoteId, cancellationToken)) : Forbidden();
 
     /// <summary>
+    /// 複製報價單：在同一專案建立一張新的草稿報價（新單號），內容沿用來源報價的客戶資料、明細與付款條件。
+    /// </summary>
+    /// <param name="quoteId">來源報價單唯一識別碼（任何狀態與版本皆可）。</param>
+    /// <param name="cancellationToken">非同步取消權杖。</param>
+    /// <returns>傳回新報價單的 ID 與單號。</returns>
+    [HttpPost("quotes/{quoteId:guid}/copy")]
+    public async Task<ActionResult> Copy(Guid quoteId, CancellationToken cancellationToken) =>
+        TryCompany("quotes", "create", out var scope) ? ToResult(await service.CopyAsync(scope, quoteId, cancellationToken)) : Forbidden();
+
+    /// <summary>
     /// 輸出報價單 PDF 文件二進位檔案。
     /// </summary>
     /// <param name="quoteId">報價單唯一識別碼。</param>

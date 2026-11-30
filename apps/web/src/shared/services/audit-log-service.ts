@@ -143,6 +143,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   accept: '客戶接受',
   reject: '客戶拒絕',
   revise: '建立改版',
+  copy: '複製報價單',
   complete: '標示完成',
   reopen: '重新開啟',
   dismiss_next: '不用跟進（舊）',

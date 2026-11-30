@@ -179,6 +179,29 @@ await step('核准 → 送出 → 改版：新版為草稿、舊版不再是最�
   assert.equal((await call('GET', `/api/quotes/${quoteId}`, { token: sales })).data.isLatest, true);
 });
 
+await step('複製報價單：同專案新草稿（新單號、版次 0、內容相同），來源與版本歷史不受影響；看不到的人 404', async () => {
+  const source = (await call('GET', `/api/quotes/${quoteId}`, { token: sales })).data;
+  assert.equal(source.canCopy, true);
+  const copied = await call('POST', `/api/quotes/${quoteId}/copy`, { token: sales });
+  assert.equal(copied.status, 201, JSON.stringify(copied.data));
+  assert.notEqual(copied.data.quoteNo, source.quoteNo, '複製會取新單號');
+  const copy = (await call('GET', `/api/quotes/${copied.data.id}`, { token: sales })).data;
+  assert.equal(copy.status, 'draft');
+  assert.equal(copy.revisionNo, 0);
+  assert.equal(copy.isLatest, true);
+  assert.equal(copy.project.id, source.project.id, '只複製到同一專案');
+  assert.equal(copy.total, source.total);
+  assert.equal(copy.items.length, source.items.length);
+  assert.equal((copy.paymentSchedule ?? []).length, (source.paymentSchedule ?? []).length);
+  assert.equal(copy.revisions.length, 1, '複製不是改版，版本歷史只有自己');
+  const after = (await call('GET', `/api/quotes/${quoteId}`, { token: sales })).data;
+  assert.equal(after.status, 'sent', '來源報價維持原狀態');
+  assert.equal(after.isLatest, true);
+  assert.equal((await call('POST', `/api/quotes/${quoteId}/copy`, { token: otherSales })).status, 404, '其他業務看不到這張報價');
+  assert.equal((await call('POST', `/api/quotes/${quoteId}/copy`, {})).status, 401);
+  assert.equal((await call('DELETE', `/api/quotes/${copied.data.id}`, { token: admin })).status, 204);
+});
+
 let revisionId;
 await step('改版送審後舊版作廢；客戶接受回寫專案成交金額並轉為得標', async () => {
   revisionId = (await call('POST', `/api/quotes/${quoteId}/revise`, { token: sales })).data.id;

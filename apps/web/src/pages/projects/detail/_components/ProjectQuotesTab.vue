@@ -4,12 +4,13 @@
  * 專案底下的報價單：同一報價單號的各版本收合在一起，最新版本在最上面。
  */
 import { computed, reactive, ref } from 'vue';
+import { message, Modal } from 'ant-design-vue';
 import { keepPreviousData, useQuery } from '@tanstack/vue-query';
 import DataTable, { type TableChange } from '@/app/components/DataTable.vue';
 import { dataColumns } from '@/shared/table/data-table';
 import { useMe } from '@/app/composables/use-me';
 import type { ProjectDetail } from '@/shared/services/business-service';
-import { listProjectQuotesApi, type QuoteRow } from '@/shared/services/quote-service';
+import { copyQuoteApi, listProjectQuotesApi, type QuoteRow } from '@/shared/services/quote-service';
 import { formatMoney, quoteNumber, quoteStatusColor, quoteStatusLabel } from '@/shared/types/business';
 import QuoteImportModal from '../../../quotes/_components/QuoteImportModal.vue';
 import { withBasePath } from '@/shared/utils/base-path';
@@ -43,6 +44,25 @@ const rows = computed<QuoteGroup[]>(() => {
   return [...groups.values()].map(([latest, ...older]) => (older.length ? { ...latest, children: older } : latest));
 });
 
+/** 複製成同專案的新草稿；任何狀態與版本都能複製，複製後直接進入新報價。 */
+function copyQuote(row: QuoteRow) {
+  Modal.confirm({
+    title: `複製報價單 ${quoteNumber(row)}？`,
+    content: '會在同一專案建立一張新的草稿報價（新單號），內容沿用這一份；原報價不會改變。',
+    okText: '複製',
+    onOk: async () => {
+      try {
+        const created = await copyQuoteApi(row.id);
+        message.success(`已複製為 ${created.quoteNo}`);
+        window.location.assign(withBasePath(`/quotes/edit?id=${created.id}`));
+      } catch (error) {
+        message.error((error as Error).message);
+        throw error;
+      }
+    },
+  });
+}
+
 const canCreate = computed(() => can('quotes', 'create') && props.project.canWrite && !['closed', 'cancelled'].includes(props.project.status));
 const canImport = computed(() => canCreate.value && (canOption('quotes', 'import_excel') || canOption('quotes', 'import_legacy') || canOption('quotes', 'import_ocr')));
 const col = dataColumns<QuoteGroup>();
@@ -53,6 +73,7 @@ const columns = [
   col.accessor('quoteDate', { header: '報價日期', meta: { width: 110 } }),
   col.accessor('netAmount', { header: '未稅', meta: { width: 120, align: 'right' } }),
   col.accessor('total', { header: '總計', meta: { width: 120, align: 'right' } }),
+  col.display({ id: 'ops', header: '', meta: { width: 70 } }),
 ];
 </script>
 
@@ -70,7 +91,7 @@ const columns = [
     size="small"
     :loading="quotes.isFetching.value"
     :pagination="{ page: paging.page, pageSize: paging.pageSize, total: quotes.data.value?.total ?? 0, showSizeChanger: true, showTotal: (t: number) => `共 ${t} 筆（含舊版本）` }"
-    :scroll-x="760"
+    :scroll-x="830"
     :get-sub-rows="(row: QuoteGroup) => row.children as QuoteGroup[] | undefined"
     @change="onTableChange"
   >
@@ -83,6 +104,9 @@ const columns = [
         <a-tag v-if="record.isExpired" color="red">逾期</a-tag>
       </template>
       <template v-else-if="columnId === 'netAmount' || columnId === 'total'">{{ formatMoney(record[columnId as 'total']) }}</template>
+      <template v-else-if="columnId === 'ops'">
+        <a-button v-if="canCreate" type="link" size="small" @click="copyQuote(record)">複製</a-button>
+      </template>
     </template>
     <template #empty><a-empty description="還沒有報價單" /></template>
   </DataTable>

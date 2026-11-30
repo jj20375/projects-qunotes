@@ -266,6 +266,41 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
         return ServiceResult<object>.Ok(new { quote.Id, quote.Status });
     }
 
+    /// <summary>
+    /// 複製報價單：在同一專案建立一張全新的草稿（新單號、版次 0），內容沿用來源的客戶快照、明細與付款條件分期。
+    /// 與改版不同：改版沿用同單號並把舊版標示為被取代；複製是另一張獨立的報價，來源報價完全不受影響。
+    /// </summary>
+    /// <param name="scope">目前請求的權限範圍。</param>
+    /// <param name="quoteId">來源報價識別碼（任何狀態、任何版本都能複製，含客戶拒絕與舊版本）。</param>
+    /// <param name="cancellationToken">非同步取消權杖。</param>
+    /// <returns>新報價的識別碼與單號。</returns>
+    public async Task<ServiceResult<QuoteCreated>> CopyAsync(RequestScope scope, Guid quoteId, CancellationToken cancellationToken)
+    {
+        var context = await LoadAsync(scope, quoteId, track: true, cancellationToken);
+        if (context is null) return ServiceResult<QuoteCreated>.NotFound("找不到報價單。");
+        if (!context.CanWrite) return ServiceResult<QuoteCreated>.Forbidden("您對此專案只有檢視權限。");
+        var project = context.Project;
+        if (project.Status is ProjectStatuses.Closed or ProjectStatuses.Cancelled) return ServiceResult<QuoteCreated>.BadRequest("已結案或已取消的專案不能新增報價。");
+
+        var setting = await db.CompanySettings.AsNoTracking().SingleOrDefaultAsync(cancellationToken) ?? new CompanySetting();
+        var copy = Copy(context.Quote, scope.UserId);
+        copy.Source = QuoteSources.Copy;
+        copy.QuoteNo = await numbers.NextByPatternAsync(
+            scope.CompanyId!.Value,
+            "quote",
+            setting.QuoteNumberPattern,
+            copy.QuoteDate,
+            candidate => db.Quotes.IgnoreQueryFilters().AnyAsync(value => value.CompanyId == scope.CompanyId && value.QuoteNo == candidate, cancellationToken),
+            cancellationToken);
+        db.Quotes.Add(copy);
+        // 與手動新增相同：專案草稿或未得標時，新增報價就回到「報價中」。
+        if (project.Status == ProjectStatuses.Draft) ChangeProjectStatus(project, ProjectStatuses.Quoting, $"複製報價單 {copy.QuoteNo}", scope.UserId);
+        else if (project.Status == ProjectStatuses.Lost) ChangeProjectStatus(project, ProjectStatuses.Quoting, $"重新報價：複製報價單 {copy.QuoteNo}", scope.UserId);
+        audit.Add(scope.CompanyId, scope.UserId, "quote", copy.Id, "copy", after: new { copy.QuoteNo, copy.ProjectId, copy.Total, copiedFrom = $"{context.Quote.QuoteNo}-R{context.Quote.RevisionNo}" });
+        await db.SaveChangesAsync(cancellationToken);
+        return ServiceResult<QuoteCreated>.Created(new QuoteCreated(copy.Id, copy.QuoteNo));
+    }
+
     /// <summary>改版：複製為同單號的新草稿（RevisionNo + 1）。</summary>
     public async Task<ServiceResult<object>> ReviseAsync(RequestScope scope, Guid quoteId, CancellationToken cancellationToken)
     {
@@ -541,6 +576,7 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
             quote.RejectedAt,
             canSeeCost,
             actions,
+            canCopy = context.CanWrite && context.Project.Status is not (ProjectStatuses.Closed or ProjectStatuses.Cancelled),
             revisions,
             order,
             items = quote.Items.OrderBy(value => value.SortOrder).Select(value => new

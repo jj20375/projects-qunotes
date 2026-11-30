@@ -149,6 +149,8 @@ export interface QuoteDetail extends Required<Omit<QuoteHeader, 'clientId'>> {
   rejectedAt: string | null;
   canSeeCost: boolean;
   actions: QuoteAction[];
+  /** 能否複製成新的草稿報價（專案可寫入且未結案、未取消） */
+  canCopy: boolean;
   revisions: { id: string; revisionNo: number; status: string; total: number; isLatest: boolean }[];
   /** 這份報價目前的有效訂單；沒有或沒有訂單讀取權時為 null */
   order: { id: string; orderNo: string } | null;
@@ -336,6 +338,18 @@ export function deleteQuoteApi(id: string): Promise<void> {
  */
 export function transitionQuoteApi(id: string, action: string, reason?: string): Promise<void> {
   return apiRequest(`/api/quotes/${id}/${action}`, { method: 'POST', body: { reason } });
+}
+
+/**
+ * 複製報價單：在同一專案建立一張新的草稿報價（新單號、版次 0）
+ *
+ * 與改版不同，複製出來的是獨立的另一張報價，來源報價不受影響；任何狀態與版本都能複製。
+ *
+ * @param id 來源報價單識別碼
+ * @returns 傳回新報價單 ID 與單號
+ */
+export function copyQuoteApi(id: string): Promise<{ id: string; quoteNo: string }> {
+  return apiRequest<{ id: string; quoteNo: string }>(`/api/quotes/${id}/copy`, { method: 'POST' });
 }
 
 /**
