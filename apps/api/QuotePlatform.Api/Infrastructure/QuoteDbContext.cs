@@ -819,7 +819,9 @@ public sealed class QuoteDbContext(DbContextOptions<QuoteDbContext> options, Com
             entity.HasKey(value => value.Id);
             entity.Property(value => value.ProjectNo).HasMaxLength(50).IsRequired();
             entity.Property(value => value.Name).HasMaxLength(200).IsRequired();
-            entity.Property(value => value.Status).HasMaxLength(20).IsRequired();
+            entity.Property(value => value.Status).HasMaxLength(20).IsRequired()
+                .HasComment("專案狀態：evaluating 評估中、lost 未成案、in_progress 執行中、completed 已完成、under_warranty 保固中、warranty_expired 已過保、closed 已結案");
+            entity.Property(value => value.WonAt).HasComment("成交時間（第一次進入執行中，通常是客戶接受報價）；戰情室成交率以此計算");
             entity.Property(value => value.ExpectedAmount).HasPrecision(18, 2);
             entity.Property(value => value.ContractAmount).HasPrecision(18, 2);
             entity.Property(value => value.ContractTotal).HasPrecision(18, 2);

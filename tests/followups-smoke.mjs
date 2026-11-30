@@ -352,7 +352,6 @@ await step('專案列表：已逾期、待跟進、沒有下次聯絡的篩選�
 });
 
 await step('提醒範圍：未得標後不算待跟進但待辦保留；已結案的專案只能讀、也不能完成', async () => {
-  await ok(call('POST', `/api/projects/${pB}/status`, { token: salesB, body: { status: 'quoting' } }));
   await ok(call('POST', `/api/projects/${pB}/status`, { token: salesB, body: { status: 'lost', reason: '價格' } }));
   assert.deepEqual(await projectIds('followUp=overdue'), []);
   assert.deepEqual(await projectIds('followUp=pending'), [pA]);

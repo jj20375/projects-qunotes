@@ -3,18 +3,26 @@
  * 專案、報價單與客戶通用業務狀態、常數與格式化工具。
  */
 
-/** 專案狀態顯示名稱與顏色；順序即業務流程順序。 */
+/** 專案狀態顯示名稱與顏色（7 種，可隨時手動變更）；順序即畫面顯示順序。 */
 export const PROJECT_STATUSES = [
-  { value: 'draft', label: '草稿', color: 'default' },
-  { value: 'quoting', label: '報價中', color: 'processing' },
-  { value: 'won', label: '得標', color: 'success' },
-  { value: 'lost', label: '未得標', color: 'error' },
+  { value: 'evaluating', label: '評估中', color: 'processing' },
+  { value: 'lost', label: '未成案', color: 'error' },
   { value: 'in_progress', label: '執行中', color: 'blue' },
-  { value: 'completed', label: '已完工', color: 'cyan' },
+  { value: 'completed', label: '已完成', color: 'cyan' },
+  { value: 'under_warranty', label: '保固中', color: 'green' },
   { value: 'warranty_expired', label: '已過保', color: 'orange' },
   { value: 'closed', label: '已結案', color: 'purple' },
-  { value: 'cancelled', label: '已取消', color: 'default' },
 ] as const;
+
+/**
+ * 已停用的舊狀態：只會出現在專案狀態紀錄（資料已由 migration 轉換），保留名稱讓歷史紀錄看得懂。
+ */
+const LEGACY_PROJECT_STATUSES: Record<string, string> = {
+  draft: '草稿',
+  quoting: '報價中',
+  won: '得標',
+  cancelled: '已取消',
+};
 
 /** 專案狀態鍵值型別 */
 export type ProjectStatus = (typeof PROJECT_STATUSES)[number]['value'];
@@ -26,7 +34,7 @@ export type ProjectStatus = (typeof PROJECT_STATUSES)[number]['value'];
  * @returns 繁體中文顯示文字；若無對應則回傳原字串
  */
 export function projectStatusLabel(status: string): string {
-  return PROJECT_STATUSES.find((item) => item.value === status)?.label ?? status;
+  return PROJECT_STATUSES.find((item) => item.value === status)?.label ?? LEGACY_PROJECT_STATUSES[status] ?? status;
 }
 
 /**

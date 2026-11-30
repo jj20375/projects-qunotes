@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * @component ProjectSelect
- * 專案下拉選單：輸入關鍵字即時查詢（只會列出目前資料範圍看得到的專案），排除已結案與已取消。
+ * 專案下拉選單：輸入關鍵字即時查詢（只會列出目前資料範圍看得到的專案），排除已結案。
  */
 import { ref } from 'vue';
 import { searchProjectsApi } from '@/shared/services/business-service';
@@ -9,7 +9,8 @@ import { searchProjectsApi } from '@/shared/services/business-service';
 const props = defineProps<{ value?: string | null; placeholder?: string; initialLabel?: string }>();
 const emit = defineEmits<{ 'update:value': [value: string | undefined] }>();
 
-const openStatuses = ['draft', 'quoting', 'won', 'lost', 'in_progress', 'completed', 'warranty_expired'];
+// 已結案的專案不再新增單據，下拉只列其他狀態（篩選由後端處理）。
+const openStatuses = ['evaluating', 'lost', 'in_progress', 'completed', 'under_warranty', 'warranty_expired'];
 const options = ref<{ value: string; label: string }[]>([]);
 const loading = ref(false);
 let timer: ReturnType<typeof setTimeout> | undefined;

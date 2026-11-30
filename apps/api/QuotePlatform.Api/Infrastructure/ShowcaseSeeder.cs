@@ -206,7 +206,7 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
             CreatedAt = At(created, 10),
         };
         db.Projects.Add(project);
-        db.ProjectStatusHistories.Add(new ProjectStatusHistory { ProjectId = project.Id, ToStatus = ProjectStatuses.Draft, ChangedBy = owner, ChangedAt = project.CreatedAt });
+        db.ProjectStatusHistories.Add(new ProjectStatusHistory { ProjectId = project.Id, ToStatus = ProjectStatuses.Evaluating, ChangedBy = owner, ChangedAt = project.CreatedAt });
         foreach (var (member, role) in deal.Members)
         {
             db.ProjectMembers.Add(new ProjectMember { ProjectId = project.Id, UserId = users[member], CompanyId = companyId, ProjectRole = role, AddedBy = owner, AddedAt = At(created, 11) });
@@ -223,7 +223,6 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
                 Advance(first, QuoteStatuses.Sent, null, owner);
                 first.Status = QuoteStatuses.Superseded;
                 first.IsLatest = false;
-                ChangeStatus(project, ProjectStatuses.Quoting, $"建立報價單 {first.QuoteNo}", first.CreatedAt, owner);
                 quote = BuildQuote(project, client, owner, deal, quoteDate, deal.DiscountPercent);
                 quote.QuoteNo = first.QuoteNo;
                 quote.RevisionNo = 1;
@@ -234,7 +233,6 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
             else
             {
                 quote = await NewQuoteAsync(project, client, owner, deal, quoteDate, deal.DiscountPercent, cancellationToken);
-                ChangeStatus(project, ProjectStatuses.Quoting, $"建立報價單 {quote.QuoteNo}", quote.CreatedAt, owner);
             }
             var decidedOn = deal.DecidedOn is DateOnly decided ? Clip(decided) : (DateOnly?)null;
             Advance(quote, deal.QuoteStatus, decidedOn, owner, deal.Reason);
@@ -244,7 +242,7 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
                 project.ContractAmount = quote.NetAmount;
                 project.ContractTotal = quote.Total;
                 project.WonAt = quote.AcceptedAt;
-                ChangeStatus(project, ProjectStatuses.Won, $"客戶接受報價 {quote.QuoteNo}-R{quote.RevisionNo}", quote.AcceptedAt!.Value, owner);
+                ChangeStatus(project, ProjectStatuses.InProgress, $"客戶接受報價 {quote.QuoteNo}-R{quote.RevisionNo}", quote.AcceptedAt!.Value, owner);
                 await AddFulfilmentAsync(deal, project, client, quote, owner, cancellationToken);
             }
             else if (quote.Status == QuoteStatuses.Rejected)
@@ -252,16 +250,17 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
                 ChangeStatus(project, ProjectStatuses.Lost, deal.Reason, quote.RejectedAt!.Value.AddHours(2), owner);
             }
         }
-        if (deal.Status == ProjectStatuses.Cancelled && deal.EndedOn is DateOnly endedOn)
+        // 沒走到客戶回覆就放棄的案子（例如客戶改由內部處理）：由人工改為未成案。
+        if (deal.Status == ProjectStatuses.Lost && deal.EndedOn is DateOnly endedOn)
         {
-            ChangeStatus(project, ProjectStatuses.Cancelled, deal.Reason, At(Clip(endedOn), 15), owner);
+            ChangeStatus(project, ProjectStatuses.Lost, deal.Reason, At(Clip(endedOn), 15), owner);
         }
 
         AddFollowUps(deal, project, client);
         await db.SaveChangesAsync(cancellationToken);
     }
 
-    /// <summary>訂單、出貨、發票、保固與後續的專案狀態（執行中、已完工、已結案）。</summary>
+    /// <summary>訂單、出貨、發票、保固與後續的專案狀態（執行中、已完成、保固中、已過保、已結案）。</summary>
     private async Task AddFulfilmentAsync(Deal deal, Project project, Client client, Quote quote, Guid owner, CancellationToken cancellationToken)
     {
         var acceptedOn = DateOnly.FromDateTime(quote.AcceptedAt!.Value.ToOffset(BusinessTime.Offset).DateTime);
@@ -270,12 +269,7 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
         var orderNo = await numbers.NextAsync(companyId, "order", $"O{orderDate:yyyyMM}-", orderDate.ToString("yyyyMM"), OrderRules.NumberDigits, cancellationToken);
         var order = OrderRules.FromQuote(quote, orderNo, orderDate, owner);
         order.CustomerPoNo = $"PO-{client.Code}-{orderDate:yyMMdd}";
-        order.Status = deal.Status switch
-        {
-            ProjectStatuses.Won => "received",
-            ProjectStatuses.InProgress => "in_progress",
-            _ => "delivered",
-        };
+        order.Status = deal.Status == ProjectStatuses.InProgress ? "in_progress" : "delivered";
         order.Note = deal.OrderNote;
         order.CreatedAt = At(orderDate, 16);
         db.ProjectOrders.Add(order);
@@ -289,21 +283,30 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
             ProjectStatuses.Closed => 3,
             _ => 0,
         };
-        var startedOn = Clip(orderDate.AddDays(3));
         var completedOn = Clip(orderDate.AddDays(deal.DurationDays));
-        if (stages >= 1) ChangeStatus(project, ProjectStatuses.InProgress, "設備進場，開始施工", At(startedOn, 9), owner);
+        // 客戶接受報價時已進入執行中，這裡只補後續階段。
         if (stages >= 2) ChangeStatus(project, ProjectStatuses.Completed, "完工驗收", At(completedOn, 17), owner);
         // 保固書附銀行本票。已結案的案子：保固已到期的，代表到期後一週取回本票、系統自動結案；
         // 保固還沒到期的，視為人工結案（款項收齊），這張保固書不附本票，避免出現「提前取回本票」這種不自然的資料。
         var warrantyStart = orderDate.AddDays(deal.WarrantyStartAfterOrderDays);
-        var hasWarranty = deal.WarrantyMonths > 0 && warrantyStart <= today;
+        // 保固開始日還沒到的保固書也建立（狀態為尚未開始），專案不會因此進入保固中。
+        var hasWarranty = deal.WarrantyMonths > 0;
+        var warrantyStarted = hasWarranty && warrantyStart <= today;
+        // 保固階段的狀態紀錄不早於完工日（保固開始日早於完工時，以完工隔天記錄）。
+        var underWarrantyOn = warrantyStart > completedOn ? warrantyStart : completedOn.AddDays(1);
         var warrantyEnd = warrantyStart.AddMonths(deal.WarrantyMonths).AddDays(-1);
         var closedByWarranty = stages >= 3 && hasWarranty && warrantyEnd < today;
         DateOnly? noteReturnedOn = null;
         if (stages >= 3)
         {
             var closedOn = closedByWarranty ? Clip(warrantyEnd.AddDays(7)) : Clip(completedOn.AddDays(30));
-            if (closedByWarranty) noteReturnedOn = closedOn;
+            if (closedByWarranty)
+            {
+                noteReturnedOn = closedOn;
+                // 與系統規則相同：保固開始 → 保固中，到期本票未取回 → 已過保，取回本票 → 已結案。
+                ChangeStatus(project, ProjectStatuses.UnderWarranty, "系統：已到保固開始日，改為保固中", At(underWarrantyOn, 9), owner);
+                ChangeStatus(project, ProjectStatuses.WarrantyExpired, "系統：保固已到期，本票尚未取回", At(warrantyEnd.AddDays(1), 9), owner);
+            }
             project.ClosedAt = At(closedOn, 17);
             ChangeStatus(project, ProjectStatuses.Closed, closedByWarranty ? "系統：保固書皆已完成（本票已取回或保固已到期），自動結案" : "款項收齊，結案", project.ClosedAt.Value, owner);
         }
@@ -385,12 +388,13 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
                 PromissoryNoteReturnedOn = noteReturnedOn,
                 PromissoryNoteReturnedBy = noteReturnedOn is null ? null : owner,
                 CreatedBy = owner,
-                CreatedAt = At(warrantyStart, 15),
+                CreatedAt = At(warrantyStarted ? warrantyStart : today, 15),
             });
-            // 已完工但保固已到期、本票還沒取回：與系統規則相同，改為已過保。
-            if (deal.Status == ProjectStatuses.Completed && warrantyEnd < today)
+            // 已完成的案子依保固書推進，與系統規則相同：已到保固開始日 → 保固中；保固到期、本票還沒取回 → 已過保。
+            if (deal.Status == ProjectStatuses.Completed && warrantyStarted)
             {
-                ChangeStatus(project, ProjectStatuses.WarrantyExpired, "系統：保固已到期，本票尚未取回", At(warrantyEnd.AddDays(1), 9), owner);
+                ChangeStatus(project, ProjectStatuses.UnderWarranty, "系統：已到保固開始日，改為保固中", At(underWarrantyOn, 9), owner);
+                if (warrantyEnd < today) ChangeStatus(project, ProjectStatuses.WarrantyExpired, "系統：保固已到期，本票尚未取回", At(warrantyEnd.AddDays(1), 9), owner);
             }
         }
     }
@@ -595,7 +599,7 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
             PaymentTerms = "訂金 30%、第一批到貨 40%、驗收 30%", OrderNote = "分兩批出貨：交換器與防火牆、無線基地台",
             Shipments = [new(17, "delivered", 0, "第一批：交換器與防火牆"), new(32, "shipped", 1, "第二批：無線基地台")],
             Invoices = [new(0.3m, 2, 30, true, "訂金 30%"), new(0.4m, 18, 45, false, "第一批到貨 40%"), new(0.3m, 75, 30, false, "驗收款 30%")],
-            WarrantyMonths = 12, WarrantyStartAfterOrderDays = 17, WarrantySubject = "網路交換器與防火牆",
+            WarrantyMonths = 12, WarrantyStartAfterOrderDays = 75, WarrantySubject = "網路交換器與防火牆",
             Members = [("manager", ProjectRoles.Manager), ("engineer", ProjectRoles.Viewer)],
             FollowUps =
             [
@@ -606,17 +610,17 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
                 new(T(-1), 9, "amy", FollowUpTypes.Call, "確認第二批到貨時間", "物流顯示已出貨，預計後天送達二廠。", 1, T(3), "第二批到貨驗收"),
             ],
         };
-        yield return new("會議室影音與網路", "海悅酒店", "kevin", M(2, 5), ProjectStatuses.Won, 220000, [L("NW-SW24", 2), L("NW-AP6", 12), L("SV-INST", 1)])
+        yield return new("會議室影音與網路", "海悅酒店", "kevin", M(2, 5), ProjectStatuses.InProgress, 220000, [L("NW-SW24", 2), L("NW-AP6", 12), L("SV-INST", 1)])
         {
             QuoteDate = M(1, 2), QuoteStatus = accepted, DecidedOn = M(1, 15), OrderAfterDays = 5,
             FollowUps = [new(T(-4), 15, "kevin", FollowUpTypes.Call, "確認進場施工日期", "黃經理希望避開週末婚宴檔期。", 0, T(5), "排定施工時段")],
         };
-        yield return new("急診資訊機房擴充", "青峰醫院", "david", M(1, 10), ProjectStatuses.Won, 600000, [L("SV-R740", 2), L("ST-NAS8", 1), L("SV-INST", 1), L("SV-MA1Y", 1)])
+        yield return new("急診資訊機房擴充", "青峰醫院", "david", M(1, 10), ProjectStatuses.InProgress, 600000, [L("SV-R740", 2), L("ST-NAS8", 1), L("SV-INST", 1), L("SV-MA1Y", 1)])
         {
             QuoteDate = M(1, 20), QuoteStatus = accepted, DecidedOn = T(-3), OrderAfterDays = 1,
             FollowUps = [new(T(-3), 14, "david", FollowUpTypes.Meeting, "院方簽回報價", "鄭組長確認預算已核定，下週安排上線時段。", 0, T(7), "與資訊組確認停機時段")],
         };
-        yield return new("研發大樓網路規劃", "晨光生技", "amy", M(1, 8), ProjectStatuses.Quoting, 700000, [L("NW-SW48", 4), L("NW-AP6", 30), L("CB-CAT6", 80), L("SV-INST", 2)])
+        yield return new("研發大樓網路規劃", "晨光生技", "amy", M(1, 8), ProjectStatuses.Evaluating, 700000, [L("NW-SW48", 4), L("NW-AP6", 30), L("CB-CAT6", 80), L("SV-INST", 2)])
         {
             QuoteDate = M(1, 28), QuoteStatus = QuoteStatuses.Sent,
             FollowUps =
@@ -625,17 +629,17 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
                 new(T(-5), 16, "amy", FollowUpTypes.Call, "吳協理表示內部評估中", "競爭對手也有報價，客戶在意保固年限。", 0, T(-2), "提供延長保固方案"),
             ],
         };
-        yield return new("宿舍網路升級", "明德科大", "david", M(1, 18), ProjectStatuses.Quoting, 1300000, [L("NW-SW48", 10), L("NW-AP6", 80), L("SV-INST", 3)])
+        yield return new("宿舍網路升級", "明德科大", "david", M(1, 18), ProjectStatuses.Evaluating, 1300000, [L("NW-SW48", 10), L("NW-AP6", 80), L("SV-INST", 3)])
         {
             QuoteDate = T(-2), QuoteStatus = QuoteStatuses.PendingApproval, PaymentTerms = "驗收後 30 天",
             FollowUps = [new(T(-3), 10, "david", FollowUpTypes.Visit, "現場勘查學生宿舍", "共 4 棟、每層 2 台基地台；預計寒假施工。", 0, T(4), "主管核准後寄出報價")],
         };
-        yield return new("新建案工地網路", "安和建設", "kevin", T(-3), ProjectStatuses.Quoting, 280000, [L("NW-SW24", 3), L("NW-AP6", 10), L("NW-FW1", 1), L("SV-INST", 1)])
+        yield return new("新建案工地網路", "安和建設", "kevin", T(-3), ProjectStatuses.Evaluating, 280000, [L("NW-SW24", 3), L("NW-AP6", 10), L("NW-FW1", 1), L("SV-INST", 1)])
         {
             QuoteDate = T(-1), QuoteStatus = QuoteStatuses.Draft,
             FollowUps = [new(T(-2), 11, "kevin", FollowUpTypes.Call, "林副理詢問工地臨時網路", "工期約 18 個月，需要監控與門禁網路。", 0, T(2), "完成報價送審")],
         };
-        yield return new("新竹分所開設", "宏信會計", "david", T(-5), ProjectStatuses.Draft, 350000, [])
+        yield return new("新竹分所開設", "宏信會計", "david", T(-5), ProjectStatuses.Evaluating, 350000, [])
         {
             FollowUps = [new(T(-4), 15, "david", FollowUpTypes.Visit, "蘇會計師說明新分所需求", "約 25 人座位、需要獨立 VPN 連回總所。", 0, T(1), "提出規劃建議")],
         };
@@ -644,7 +648,7 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
             QuoteDate = M(3, 20), QuoteStatus = QuoteStatuses.Rejected, DecidedOn = M(2, 10), Reason = "客戶預算刪減，延到明年再議",
             FollowUps = [new(M(2, 10), 10, "kevin", FollowUpTypes.Call, "客戶告知預算刪減", "劉主任表示明年第一季會重新編列預算。", 1)],
         };
-        yield return new("舊廠機房搬遷", "瑞峰精密", "amy", M(4, 1), ProjectStatuses.Cancelled, 260000, [L("SV-MOVE", 1), L("SV-R740", 1), L("SV-INST", 1)])
+        yield return new("舊廠機房搬遷", "瑞峰精密", "amy", M(4, 1), ProjectStatuses.Lost, 260000, [L("SV-MOVE", 1), L("SV-R740", 1), L("SV-INST", 1)])
         { QuoteDate = M(4, 5), QuoteStatus = QuoteStatuses.Draft, EndedOn = M(3, 2), Reason = "客戶改由集團資訊部自行處理" };
     }
 

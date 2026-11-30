@@ -112,7 +112,6 @@ await step('準備：業務 A 五個專案（逾期、今天、七天內、二�
     b: await create(salesB, 'NT-B逾期'),
   };
   // 先把專案改成未得標再寫跟進：背景工作每 5 秒掃描，先寫會有機會在改狀態前就被通知。
-  await ok(call('POST', `/api/projects/${projects.lost}/status`, { token: salesA, body: { status: 'quoting' } }));
   await ok(call('POST', `/api/projects/${projects.lost}/status`, { token: salesA, body: { status: 'lost', reason: '價格' } }));
   const record = (token, project, next, summary) => ok(write(token, project, { type: 'call', summary, nextFollowUpOn: next }), [201]);
   await record(salesA, projects.over, taipeiDate(-3), '寄修正版報價');

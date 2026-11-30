@@ -166,7 +166,7 @@ public sealed class Project : ICompanyOwned, ISoftDelete
     public User Owner { get; set; } = null!;
 
     /// <summary>專案狀態；定義於 <see cref="ProjectStatuses"/>。</summary>
-    public string Status { get; set; } = ProjectStatuses.Draft;
+    public string Status { get; set; } = ProjectStatuses.Evaluating;
 
     /// <summary>專案預計或實際開始日期。</summary>
     public DateOnly? StartDate { get; set; }
@@ -177,7 +177,7 @@ public sealed class Project : ICompanyOwned, ISoftDelete
     /// <summary>預估專案金額。</summary>
     public decimal? ExpectedAmount { get; set; }
 
-    /// <summary>成交未稅金額；由已接受或得標之報價回寫。</summary>
+    /// <summary>成交未稅金額；由已接受之報價合計回寫。</summary>
     public decimal? ContractAmount { get; set; }
 
     /// <summary>成交含稅總金額。</summary>
@@ -189,7 +189,7 @@ public sealed class Project : ICompanyOwned, ISoftDelete
     /// <summary>專案說明或目標描述。</summary>
     public string? Description { get; set; }
 
-    /// <summary>專案成交／得標確認時間戳記。</summary>
+    /// <summary>專案成交時間（第一次進入執行中，通常是客戶接受報價）；戰情室成交率以此計算。</summary>
     public DateTimeOffset? WonAt { get; set; }
 
     /// <summary>專案結案確認時間戳記。</summary>
@@ -298,64 +298,45 @@ public sealed class NumberSequence : ICompanyOwned
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
-/// <summary>專案狀態與允許的轉換流程。</summary>
+/// <summary>
+/// 專案狀態（7 種，可隨時手動變更）。
+/// 系統自動轉換：客戶接受報價 → 執行中；未成案又開始報價 → 評估中；保固書依日期與本票推進保固中／已過保／已結案（見 WarrantyProjectSync）。
+/// 舊資料的草稿、報價中、得標、已取消已由 migration 轉換；只會留在狀態紀錄裡，前端保留它們的顯示名稱。
+/// </summary>
 public static class ProjectStatuses
 {
-    /// <summary>草稿狀態：初期規劃中，尚未正式向客戶報價。</summary>
-    public const string Draft = "draft";
+    /// <summary>評估中：新增專案的預設狀態，含報價往來階段。</summary>
+    public const string Evaluating = "evaluating";
 
-    /// <summary>報價中狀態：已開立並向客戶提出報價單，等待回應。</summary>
-    public const string Quoting = "quoting";
-
-    /// <summary>得標／成案狀態：客戶接受報價或正式得標，進入執行階段。</summary>
-    public const string Won = "won";
-
-    /// <summary>未得標／失案狀態：客戶婉拒報價或未得標；可重新啟動報價。</summary>
+    /// <summary>未成案：客戶婉拒、未得標或專案放棄；必填原因。之後又開始報價會自動回到評估中。</summary>
     public const string Lost = "lost";
 
-    /// <summary>執行中狀態：得標後進行採購、備料、出貨等履約作業。</summary>
+    /// <summary>執行中：客戶接受報價後進行採購、備料、出貨等履約作業。</summary>
     public const string InProgress = "in_progress";
 
-    /// <summary>已完工狀態：所有訂單與履約交付項目完成驗收。</summary>
+    /// <summary>已完成：交付驗收完成。</summary>
     public const string Completed = "completed";
 
-    /// <summary>已過保狀態：保固已到期但銀行本票尚未取回；由系統依保固書自動設定。</summary>
+    /// <summary>保固中：有保固書且已到保固開始日；由系統依保固書自動設定。</summary>
+    public const string UnderWarranty = "under_warranty";
+
+    /// <summary>已過保：保固已到期但銀行本票尚未取回；由系統依保固書自動設定。</summary>
     public const string WarrantyExpired = "warranty_expired";
 
-    /// <summary>已結案狀態：保固書全部完成（本票已取回或保固已到期）時由系統自動結案，或由具結案權限者手動結案。</summary>
+    /// <summary>已結案：保固書全部完成（本票已取回或沒附本票且已到期）時由系統自動結案，或由具結案權限者手動結案。</summary>
     public const string Closed = "closed";
 
-    /// <summary>已取消狀態：專案因故廢止或放棄，可退回草稿重新評估。</summary>
-    public const string Cancelled = "cancelled";
-
-    /// <summary>所有定義的專案狀態清單。</summary>
-    public static readonly string[] All = [Draft, Quoting, Won, Lost, InProgress, Completed, WarrantyExpired, Closed, Cancelled];
+    /// <summary>所有專案狀態，順序即畫面顯示順序。</summary>
+    public static readonly string[] All = [Evaluating, Lost, InProgress, Completed, UnderWarranty, WarrantyExpired, Closed];
 
     /// <summary>
-    /// 狀態流程：草稿 → 報價中 → 得標／未得標 → 執行中 → 已完工 → 已結案；未得標可重新報價（回到報價中），客戶回頭接受時也可直接改為得標；已取消可回到草稿。
-    /// 進入 closed 另需 <c>projects:close</c> 子功能。
-    /// 已過保與「依保固書自動結案／取消結案」由系統處理（見 WarrantyProjectSync），不經過這張表；人工只能從已過保結案。
+    /// 手動變更：7 種狀態之間可任意切換，只是不能改成目前同一個狀態。
+    /// 改成已結案另需 <c>projects:close</c>（由服務檢查）。
     /// </summary>
-    public static readonly IReadOnlyDictionary<string, string[]> Transitions = new Dictionary<string, string[]>
-    {
-        [Draft] = [Quoting, Cancelled],
-        [Quoting] = [Won, Lost, Draft, Cancelled],
-        [Won] = [InProgress, Cancelled],
-        [Lost] = [Quoting, Won, Closed],
-        [InProgress] = [Completed, Cancelled],
-        [Completed] = [Closed, InProgress],
-        [WarrantyExpired] = [Closed],
-        [Closed] = [],
-        [Cancelled] = [Draft],
-    };
-
-    /// <summary>
-    /// 檢查專案是否允許從指定來源狀態轉換至目標狀態。
-    /// </summary>
-    /// <param name="from">來源狀態。</param>
+    /// <param name="from">目前狀態。</param>
     /// <param name="to">目標狀態。</param>
-    /// <returns>若符合狀態機流程則回傳 true；否則為 false。</returns>
-    public static bool CanTransition(string from, string to) => Transitions.TryGetValue(from, out var next) && next.Contains(to);
+    /// <returns>目標是有效狀態且不同於目前狀態時為 true。</returns>
+    public static bool CanTransition(string from, string to) => from != to && All.Contains(to);
 }
 
 /// <summary>專案成員的角色權限層級。</summary>

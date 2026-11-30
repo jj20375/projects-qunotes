@@ -9,6 +9,10 @@ namespace QuotePlatform.Api.Modules.Projects;
 public sealed class ProjectService(QuoteDbContext db, ProjectAccessService access, ClientAccessService clientAccess, NumberSequenceService numbers, AuditService audit, FollowUpService followUps)
 {
     private static readonly string[] SortFields = ["createdAt", "projectNo", "name", "startDate", "endDate", "expectedAmount", "contractAmount", "status", "nextFollowUpOn", "lastFollowUpAt"];
+    private async Task<bool> IsDeletableAsync(Project project, CancellationToken cancellationToken) =>
+        project.Status == ProjectStatuses.Lost
+        || (project.Status == ProjectStatuses.Evaluating && !await db.Quotes.AnyAsync(value => value.ProjectId == project.Id, cancellationToken));
+
     private static readonly string[] FollowUpSortFields = ["nextFollowUpOn", "lastFollowUpAt"];
 
     public async Task<ServiceResult<object>> SearchAsync(RequestScope scope, ProjectSearchQuery query, CancellationToken cancellationToken)
@@ -108,15 +112,16 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
             orderTotal = scope.Has("orders", "read") ? await db.ProjectOrders.Where(value => value.ProjectId == projectId && value.Status != "cancelled").SumAsync(value => (decimal?)value.Total, cancellationToken) ?? 0 : (decimal?)null,
             invoicedTotal = scope.Has("invoices", "read") ? await db.ProjectInvoices.Where(value => value.ProjectId == projectId && value.Status == "issued").SumAsync(value => (decimal?)value.TotalAmount, cancellationToken) ?? 0 : (decimal?)null,
             paidTotal = scope.Has("invoices", "read") ? await db.ProjectInvoices.Where(value => value.ProjectId == projectId && value.Status == "issued").SumAsync(value => (decimal?)value.PaidAmount, cancellationToken) ?? 0 : (decimal?)null,
-            activeWarranties = scope.Has("warranties", "read") ? await db.ProjectWarranties.CountAsync(value => value.ProjectId == projectId && value.EndDate >= today, cancellationToken) : (int?)null,
+            activeWarranties = scope.Has("warranties", "read") ? await db.ProjectWarranties.CountAsync(value => value.ProjectId == projectId && value.StartDate <= today && value.EndDate >= today, cancellationToken) : (int?)null,
         };
 
         var canReadFollowUps = scope.Has("followups", "read");
         var nextAction = canReadFollowUps && project.NextFollowUpOn is not null ? await followUps.NextActionAsync(projectId, cancellationToken) : null;
         var pendingFollowUps = canReadFollowUps ? await db.ProjectFollowUps.CountAsync(value => value.ProjectId == projectId && value.Status == FollowUpStatuses.Pending, cancellationToken) : (int?)null;
         var nextStatuses = projectAccess.CanWrite
-            ? ProjectStatuses.Transitions[project.Status].Where(value => value != ProjectStatuses.Closed || scope.HasOption("projects", "close")).ToArray()
+            ? ProjectStatuses.All.Where(value => ProjectStatuses.CanTransition(project.Status, value) && (value != ProjectStatuses.Closed || scope.HasOption("projects", "close"))).ToArray()
             : [];
+        var canDelete = projectAccess.CanWrite && scope.Has("projects", "delete") && await IsDeletableAsync(project, cancellationToken);
         return ServiceResult<object>.Ok(new
         {
             project.Id,
@@ -145,7 +150,7 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
             myRole = project.OwnerUserId == scope.UserId ? "owner" : projectAccess.MemberRole,
             canWrite = projectAccess.CanWrite,
             canManageMembers = projectAccess.CanManageMembers,
-            canDelete = projectAccess.CanWrite && scope.Has("projects", "delete") && project.Status is ProjectStatuses.Draft or ProjectStatuses.Cancelled,
+            canDelete,
             nextStatuses,
             summary,
             members,
@@ -206,14 +211,15 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
         if (!projectAccess.CanWrite) return ServiceResult<object>.Forbidden("您對此專案只有檢視權限。");
         var project = projectAccess.Project;
         var target = request.Status ?? string.Empty;
-        if (!ProjectStatuses.CanTransition(project.Status, target)) return ServiceResult<object>.BadRequest($"專案狀態不可從 {project.Status} 變更為 {target}。");
+        if (!ProjectStatuses.CanTransition(project.Status, target)) return ServiceResult<object>.BadRequest(target == project.Status ? "專案已經是這個狀態。" : "專案狀態不正確。");
         if (target == ProjectStatuses.Closed && !scope.HasOption("projects", "close")) return ServiceResult<object>.Forbidden("沒有結案的權限。");
-        if (target is ProjectStatuses.Lost or ProjectStatuses.Cancelled && string.IsNullOrWhiteSpace(request.Reason)) return ServiceResult<object>.BadRequest("請填寫未得標或取消的原因。");
+        if (target == ProjectStatuses.Lost && string.IsNullOrWhiteSpace(request.Reason)) return ServiceResult<object>.BadRequest("請填寫未成案的原因。");
 
         var now = DateTimeOffset.UtcNow;
         db.ProjectStatusHistories.Add(new ProjectStatusHistory { ProjectId = projectId, FromStatus = project.Status, ToStatus = target, Reason = Clean(request.Reason), ChangedBy = scope.UserId, ChangedAt = now });
         project.Status = target;
-        if (target == ProjectStatuses.Won) project.WonAt = now;
+        // 成交時間只記第一次進入執行中；之後來回切換不改寫，戰情室成交率才不會重複計算。
+        if (target == ProjectStatuses.InProgress) project.WonAt ??= now;
         project.ClosedAt = target == ProjectStatuses.Closed ? now : null;
         project.UpdatedBy = scope.UserId;
         project.UpdatedAt = now;
@@ -222,14 +228,14 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
         return ServiceResult<object>.Ok(new { project.Id, project.Status });
     }
 
-    /// <summary>只有草稿或已取消的專案可刪除（軟刪除）；進入報價後的專案必須保留紀錄。</summary>
+    /// <summary>只有「評估中且沒有任何報價」或「未成案」的專案可刪除（軟刪除）；有報價往來的進行中專案必須保留紀錄。</summary>
     public async Task<ServiceResult<Empty>> DeleteAsync(RequestScope scope, Guid projectId, CancellationToken cancellationToken)
     {
         var projectAccess = await access.GetAsync(scope, projectId, track: true, cancellationToken);
         if (projectAccess is null) return ServiceResult<Empty>.NotFound("找不到專案。");
         if (!projectAccess.CanWrite) return ServiceResult<Empty>.Forbidden("您對此專案只有檢視權限。");
         var project = projectAccess.Project;
-        if (project.Status is not (ProjectStatuses.Draft or ProjectStatuses.Cancelled)) return ServiceResult<Empty>.BadRequest("只有草稿或已取消的專案可以刪除。");
+        if (!await IsDeletableAsync(project, cancellationToken)) return ServiceResult<Empty>.BadRequest("只有評估中且還沒有報價、或未成案的專案可以刪除。");
         project.IsDeleted = true;
         project.DeletedAt = DateTimeOffset.UtcNow;
         project.UpdatedBy = scope.UserId;
@@ -341,7 +347,7 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
         };
     }
 
-    /// <summary>跟進狀態篩選；待跟進不含未得標、結案、取消的專案，逾期以台灣時間的今天為準。</summary>
+    /// <summary>跟進狀態篩選；待跟進不含未成案、已結案的專案，逾期以台灣時間的今天為準。</summary>
     private static IQueryable<Project> ApplyFollowUpFilter(IQueryable<Project> projects, string? followUp)
     {
         var inactive = FollowUpRules.InactiveProjectStatuses.ToList();

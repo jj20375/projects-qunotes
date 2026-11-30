@@ -146,7 +146,8 @@ await step('業務建立專案：預設自己部門、專案編號格式', async
   const detail = (await call('GET', `/api/projects/${projects.A}`, { token: sales })).data;
   assert.equal(detail.departmentName, '業務一課');
   assert.equal(detail.myRole, 'owner');
-  assert.deepEqual(detail.nextStatuses, ['quoting', 'cancelled']);
+  assert.equal(detail.status, 'evaluating', '新增專案預設為評估中');
+  assert.deepEqual(detail.nextStatuses, ['lost', 'in_progress', 'completed', 'under_warranty', 'warranty_expired'], '可改成其他任何狀態；業務沒有結案權限');
 });
 
 await step('業務不能把專案建在自己範圍外的部門', async () => {
@@ -200,35 +201,40 @@ await step('搜尋：金額區間、日期區間、狀態多選與狀態計數',
   assert.deepEqual(names(await search(admin, { dateField: 'start', from: today, to: today })), ['A']);
   assert.deepEqual(names(await search(admin, { dateField: 'created', from: today, to: today })), ['A', 'B', 'C']);
   assert.equal((await call('GET', '/api/projects?from=2026-02-01&to=2026-01-01', { token: admin })).status, 400);
-  assert.equal((await call('POST', `/api/projects/${projects.A}/status`, { token: sales, body: { status: 'quoting' } })).status, 200);
-  const quoting = await search(admin, { status: ['quoting'] });
-  assert.deepEqual(names(quoting), ['A']);
-  assert.equal(quoting.statusCounts.draft, 2);
-  assert.equal(quoting.statusCounts.quoting, 1);
-  assert.deepEqual(names(await search(admin, { status: ['quoting', 'draft'] })), ['A', 'B', 'C']);
+  assert.equal((await call('POST', `/api/projects/${projects.A}/status`, { token: sales, body: { status: 'in_progress' } })).status, 200);
+  const running = await search(admin, { status: ['in_progress'] });
+  assert.deepEqual(names(running), ['A']);
+  assert.equal(running.statusCounts.evaluating, 2);
+  assert.equal(running.statusCounts.in_progress, 1);
+  assert.deepEqual(names(await search(admin, { status: ['in_progress', 'evaluating'] })), ['A', 'B', 'C']);
+  assert.equal((await call('GET', '/api/projects?status=quoting', { token: admin })).status, 400, '舊狀態代碼不能再用來篩選');
   const sorted = await search(admin, { sort: 'expectedAmount', desc: false });
   assert.deepEqual(sorted.items.map((item) => item.name[0]), ['A', 'C', 'B']);
   assert.equal(sorted.sumExpectedAmount, 3300000);
 });
 
-await step('狀態流程：不合法轉換、未得標需原因、結案需 close 權限、結案後不可改', async () => {
+await step('狀態可任意手動切換：同狀態與舊代碼被擋、未成案需原因、成交時間只記第一次、結案需 close 權限、結案後不可改', async () => {
   const change = (token, status, reason) => call('POST', `/api/projects/${projects.A}/status`, { token, body: { status, reason } });
-  assert.equal((await change(sales, 'completed')).status, 400);
-  assert.equal((await change(sales, 'lost')).status, 400);
-  assert.equal((await change(sales, 'won')).status, 200);
-  assert.ok((await call('GET', `/api/projects/${projects.A}`, { token: sales })).data.wonAt);
+  const wonAt = (await call('GET', `/api/projects/${projects.A}`, { token: sales })).data.wonAt;
+  assert.ok(wonAt, '第一次進入執行中記錄成交時間');
+  assert.equal((await change(sales, 'in_progress')).status, 400, '已經是執行中');
+  assert.equal((await change(sales, 'won')).status, 400, '舊狀態代碼');
+  assert.equal((await change(sales, 'lost')).status, 400, '未成案需原因');
+  assert.equal((await change(sales, 'lost', '價格')).status, 200);
+  assert.equal((await change(sales, 'evaluating')).status, 200, '未成案可直接改回評估中');
   assert.equal((await change(sales, 'in_progress')).status, 200);
+  assert.equal((await call('GET', `/api/projects/${projects.A}`, { token: sales })).data.wonAt, wonAt, '再次進入執行中不改寫成交時間');
   assert.equal((await change(sales, 'completed')).status, 200);
   const detail = (await call('GET', `/api/projects/${projects.A}`, { token: sales })).data;
   assert.ok(!detail.nextStatuses.includes('closed'), '業務沒有 close 子功能，不應出現結案選項');
   assert.equal((await change(sales, 'closed')).status, 403);
   assert.equal((await change(admin, 'closed')).status, 200);
   const history = (await call('GET', `/api/projects/${projects.A}`, { token: admin })).data.history;
-  assert.equal(history.length, 6);
+  assert.equal(history.length, 7, '建立＋執行中＋未成案＋評估中＋執行中＋已完成＋已結案');
   assert.equal((await call('PUT', `/api/projects/${projects.A}`, { token: admin, body: { name: 'x', clientId: salesClientId } })).status, 400);
 });
 
-await step('刪除規則：只有草稿／已取消可刪；有專案的客戶不可刪', async () => {
+await step('刪除規則：只有評估中且沒有報價、或未成案可刪；有專案的客戶不可刪', async () => {
   assert.equal((await call('DELETE', `/api/projects/${projects.A}`, { token: admin })).status, 400);
   assert.equal((await call('DELETE', `/api/projects/${projects.C}`, { token: admin })).status, 204);
   assert.equal((await call('GET', `/api/projects/${projects.C}`, { token: admin })).status, 404);

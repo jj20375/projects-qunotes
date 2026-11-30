@@ -6,7 +6,7 @@ namespace QuotePlatform.Api.Modules.FollowUps;
 
 /// <summary>今日待辦：約定日期已到或快到的待處理跟進紀錄，一筆一列。</summary>
 /// <remarks>
-/// 範圍一律經 <see cref="ProjectAccessService"/>，專案不是未得標、已結案、已取消（與到期通知相同）。
+/// 範圍一律經 <see cref="ProjectAccessService"/>，專案不是未成案、已結案（與到期通知相同）。
 /// 同一個專案有多筆待處理就會出現多列，各自標示完成。
 /// 「我的」是自己負責的專案裡的待辦，加上自己寫的待辦，與到期通知的收件人相同，所以通知裡提到的事一定出現在自己的待辦裡。
 /// </remarks>

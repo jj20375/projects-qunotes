@@ -5,7 +5,7 @@
  *
  * - 保固書可勾選「附銀行本票」，保固結束後要向客戶取回；列上可直接「登記取回」或「改回未取回」。
  * - 狀態與剩餘天數由後端依日期計算：過期後剩餘天數為負數；已過保且本票未取回以紅色標示。
- * - 存檔後後端依保固書重算專案狀態（已完工 → 已過保 → 已結案，改回未取回時可退回），有變更會提示並通知上層重新載入專案。
+ * - 存檔後後端依保固書重算專案狀態（執行中／已完成 → 保固中 → 已過保 → 已結案，改回未取回時可退回），有變更會提示並通知上層重新載入專案。
  * - 展開列可管理保固書附件（例如保固書、本票掃描檔）。
  */
 import { reactive, ref } from 'vue';
@@ -42,6 +42,7 @@ function onTableChange(change: TableChange) {
 }
 
 const stateLabels: Record<WarrantyState, [string, string]> = {
+  not_started: ['尚未開始', 'default'],
   active: ['保固中', 'green'],
   expiring: ['即將到期', 'orange'],
   expired: ['已過保', 'default'],
@@ -131,7 +132,7 @@ async function confirmReturn() {
 function undoReturn(row: Warranty) {
   Modal.confirm({
     title: `把「${row.subject}」的本票改回未取回？`,
-    content: '取回日會清除。若專案因此不再全部完成，已結案的專案會自動退回已過保（仍在保固期內則回到已完工）。',
+    content: '取回日會清除。若專案因此不再全部完成，已結案的專案會自動退回已過保（仍在保固期內則回到保固中）。',
     okText: '改回未取回',
     onOk: async () => {
       try {

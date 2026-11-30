@@ -97,7 +97,7 @@ function itemTitle(item: NotificationItem): string {
               </template>
               <template v-else-if="item.type === 'quote_client_accepted'">
                 {{ item.project?.clientName }} ・ {{ item.dueOn }}
-                <a-tag color="green" class="tag">已簽回得標</a-tag>
+                <a-tag color="green" class="tag">客戶已簽回</a-tag>
               </template>
               <template v-else>
                 {{ item.project?.clientName }} ・ {{ item.dueOn }}

@@ -41,7 +41,7 @@ export const FOLLOW_UP_FILTERS: { value: FollowUpFilter; label: string }[] = [
 ];
 
 /** 不算「待跟進」的專案狀態，與後端 FollowUpRules.InactiveProjectStatuses 相同 */
-const INACTIVE_PROJECT_STATUSES = ['lost', 'closed', 'cancelled'];
+const INACTIVE_PROJECT_STATUSES = ['lost', 'closed'];
 
 /** 人員摘要 */
 export interface FollowUpUser {

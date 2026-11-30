@@ -123,7 +123,7 @@ function remove(row: FollowUp) {
 }
 
 // 一列的顏色由狀態決定：逾期紅、今天橘、待處理主色、已完成綠、沒有約定日期的單純記錄灰。
-// 已停止的專案（未得標等）的待辦不列入待跟進，所以不標逾期，維持一般的待處理顏色。
+// 已停止的專案（未成案、已結案）的待辦不列入待跟進，所以不標逾期，維持一般的待處理顏色。
 function stateOf(row: FollowUp): 'overdue' | 'today' | 'pending' | 'done' | 'log' {
   if (!row.nextFollowUpOn) return 'log';
   if (row.status === 'done') return 'done';
@@ -175,7 +175,7 @@ function search() {
       <template v-if="pending.length">
         <div class="next-title">
           <strong>待處理 {{ pending.length }} 件</strong>
-          <a-tag v-if="project.status === 'lost' || project.status === 'cancelled' || project.status === 'closed'">專案已停止，不列入待跟進</a-tag>
+          <a-tag v-if="project.status === 'lost' || project.status === 'closed'">專案已停止，不列入待跟進</a-tag>
         </div>
         <ul class="pending">
           <li v-for="row in pending" :key="row.id">

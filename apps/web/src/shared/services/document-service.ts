@@ -156,9 +156,9 @@ export interface ShipmentInput {
 
 /**
  * 保固書狀態（依日期即時計算）：
- * active 保固中、expiring 90 天內到期、expired 已過保（沒附本票）、note_outstanding 已過保且本票未取回、note_returned 本票已取回
+ * not_started 尚未開始（早於保固開始日）、active 保固中、expiring 90 天內到期、expired 已過保（沒附本票）、note_outstanding 已過保且本票未取回、note_returned 本票已取回
  */
-export type WarrantyState = 'active' | 'expiring' | 'expired' | 'note_outstanding' | 'note_returned';
+export type WarrantyState = 'not_started' | 'active' | 'expiring' | 'expired' | 'note_outstanding' | 'note_returned';
 
 /**
  * 保固書明細資料結構；直接掛在專案下，編號由系統產生

@@ -17,8 +17,8 @@ public static class FollowUpRules
     /// <summary>專案列表 <c>followUp</c> 篩選可用的值：pending 待跟進、overdue 已逾期、none 沒有下次聯絡。</summary>
     public static readonly IReadOnlyList<string> FilterValues = ["pending", "overdue", "none"];
 
-    /// <summary>不算「待跟進」的專案狀態：未得標、已結案、已取消（日期保留，專案重新啟動後會再出現）。</summary>
-    public static readonly IReadOnlyList<string> InactiveProjectStatuses = [ProjectStatuses.Lost, ProjectStatuses.Closed, ProjectStatuses.Cancelled];
+    /// <summary>不算「待跟進」的專案狀態：未成案、已結案（日期保留，專案重新啟動後會再出現）。</summary>
+    public static readonly IReadOnlyList<string> InactiveProjectStatuses = [ProjectStatuses.Lost, ProjectStatuses.Closed];
 
     /// <summary>
     /// 檢查跟進紀錄輸入。
@@ -92,7 +92,7 @@ public static class FollowUpQueryExtensions
         rows.OrderByDescending(value => value.CreatedAt).ThenByDescending(value => value.Id);
 
     /// <summary>
-    /// 還需要跟進的專案：有下次聯絡日（至少一筆待處理），且專案狀態不是未得標、已結案、已取消。
+    /// 還需要跟進的專案：有下次聯絡日（至少一筆待處理），且專案狀態不是未成案、已結案。
     /// </summary>
     /// <param name="projects">專案查詢。</param>
     /// <returns>篩選後的查詢；與專案列表「待跟進」篩選使用同一條規則，今日待辦與到期通知則逐筆待處理紀錄套用同樣的專案狀態條件。</returns>

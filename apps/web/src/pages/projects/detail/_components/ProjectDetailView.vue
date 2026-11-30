@@ -57,7 +57,9 @@ const membersOpen = ref(false);
 const statusTarget = ref<string | null>(null);
 const statusReason = ref('');
 const statusSaving = ref(false);
-const reasonRequired = computed(() => statusTarget.value === 'lost' || statusTarget.value === 'cancelled');
+const reasonRequired = computed(() => statusTarget.value === 'lost');
+// 這些狀態屬於保固階段的自動管理範圍：有保固書時，系統會依保固日期與本票再調整，先提醒使用者。
+const autoManaged = computed(() => ['in_progress', 'completed', 'under_warranty', 'warranty_expired'].includes(statusTarget.value ?? ''));
 
 function openStatus(target: string) {
   statusTarget.value = target;
@@ -160,7 +162,7 @@ const historyVars = computed(() => ({
         <a-descriptions-item label="預估金額（未稅）">{{ formatMoney(p.expectedAmount) }}</a-descriptions-item>
         <a-descriptions-item label="成交金額（未稅）">{{ formatMoney(p.contractAmount) }}</a-descriptions-item>
         <a-descriptions-item label="成交金額（含稅）">{{ formatMoney(p.contractTotal) }}</a-descriptions-item>
-        <a-descriptions-item label="得標時間">{{ formatDateTime(p.wonAt) }}</a-descriptions-item>
+        <a-descriptions-item label="成交時間">{{ formatDateTime(p.wonAt) }}</a-descriptions-item>
         <a-descriptions-item label="建立時間">{{ formatDateTime(p.createdAt) }}</a-descriptions-item>
         <a-descriptions-item label="最後更新">{{ formatDateTime(p.updatedAt) }}</a-descriptions-item>
         <a-descriptions-item v-if="can('followups', 'read')" label="下次聯絡">
@@ -252,12 +254,22 @@ const historyVars = computed(() => ({
       @ok="submitStatus"
       @cancel="statusTarget = null"
     >
+      <a-alert
+        v-if="autoManaged"
+        type="info"
+        show-icon
+        message="有保固書的專案，系統會依保固開始日、到期日與本票是否取回，自動調整為保固中、已過保或已結案。"
+        class="status-hint"
+      />
       <a-textarea v-model:value="statusReason" :rows="3" :placeholder="reasonRequired ? '請填寫原因（必填）' : '備註（選填）'" />
     </a-modal>
   </template>
 </template>
 
 <style scoped>
+.status-hint {
+  margin-bottom: 12px;
+}
 .header {
   display: flex;
   justify-content: space-between;

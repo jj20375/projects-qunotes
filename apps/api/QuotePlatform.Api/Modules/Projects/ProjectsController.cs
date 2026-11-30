@@ -80,7 +80,7 @@ public sealed record ProjectMemberInput(Guid UserId, string? ProjectRole);
 /// 變更專案狀態請求契約。
 /// </summary>
 /// <param name="Status">目標專案狀態代碼。</param>
-/// <param name="Reason">狀態變更原因說明（未得標或取消時填寫）。</param>
+/// <param name="Reason">狀態變更原因說明（改為未成案時必填）。</param>
 public sealed record ChangeStatusRequest(string? Status, string? Reason);
 
 /// <summary>
@@ -133,7 +133,7 @@ public sealed class ProjectsController(ProjectService service) : ScopedControlle
         TryCompany("projects", "update", out var scope) ? ToResult(await service.UpdateAsync(scope, projectId, input, cancellationToken)) : Forbidden();
 
     /// <summary>
-    /// 推進或變更專案業務狀態（例如草稿轉報價中、得標、完工或結案）。
+    /// 手動變更專案狀態：7 種狀態之間可任意切換；未成案必填原因，改為已結案需 projects:close。
     /// </summary>
     /// <param name="projectId">專案唯一識別碼。</param>
     /// <param name="request">變更目標狀態與原因備註。</param>

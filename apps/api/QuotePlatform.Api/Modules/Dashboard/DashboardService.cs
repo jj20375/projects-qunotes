@@ -183,7 +183,7 @@ public sealed class DashboardService(QuoteDbContext db, ProjectAccessService acc
             .Join(projects, invoice => invoice.ProjectId, project => project.Id, (invoice, project) => new MetricRow(invoice.InvoiceDate, invoice.SalesAmount, project.OwnerUserId, project.DepartmentId))
             .ToListAsync(cancellationToken);
 
-    /// <summary>案件數：目前各狀態（不分年度）、本年度新增、得標與未得標件數與成交率。</summary>
+    /// <summary>案件數：目前各狀態（不分年度）、本年度新增、成交與未成案件數與成交率。</summary>
     private async Task<object> ProjectStatsAsync(IQueryable<Project> projects, DateOnly start, DateOnly end, CancellationToken cancellationToken)
     {
         var fromAt = BusinessTime.StartOfDay(start);
@@ -198,14 +198,14 @@ public sealed class DashboardService(QuoteDbContext db, ProjectAccessService acc
         }
         var projectIds = projects.Select(value => value.Id);
         var won = await projects.CountAsync(value => value.WonAt >= fromAt && value.WonAt < toAt, cancellationToken);
-        // 未得標以狀態紀錄判斷（同一專案多次未得標只算一次）。
+        // 未成案以狀態紀錄判斷（同一專案多次未成案只算一次）。
         var lost = await db.ProjectStatusHistories.AsNoTracking()
             .Where(value => value.ToStatus == ProjectStatuses.Lost && value.ChangedAt >= fromAt && value.ChangedAt < toAt && projectIds.Contains(value.ProjectId))
             .Select(value => value.ProjectId).Distinct().CountAsync(cancellationToken);
         return new
         {
             statusCounts,
-            active = statusCounts.Where(value => value.Key is ProjectStatuses.Draft or ProjectStatuses.Quoting or ProjectStatuses.Won or ProjectStatuses.InProgress).Sum(value => value.Value),
+            active = statusCounts.Where(value => value.Key is ProjectStatuses.Evaluating or ProjectStatuses.InProgress).Sum(value => value.Value),
             createdThisYear = created.Count,
             createdMonthly,
             won,

@@ -11,7 +11,7 @@ namespace QuotePlatform.Api.Modules.Quotes;
 /// <remarks>
 /// 流程：草稿 → 送審 → 核准（或退回草稿）→ 已送出 → 客戶接受／拒絕。送審後內容鎖定，要修改只能改版。
 /// 改版時舊版 IsLatest=false 但狀態不變；新版送審時舊版才標為 superseded，刪除尚未送審的新版會把舊版恢復為最新。
-/// 客戶接受時：專案成交金額回寫為所有已接受報價的合計，草稿／報價中的專案改為得標；同專案其他報價不受影響。
+/// 客戶接受時：專案成交金額回寫為所有已接受報價的合計，評估中／未成案的專案改為執行中；同專案其他報價不受影響。
 /// 一個專案可以有多份定案（已接受）報價；訂單必須掛在其中一份定案報價下，出貨單、發票再掛在訂單下，保固書直接掛在專案下。
 /// </remarks>
 public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService access, ClientAccessService clientAccess, NumberSequenceService numbers, AuditService audit)
@@ -118,7 +118,7 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
         if (projectAccess is null) return ServiceResult<QuoteCreated>.NotFound("找不到專案。");
         if (!projectAccess.CanWrite) return ServiceResult<QuoteCreated>.Forbidden("您對此專案只有檢視權限。");
         var project = projectAccess.Project;
-        if (project.Status is ProjectStatuses.Closed or ProjectStatuses.Cancelled) return ServiceResult<QuoteCreated>.BadRequest("已結案或已取消的專案不能新增報價。");
+        if (project.Status == ProjectStatuses.Closed) return ServiceResult<QuoteCreated>.BadRequest("已結案的專案不能新增報價。");
 
         var clientId = input.ClientId ?? project.ClientId;
         // 專案本身的客戶不受部門可見範圍限制（跨部門合作的專案成員仍能報價）；改選其他客戶時只能選自己看得到的。
@@ -157,9 +157,8 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
             cancellationToken);
         db.Quotes.Add(quote);
 
-        // 專案開始報價：草稿自動進入「報價中」；未得標的專案重新報價也回到「報價中」。
-        if (project.Status == ProjectStatuses.Draft) ChangeProjectStatus(project, ProjectStatuses.Quoting, $"建立報價單 {quote.QuoteNo}", scope.UserId);
-        else if (project.Status == ProjectStatuses.Lost) ChangeProjectStatus(project, ProjectStatuses.Quoting, $"重新報價：建立報價單 {quote.QuoteNo}", scope.UserId);
+        // 未成案的專案又開始報價，代表重新評估。
+        if (project.Status == ProjectStatuses.Lost) ChangeProjectStatus(project, ProjectStatuses.Evaluating, $"重新報價：建立報價單 {quote.QuoteNo}", scope.UserId);
         audit.Add(scope.CompanyId, scope.UserId, "quote", quote.Id, "create", after: new { quote.QuoteNo, quote.ProjectId, quote.Total, source });
         await db.SaveChangesAsync(cancellationToken);
         return ServiceResult<QuoteCreated>.Created(new QuoteCreated(quote.Id, quote.QuoteNo));
@@ -234,8 +233,8 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
             case "submit":
                 quote.SubmittedBy = scope.UserId;
                 quote.SubmittedAt = now;
-                // 專案未得標前就建好的草稿，之後送審代表重新報價。
-                if (context.Project.Status == ProjectStatuses.Lost) ChangeProjectStatus(context.Project, ProjectStatuses.Quoting, $"重新報價：送審 {quote.QuoteNo}-R{quote.RevisionNo}", scope.UserId);
+                // 專案未成案前就建好的草稿，之後送審代表重新報價。
+                if (context.Project.Status == ProjectStatuses.Lost) ChangeProjectStatus(context.Project, ProjectStatuses.Evaluating, $"重新報價：送審 {quote.QuoteNo}-R{quote.RevisionNo}", scope.UserId);
                 // 新版正式送出後，被改版的舊版才標示為已被取代。
                 if (quote.RevisionOfId is Guid previousId)
                 {
@@ -280,7 +279,7 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
         if (context is null) return ServiceResult<QuoteCreated>.NotFound("找不到報價單。");
         if (!context.CanWrite) return ServiceResult<QuoteCreated>.Forbidden("您對此專案只有檢視權限。");
         var project = context.Project;
-        if (project.Status is ProjectStatuses.Closed or ProjectStatuses.Cancelled) return ServiceResult<QuoteCreated>.BadRequest("已結案或已取消的專案不能新增報價。");
+        if (project.Status == ProjectStatuses.Closed) return ServiceResult<QuoteCreated>.BadRequest("已結案的專案不能新增報價。");
 
         var setting = await db.CompanySettings.AsNoTracking().SingleOrDefaultAsync(cancellationToken) ?? new CompanySetting();
         var copy = Copy(context.Quote, scope.UserId);
@@ -293,9 +292,8 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
             candidate => db.Quotes.IgnoreQueryFilters().AnyAsync(value => value.CompanyId == scope.CompanyId && value.QuoteNo == candidate, cancellationToken),
             cancellationToken);
         db.Quotes.Add(copy);
-        // 與手動新增相同：專案草稿或未得標時，新增報價就回到「報價中」。
-        if (project.Status == ProjectStatuses.Draft) ChangeProjectStatus(project, ProjectStatuses.Quoting, $"複製報價單 {copy.QuoteNo}", scope.UserId);
-        else if (project.Status == ProjectStatuses.Lost) ChangeProjectStatus(project, ProjectStatuses.Quoting, $"重新報價：複製報價單 {copy.QuoteNo}", scope.UserId);
+        // 與手動新增相同：未成案的專案又開始報價，回到評估中。
+        if (project.Status == ProjectStatuses.Lost) ChangeProjectStatus(project, ProjectStatuses.Evaluating, $"重新報價：複製報價單 {copy.QuoteNo}", scope.UserId);
         audit.Add(scope.CompanyId, scope.UserId, "quote", copy.Id, "copy", after: new { copy.QuoteNo, copy.ProjectId, copy.Total, copiedFrom = $"{context.Quote.QuoteNo}-R{context.Quote.RevisionNo}" });
         await db.SaveChangesAsync(cancellationToken);
         return ServiceResult<QuoteCreated>.Created(new QuoteCreated(copy.Id, copy.QuoteNo));
@@ -364,9 +362,10 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
         await QuoteContractRules.ApplyAcceptedTotalsAsync(db, project, quote, cancellationToken);
         project.UpdatedBy = scope.UserId;
         project.UpdatedAt = DateTimeOffset.UtcNow;
-        if (project.Status is ProjectStatuses.Draft or ProjectStatuses.Quoting or ProjectStatuses.Lost)
+        // 客戶接受即成交：還在評估中或未成案的專案進入執行中；已在執行或後續階段的不動。
+        if (project.Status is ProjectStatuses.Evaluating or ProjectStatuses.Lost)
         {
-            ChangeProjectStatus(project, ProjectStatuses.Won, $"客戶接受報價 {quote.QuoteNo}-R{quote.RevisionNo}", scope.UserId);
+            ChangeProjectStatus(project, ProjectStatuses.InProgress, $"客戶接受報價 {quote.QuoteNo}-R{quote.RevisionNo}", scope.UserId);
         }
     }
 
@@ -374,7 +373,7 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
     {
         db.ProjectStatusHistories.Add(new ProjectStatusHistory { ProjectId = project.Id, FromStatus = project.Status, ToStatus = status, Reason = reason, ChangedBy = userId });
         project.Status = status;
-        if (status == ProjectStatuses.Won) project.WonAt = DateTimeOffset.UtcNow;
+        if (status == ProjectStatuses.InProgress) project.WonAt ??= DateTimeOffset.UtcNow;
     }
 
     /// <summary>套用輸入並重算金額；回傳錯誤訊息或 null。沒有 view_cost 的人送來的成本會被忽略，避免覆寫看不到的資料。</summary>
@@ -576,7 +575,7 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
             quote.RejectedAt,
             canSeeCost,
             actions,
-            canCopy = context.CanWrite && context.Project.Status is not (ProjectStatuses.Closed or ProjectStatuses.Cancelled),
+            canCopy = context.CanWrite && context.Project.Status != ProjectStatuses.Closed,
             revisions,
             order,
             items = quote.Items.OrderBy(value => value.SortOrder).Select(value => new

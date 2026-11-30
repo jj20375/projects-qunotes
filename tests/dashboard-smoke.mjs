@@ -113,7 +113,6 @@ await step('準備：定案報價、訂單（含去年同月與已取消）、�
   const paid = await invoice(p2, p2Order, `DB-${n}`, 20000, taipei(30));
   await ok(call('POST', `/api/invoices/${paid.id}/payment`, { token: admin, body: { paidAmount: 21000 } }));
 
-  await ok(call('POST', `/api/projects/${p4}/status`, { token: salesB, body: { status: 'quoting' } }));
   await ok(call('POST', `/api/projects/${p4}/status`, { token: salesB, body: { status: 'lost', reason: '價格' } }));
   await ok(call('POST', `/api/projects/${p1}/warranties`, { token: admin, body: { subject: '主機', startDate: today, endDate: taipei(30) } }));
 });
@@ -139,14 +138,16 @@ await step('三種業績口徑的年度合計（未稅）', async () => {
   assert.equal((await call('GET', '/api/dashboard/summary?metric=profit', { token: admin })).status, 400);
 });
 
-await step('案件數與成交率：得標 3、未得標 1 → 75%', async () => {
+await step('案件數與成交率：成交 3、未成案 1 → 75%；有保固書已開始的專案自動為保固中', async () => {
   const { projects } = await summary(admin);
   assert.equal(projects.won, 3);
   assert.equal(projects.lost, 1);
   assert.equal(projects.winRate, 75);
   assert.equal(projects.createdThisYear, 4);
-  assert.equal(projects.statusCounts.won, 3);
+  assert.equal(projects.statusCounts.in_progress, 2);
+  assert.equal(projects.statusCounts.under_warranty, 1, 'P1 的保固今天開始');
   assert.equal(projects.statusCounts.lost, 1);
+  assert.equal(projects.active, 2, '進行中案件＝評估中＋執行中');
 });
 
 await step('業務排行、到期保固、應收帳款（逾期）', async () => {

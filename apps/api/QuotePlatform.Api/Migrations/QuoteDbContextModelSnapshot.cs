@@ -1217,7 +1217,8 @@ namespace QuotePlatform.Api.Migrations
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(20)
-                        .HasColumnType("varchar(20)");
+                        .HasColumnType("varchar(20)")
+                        .HasComment("專案狀態：evaluating 評估中、lost 未成案、in_progress 執行中、completed 已完成、under_warranty 保固中、warranty_expired 已過保、closed 已結案");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetime(6)");
@@ -1226,7 +1227,8 @@ namespace QuotePlatform.Api.Migrations
                         .HasColumnType("char(36)");
 
                     b.Property<DateTimeOffset?>("WonAt")
-                        .HasColumnType("datetime(6)");
+                        .HasColumnType("datetime(6)")
+                        .HasComment("成交時間（第一次進入執行中，通常是客戶接受報價）；戰情室成交率以此計算");
 
                     b.HasKey("Id");
 

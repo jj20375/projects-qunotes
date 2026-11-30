@@ -406,11 +406,11 @@ export function updateProjectApi(id: string, body: ProjectInput): Promise<void> 
 }
 
 /**
- * 變更專案業務流程狀態（例如草稿轉報價中、得標等）
+ * 手動變更專案狀態（7 種狀態之間可任意切換；改為已結案需結案權限）
  *
  * @param id 專案識別碼
  * @param status 目標狀態代碼
- * @param reason 變更原因（未得標或取消時建議填寫）
+ * @param reason 變更原因（改為未成案時必填）
  * @returns Promise<void>
  */
 export function changeProjectStatusApi(id: string, status: string, reason?: string): Promise<void> {

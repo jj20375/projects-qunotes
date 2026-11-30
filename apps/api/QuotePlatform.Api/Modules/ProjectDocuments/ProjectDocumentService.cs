@@ -74,7 +74,7 @@ public sealed partial class ProjectDocumentService(
                 value.PromissoryNoteAmount,
                 value.PromissoryNoteReturnedOn,
                 promissoryNoteReturnedBy = value.PromissoryNoteReturnedBy is Guid by ? returners.GetValueOrDefault(by) : null,
-                state = WarrantyRules.StateOf(value.EndDate, value.HasPromissoryNote, value.PromissoryNoteReturnedOn, today),
+                state = WarrantyRules.StateOf(value.StartDate, value.EndDate, value.HasPromissoryNote, value.PromissoryNoteReturnedOn, today),
                 remainingDays = WarrantyRules.RemainingDays(value.EndDate, today),
                 attachmentCount = counts.GetValueOrDefault(value.Id),
             }),

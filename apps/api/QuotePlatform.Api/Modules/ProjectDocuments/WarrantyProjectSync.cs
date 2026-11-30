@@ -4,7 +4,7 @@ using QuotePlatform.Api.Infrastructure;
 namespace QuotePlatform.Api.Modules.ProjectDocuments;
 
 /// <summary>
-/// 依保固書自動推進專案狀態：已完工 → 已過保（保固到期、本票未取回）→ 已結案（保固書全部完成）。
+/// 依保固書自動推進專案狀態：執行中／已完成 → 保固中（到了保固開始日）→ 已過保（保固到期、本票未取回）→ 已結案（保固書全部完成）。
 /// 規則見 <see cref="WarrantyRules"/>；保固書存檔、刪除時立即重算，日期跨過到期日則由 <see cref="WarrantyStatusSweeper"/> 定時重算。
 /// </summary>
 /// <remarks>
@@ -28,9 +28,9 @@ public sealed class WarrantyProjectSync(QuoteDbContext db, CompanyContext compan
         if (project is null) return null;
         var warranties = await db.ProjectWarranties.AsNoTracking()
             .Where(value => value.ProjectId == projectId)
-            .Select(value => new { value.EndDate, value.HasPromissoryNote, value.PromissoryNoteReturnedOn })
+            .Select(value => new { value.StartDate, value.EndDate, value.HasPromissoryNote, value.PromissoryNoteReturnedOn })
             .ToListAsync(cancellationToken);
-        var states = warranties.Select(value => WarrantyRules.StateOf(value.EndDate, value.HasPromissoryNote, value.PromissoryNoteReturnedOn, today)).ToList();
+        var states = warranties.Select(value => WarrantyRules.StateOf(value.StartDate, value.EndDate, value.HasPromissoryNote, value.PromissoryNoteReturnedOn, today)).ToList();
         var next = WarrantyRules.NextProjectStatus(project.Status, WarrantyRules.TargetProjectStatus(states), allowReopen);
         if (next is null) return null;
 
@@ -39,8 +39,10 @@ public sealed class WarrantyProjectSync(QuoteDbContext db, CompanyContext compan
             ProjectStatuses.Closed => "系統：保固書皆已完成（本票已取回或保固已到期），自動結案",
             ProjectStatuses.WarrantyExpired when project.Status == ProjectStatuses.Closed => "系統：本票改回未取回，取消結案並改為已過保",
             ProjectStatuses.WarrantyExpired => "系統：保固已到期，本票尚未取回",
-            _ when project.Status == ProjectStatuses.Closed => "系統：本票改回未取回，取消結案並回到已完工",
-            _ => "系統：保固書狀態變更，回到已完工",
+            ProjectStatuses.UnderWarranty when project.Status == ProjectStatuses.Closed => "系統：本票改回未取回，取消結案並回到保固中",
+            ProjectStatuses.UnderWarranty => "系統：已到保固開始日，改為保固中",
+            _ when project.Status == ProjectStatuses.Closed => "系統：本票改回未取回，取消結案並回到已完成",
+            _ => "系統：沒有保固期內的保固書，回到已完成",
         };
         var now = DateTimeOffset.UtcNow;
         db.ProjectStatusHistories.Add(new ProjectStatusHistory
@@ -61,7 +63,7 @@ public sealed class WarrantyProjectSync(QuoteDbContext db, CompanyContext compan
     }
 
     /// <summary>
-    /// 背景工作用：重算一家公司所有「已完工／已過保且有保固書」的專案，並存檔。
+    /// 背景工作用：重算一家公司所有「執行中、已完成、保固中、已過保」的專案並存檔（保固中、已過保即使保固書刪光也要重算，才能退回已完成）。
     /// </summary>
     /// <param name="companyId">公司識別碼。</param>
     /// <param name="today">今天（台灣日期）。</param>
@@ -74,7 +76,9 @@ public sealed class WarrantyProjectSync(QuoteDbContext db, CompanyContext compan
         // 用在 EF 查詢內必須是 List（陣列在 C# 14 會綁到 ReadOnlySpan 多載而無法轉譯）。
         var statuses = WarrantyRules.AutoManagedStatuses.ToList();
         var projectIds = await db.Projects.AsNoTracking()
-            .Where(value => statuses.Contains(value.Status) && db.ProjectWarranties.Any(warranty => warranty.ProjectId == value.Id))
+            .Where(value => statuses.Contains(value.Status)
+                && (db.ProjectWarranties.Any(warranty => warranty.ProjectId == value.Id)
+                    || value.Status == ProjectStatuses.UnderWarranty || value.Status == ProjectStatuses.WarrantyExpired))
             .Select(value => value.Id)
             .ToListAsync(cancellationToken);
         var changed = 0;

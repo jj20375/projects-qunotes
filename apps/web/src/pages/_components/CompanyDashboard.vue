@@ -411,7 +411,7 @@ const growthText = computed(() => {
         <div class="kpi">
           <div class="kpi-label">成交率（本年度）</div>
           <div class="kpi-value">{{ data.projects.winRate === null ? '—' : `${data.projects.winRate}%` }}</div>
-          <div class="kpi-sub">得標 {{ data.projects.won }} ／ 未得標 {{ data.projects.lost }}</div>
+          <div class="kpi-sub">成交 {{ data.projects.won }} ／ 未成案 {{ data.projects.lost }}</div>
         </div>
         <div v-if="data.receivables" class="kpi">
           <div class="kpi-label">應收未收</div>

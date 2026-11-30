@@ -187,7 +187,7 @@ await step('保固書：不需訂單、系統自動編號、起訖日與本票�
   const created = await post({ subject: '伺服器保固', startDate: '2025-11-01', endDate: taipeiDate(30), hasPromissoryNote: true, promissoryNoteAmount: 50000 });
   assert.equal(created.status, 201, JSON.stringify(created.data));
   assert.match(created.data.warrantyNo, /^W\d{6}-\d{4}$/, '編號由系統產生');
-  assert.equal(created.data.projectStatus, null, '專案不在已完工／已過保，不會被自動變更');
+  assert.equal(created.data.projectStatus, 'under_warranty', '執行中的專案有已開始的保固書，自動改為保固中');
   const row = (await call('GET', `/api/projects/${projectId}/warranties`, { token: sales })).data.items[0];
   assert.equal(row.state, 'expiring');
   assert.equal(row.remainingDays, 30);
@@ -197,24 +197,42 @@ await step('保固書：不需訂單、系統自動編號、起訖日與本票�
   assert.equal('orderId' in row, false, '保固書不再對應訂單');
 });
 
-await step('保固書帶動專案狀態：背景掃描改為已過保 → 本票取回回到已完工 → 全部完成自動結案 → 改回未取回退回已過保（業務沒有結案權限也可以）', async () => {
+await step('保固書帶動專案狀態：尚未開始不動 → 開始後保固中 → 刪光退回已完成 → 背景掃描改為已過保 → 本票取回回到保固中 → 全部完成自動結案 → 改回未取回退回已過保（業務沒有結案權限也可以）', async () => {
   const clientId = (await call('GET', `/api/projects/${projectId}`, { token: sales })).data.client.id;
   const pid = (await call('POST', '/api/projects', { token: sales, body: { name: `${suffix} 保固專案`, clientId } })).data.id;
   const project = async () => (await call('GET', `/api/projects/${pid}`, { token: sales })).data;
   const status = async (target) => assert.equal((await call('POST', `/api/projects/${pid}/status`, { token: sales, body: { status: target } })).status, 200, target);
-  for (const target of ['quoting', 'won', 'in_progress']) await status(target);
+  const put = (id, body) => call('PUT', `/api/warranties/${id}`, { token: sales, body });
+  assert.equal((await project()).status, 'evaluating', '新專案預設為評估中');
+  await status('in_progress');
 
-  // 執行中的專案不受保固書影響。
+  // 保固開始日還沒到：保固書為尚未開始，執行中維持原狀。
+  const future = { subject: '延長保固', startDate: taipeiDate(10), endDate: taipeiDate(400) };
+  const f = await call('POST', `/api/projects/${pid}/warranties`, { token: sales, body: future });
+  assert.equal(f.status, 201, JSON.stringify(f.data));
+  assert.equal(f.data.projectStatus, null);
+  assert.equal((await project()).status, 'in_progress');
+  assert.equal((await call('GET', `/api/projects/${pid}/warranties`, { token: sales })).data.items[0].state, 'not_started');
+  // 開始日改成今天：已開始 → 保固中。
+  const started = await put(f.data.id, { ...future, startDate: taipeiDate(0) });
+  assert.equal(started.data.projectStatus, 'under_warranty');
+  assert.match((await project()).history[0].reason, /^系統：已到保固開始日/);
+  // 保固書刪光：失去保固依據 → 退回已完成。
+  const gone = await call('DELETE', `/api/warranties/${f.data.id}`, { token: admin });
+  assert.equal(gone.data.projectStatus, 'completed');
+
+  // 評估中不受保固書影響。
+  await status('evaluating');
   const noted = { subject: '主機保固', startDate: '2025-01-01', endDate: taipeiDate(-1), hasPromissoryNote: true, promissoryNoteAmount: 30000 };
   const a = await call('POST', `/api/projects/${pid}/warranties`, { token: sales, body: noted });
   assert.equal(a.status, 201, JSON.stringify(a.data));
   assert.equal(a.data.projectStatus, null);
-  assert.equal((await project()).status, 'in_progress');
+  assert.equal((await project()).status, 'evaluating');
   const rowA = (await call('GET', `/api/projects/${pid}/warranties`, { token: sales })).data.items[0];
   assert.equal(rowA.state, 'note_outstanding');
   assert.equal(rowA.remainingDays, -1, '過期後剩餘天數為負數');
 
-  // 人工改為已完工本身不重算；背景掃描發現保固已到期、本票未取回，改為已過保。
+  // 人工改為已完成本身不重算；背景掃描發現保固已到期、本票未取回，改為已過保。
   await status('completed');
   const expired = await waitFor('背景掃描把專案改為已過保', async () => {
     const value = await project();
@@ -225,12 +243,11 @@ await step('保固書帶動專案狀態：背景掃描改為已過保 → 本票
   // 再加一張沒附本票、仍在保固的保固書：仍有本票未取回，維持已過保。
   const b = await call('POST', `/api/projects/${pid}/warranties`, { token: sales, body: { subject: '軟體保固', startDate: taipeiDate(-10), endDate: taipeiDate(200) } });
   assert.equal(b.data.projectStatus, null);
-  const put = (id, body) => call('PUT', `/api/warranties/${id}`, { token: sales, body });
 
-  // 登記 A 的本票取回：A 完成、B 仍在保固 → 回到已完工。
+  // 登記 A 的本票取回：A 完成、B 仍在保固 → 保固中。
   const returned = await put(a.data.id, { ...noted, promissoryNoteReturnedOn: taipeiDate(0) });
   assert.equal(returned.status, 200, JSON.stringify(returned.data));
-  assert.equal(returned.data.projectStatus, 'completed');
+  assert.equal(returned.data.projectStatus, 'under_warranty');
 
   // B 改成已到期（沒附本票）→ 全部完成 → 自動結案；業務角色沒有 projects:close 也可以。
   const closed = await put(b.data.id, { subject: '軟體保固', startDate: taipeiDate(-10), endDate: taipeiDate(-1) });
@@ -238,7 +255,7 @@ await step('保固書帶動專案狀態：背景掃描改為已過保 → 本票
   const closedProject = await project();
   assert.ok(closedProject.closedAt, '結案時間有寫入');
   assert.match(closedProject.history[0].reason, /^系統：保固書皆已完成/);
-  assert.equal((await call('POST', `/api/projects/${pid}/status`, { token: sales, body: { status: 'closed' } })).status, 400, '已結案不能再人工轉換');
+  assert.equal((await call('POST', `/api/projects/${pid}/status`, { token: sales, body: { status: 'closed' } })).status, 400, '已經是已結案');
 
   // 回溯：A 改回未取回 → 退回已過保，結案時間清除。
   const reverted = await put(a.data.id, { ...noted, promissoryNoteReturnedOn: null });

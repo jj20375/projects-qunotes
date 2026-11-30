@@ -95,7 +95,7 @@ await step('建立報價：客戶快照、預設條件、金額計算、單號�
   assert.equal(quote.items[1].unitCost, null, '沒有 view_cost 的人送出的成本不會存，也看不到');
   assert.deepEqual(quote.actions, ['save', 'submit', 'delete']);
   const project = (await call('GET', `/api/projects/${projectId}`, { token: sales })).data;
-  assert.equal(project.status, 'quoting');
+  assert.equal(project.status, 'evaluating', '建立報價不改變評估中的專案');
 });
 
 await step('驗證：負數、折扣超過 100%、有效期限早於報價日都會被拒絕', async () => {
@@ -213,7 +213,8 @@ await step('改版送審後舊版作廢；客戶接受回寫專案成交金額�
   assert.equal((await call('POST', `/api/quotes/${revisionId}/reject`, { token: sales, body: {} })).status, 400, '拒絕需原因');
   assert.equal((await call('POST', `/api/quotes/${revisionId}/accept`, { token: sales })).status, 200);
   const project = (await call('GET', `/api/projects/${projectId}`, { token: sales })).data;
-  assert.equal(project.status, 'won');
+  assert.equal(project.status, 'in_progress', '客戶接受報價後專案改為執行中');
+  assert.ok(project.wonAt, '記錄成交時間');
   assert.equal(project.contractAmount, 3400);
   assert.equal(project.contractTotal, 3570);
   assert.match(project.history[0].reason, /客戶接受報價 Q\d{6}-\d{4}-R2/);
@@ -424,7 +425,7 @@ await step('客戶 Excel：匯出、dryRun 預覽、正式匯入；業務沒有�
   assert.equal((await call('POST', '/api/clients/import?dryRun=true', { token: sales, form: xlsxForm(exported.bytes) })).status, 403);
 });
 
-await step('未得標專案重新報價：送審舊草稿或新增報價都回到報價中；報價列表可用客戶簡稱搜尋', async () => {
+await step('未成案專案重新報價：送審舊草稿或新增報價都回到評估中；報價列表可用客戶簡稱搜尋', async () => {
   const shortName = `簡${suffix}`;
   const client = await call('POST', '/api/clients', { token: sales, body: { name: `${suffix} 重報客戶`, shortName } });
   assert.equal(client.status, 201, JSON.stringify(client.data));
@@ -433,17 +434,17 @@ await step('未得標專案重新報價：送審舊草稿或新增報價都回�
   const markLost = async () => assert.equal((await call('POST', `/api/projects/${project}/status`, { token: sales, body: { status: 'lost', reason: '價格' } })).status, 200);
 
   const draft = (await call('POST', `/api/projects/${project}/quotes`, { token: sales, body: { items } })).data.id;
-  assert.equal((await status()).status, 'quoting');
+  assert.equal((await status()).status, 'evaluating');
   await markLost();
   assert.equal((await call('POST', `/api/quotes/${draft}/submit`, { token: sales })).status, 200);
   let detail = await status();
-  assert.equal(detail.status, 'quoting', '送審未得標前建立的草稿要回到報價中');
+  assert.equal(detail.status, 'evaluating', '送審未成案前建立的草稿要回到評估中');
   assert.match(detail.history[0].reason, /重新報價/);
 
   await markLost();
   assert.equal((await call('POST', `/api/projects/${project}/quotes`, { token: sales, body: { items } })).status, 201);
   detail = await status();
-  assert.equal(detail.status, 'quoting', '未得標的專案新增報價要回到報價中');
+  assert.equal(detail.status, 'evaluating', '未成案的專案新增報價要回到評估中');
   assert.match(detail.history[0].reason, /重新報價：建立報價單/);
 
   const found = (await call('GET', `/api/quotes?keyword=${encodeURIComponent(shortName)}`, { token: sales })).data;

@@ -18,7 +18,7 @@ DDL 草稿見 [database-schema.sql](./database-schema.sql)；實作時以 EF Cor
 - `clients`、`projects` 實作 `ISoftDelete`；EF Core 每個 entity 只能有一個 query filter，因此軟刪除條件與公司條件合併為 `CompanyId == 目前公司 && !IsDeleted`。
 - 單號由 `NumberSequenceService` 以 `INSERT … ON DUPLICATE KEY UPDATE CurrentValue = LAST_INSERT_ID(CurrentValue + 1)` 原子遞增（同一連線再 `SELECT LAST_INSERT_ID()`）；專案 `P{年}-{4 碼}` 每年重算，客戶 `C{4 碼}`。取號後寫入失敗會留下跳號，刻意接受。已驗證 8 筆併發建立不重號。
 - 搜尋「建立日」以台灣時間（UTC+8，`BusinessTime`）切日換算成 UTC 區間；開工／完工日是 `DATE` 欄位直接比較。
-- 專案狀態流程定義在 `ProjectStatuses.Transitions`：草稿→報價中→得標／未得標→執行中→已完工→已過保→已結案（已過保與依保固書自動結案／取消結案由系統處理，見 4.5）；未得標可重新報價（建立或送審報價時自動回到報價中）或直接改為得標、已取消可回到草稿；每次異動寫 `project_status_histories`。
+- 專案狀態 7 種（`ProjectStatuses`）：評估中 `evaluating`、未成案 `lost`、執行中 `in_progress`、已完成 `completed`、保固中 `under_warranty`、已過保 `warranty_expired`、已結案 `closed`，可隨時手動互相切換（未成案必填原因、改為已結案需 `projects:close`）。系統自動轉換：客戶接受報價時評估中／未成案 → 執行中；未成案又建立、複製或送審報價 → 評估中；保固書依日期與本票推進保固中／已過保／已結案（見 4.5）。每次異動寫 `project_status_histories`；舊代碼 `draft`、`quoting`、`won`、`cancelled` 已由 migration `SimplifyProjectStatuses` 轉換（草稿、報價中→評估中，得標→執行中，已取消→未成案），只留在狀態紀錄裡。
 
 ## 1. 部署與隔離
 
@@ -138,7 +138,7 @@ erDiagram
 
 | 資料表 | 用途與主要約束 |
 |---|---|
-| `projects` | unique(`CompanyId`,`ProjectNo`)。狀態 `draft`→`quoting`→`won`/`lost`→`in_progress`→`completed`→`warranty_expired`→`closed`，另有 `cancelled`。`ExpectedAmount` 預估金額；`ContractAmount`／`ContractTotal` 由接受的報價回寫。搜尋索引：(`CompanyId`,`Status`,`CreatedAt`)、(`CompanyId`,`StartDate`)、(`CompanyId`,`EndDate`)、(`CompanyId`,`ContractAmount`)、(`CompanyId`,`ExpectedAmount`)、(`CompanyId`,`ClientId`)、(`CompanyId`,`DepartmentId`)、(`CompanyId`,`OwnerUserId`)。`LastFollowUpAt`（最新建立的一筆）、`NextFollowUpOn`（所有待處理跟進紀錄中最早的約定日期）是重算的快取（只由 FollowUpService 寫入），索引(`CompanyId`,`NextFollowUpOn`) 供下次聯絡排序與逾期篩選。 |
+| `projects` | unique(`CompanyId`,`ProjectNo`)。狀態 `evaluating`／`lost`／`in_progress`／`completed`／`under_warranty`／`warranty_expired`／`closed`（可任意手動切換，見上方）；`WonAt` 為第一次進入執行中的時間。`ExpectedAmount` 預估金額；`ContractAmount`／`ContractTotal` 由接受的報價回寫。搜尋索引：(`CompanyId`,`Status`,`CreatedAt`)、(`CompanyId`,`StartDate`)、(`CompanyId`,`EndDate`)、(`CompanyId`,`ContractAmount`)、(`CompanyId`,`ExpectedAmount`)、(`CompanyId`,`ClientId`)、(`CompanyId`,`DepartmentId`)、(`CompanyId`,`OwnerUserId`)。`LastFollowUpAt`（最新建立的一筆）、`NextFollowUpOn`（所有待處理跟進紀錄中最早的約定日期）是重算的快取（只由 FollowUpService 寫入），索引(`CompanyId`,`NextFollowUpOn`) 供下次聯絡排序與逾期篩選。 |
 | `project_members` | PK(`ProjectId`,`UserId`)；`ProjectRole` = manager／member／viewer；索引(`CompanyId`,`UserId`) 供 `own` 資料範圍查詢 |
 | `project_status_histories` | 狀態異動紀錄 |
 | `project_followups` | 跟進紀錄（電話、拜訪、會議、Email、訊息、其他）；`Type` CHECK 限六種值；軟刪除。主旨 `Summary` 寫約好要做的事，使用者只填一個時間點：約定日期 `NextFollowUpOn`（選填），記錄時間就是 `CreatedAt`。有約定日期的是待辦：`Status` 為 `pending` 待處理或 `done` 已完成（CHECK 限兩種值），完成時記 `CompletedAt`／`CompletedBy`，一個專案可同時有多筆待處理；沒有日期的只是單純記錄，`Status` 固定為 `done`。索引(`CompanyId`,`ProjectId`,`IsDeleted`,`CreatedAt`) 供專案內時間軸，(`CompanyId`,`CreatedAt`) 供跨專案總表，(`CompanyId`,`Status`,`NextFollowUpOn`) 供到期通知、今日待辦找出「待處理且到期」的紀錄。`ContactId` 刪除聯絡人時設為 NULL，`ContactName` 保留姓名快照 |
@@ -162,9 +162,9 @@ erDiagram
 
 1. `draft`、`rejected` 可修改；`pending_approval` 起鎖定。
 2. 改版：複製為新草稿，版次取同單號曾用過的最大版次 + 1（已刪除的版次不重複使用，因為有唯一索引）；`RevisionOfId` 指向前版，前版 `IsLatest = 0` 但狀態不變，等新版送審時才改為 `superseded`；刪除尚未送審的新版會把前版恢復為最新。
-3. 接受：同專案可有多份已接受報價，其他報價狀態不變；`projects.ContractAmount`、`ContractTotal` 回寫為所有已接受報價的 `NetAmount`／`Total` 合計（不做匯率換算），首次接受時寫入 `WonAt`，專案改 `won`。資料庫沒有限制每專案只能一份已接受報價的唯一索引，規則完全在 API。
+3. 接受：同專案可有多份已接受報價，其他報價狀態不變；`projects.ContractAmount`、`ContractTotal` 回寫為所有已接受報價的 `NetAmount`／`Total` 合計（不做匯率換算），首次接受時寫入 `WonAt`，評估中或未成案的專案改為 `in_progress`。資料庫沒有限制每專案只能一份已接受報價的唯一索引，規則完全在 API。
 4. 稅額計算：外加 `TaxAmount = round(未稅 × 稅率)`；含稅時 `未稅 = round(總額 ÷ (1 + 稅率))`、`稅額 = 總額 − 未稅`。新台幣算到元、其他幣別兩位小數，四捨五入採 AwayFromZero。前端編輯器以相同公式即時試算（`src/shared/utils/quote-calc.ts`），存檔以後端為準。
-5. 建立第一張報價時，草稿專案自動改為「報價中」。
+5. 未成案的專案又建立、複製或送審報價時，自動回到「評估中」；建立報價不會改變其他狀態。
 6. 沒有 `quotes:view_cost` 的人：API 不回傳成本與毛利，送來的成本也不會寫入。
 
 ### 4.5 訂單、出貨、保固、發票
@@ -178,7 +178,7 @@ erDiagram
 | `order_payment_terms` | 訂單付款條件分期，自報價分期複製後鎖定（說明、比例、`Amount`、`DeliveryTerms`）；報價沒有分期時補一期「全額」 |
 | `project_shipments` | 每張訂單可分批出貨；`OrderId` 必填（NOT NULL，FK RESTRICT），建立後不能改；`Status` shipped／delivered／cancelled；收貨人、送貨地址、物流單號；出貨金額＝分配合計；軟刪除；索引(`CompanyId`,`ProjectId`)、(`CompanyId`,`OrderId`) |
 | `shipment_payment_allocations` | 出貨單對訂單付款條件的金額分配（多對多）：一張出貨單可分配多期、一期可分給多張；每期「未取消、未刪除」出貨單的分配合計不可超過該期金額（`OrderRules.ValidateAllocations`），存檔時先更新訂單列取得列鎖再計算餘額；unique(`ShipmentId`,`OrderPaymentTermId`) |
-| `project_warranties` | 保固書，每專案多張，直接掛在專案下（`OrderId` 只保留舊資料，新資料不再填）；`WarrantyNo` 新建時由系統取號 `W{yyyyMM}-{4 碼}`（`number_sequences` 的 `warranty`），舊資料保留人工號碼；`HasPromissoryNote` 是否附銀行本票、`PromissoryNoteAmount`、`PromissoryNoteReturnedOn`／`PromissoryNoteReturnedBy` 取回登記（可改回 NULL）。狀態依日期即時計算（保固中、即將到期、已過保、已過保且本票未取回、本票已取回），剩餘天數過期後為負數。專案為已完工／已過保時，系統依保固書自動轉換：有本票已到期未取回 → `warranty_expired`；全部完成（本票已取回或沒附本票且已到期）→ `closed`；只有把本票改回未取回時，已結案的專案才會退回。存檔／刪除時立即重算，日期跨過到期日由背景工作 `WarrantyStatusSweeper` 每小時重算（migration `AddWarrantyPromissoryNote`）；索引(`CompanyId`,`EndDate`) 供到期提醒 |
+| `project_warranties` | 保固書，每專案多張，直接掛在專案下（`OrderId` 只保留舊資料，新資料不再填）；`WarrantyNo` 新建時由系統取號 `W{yyyyMM}-{4 碼}`（`number_sequences` 的 `warranty`），舊資料保留人工號碼；`HasPromissoryNote` 是否附銀行本票、`PromissoryNoteAmount`、`PromissoryNoteReturnedOn`／`PromissoryNoteReturnedBy` 取回登記（可改回 NULL）。狀態依日期即時計算（尚未開始、保固中、即將到期、已過保、已過保且本票未取回、本票已取回），剩餘天數過期後為負數。專案為執行中／已完成／保固中／已過保時，系統依保固書自動轉換：任何一張在保固期內 → `under_warranty`；有本票已到期未取回 → `warranty_expired`；全部完成（本票已取回或沒附本票且已到期）→ `closed`；失去保固依據時保固中／已過保退回 `completed`；只有把本票改回未取回時，已結案的專案才會退回。存檔／刪除時立即重算，日期跨過開始日或到期日由背景工作 `WarrantyStatusSweeper` 每小時重算（migration `AddWarrantyPromissoryNote`）；索引(`CompanyId`,`EndDate`) 供到期提醒 |
 | `project_invoices` | 每專案多筆；unique(`CompanyId`,`InvoiceNo`)；`InvoiceType` 二聯／三聯／電子；`Status` issued／void／allowance；`PaymentStatus`、`PaidAmount`、`DueDate`、`PaidAt`；索引(`CompanyId`,`InvoiceDate`)、(`CompanyId`,`PaymentStatus`,`DueDate`) |
 
 ### 4.6 檔案

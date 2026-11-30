@@ -133,7 +133,7 @@ flowchart LR
 - 這些規則由 API 檢查；資料表欄位仍可為 NULL，規則上線前建立、沒有對應的舊資料，編輯時可以維持空白（出貨單是新功能，一律必填）。
 - 訂單底下還有開立中的發票或出貨單時不能刪除。
 - 保固書可勾選「附銀行本票」，保固結束後要取回；可登記取回日，也可改回未取回（回溯）。列表回傳狀態與剩餘天數（過期後為負數）。
-- **專案狀態依保固書自動推進**（`WarrantyProjectSync`，只處理已完工與已過保的專案）：有附本票的保固已到期但未取回 → 已過保；保固書全部完成（本票已取回，或沒附本票且已到期）→ 已結案。這是系統代為變更，不需要 `projects:close`；把本票改回未取回時，已結案的專案會退回已過保（仍在保固期內則回到已完工）。保固書存檔、刪除時立即重算，日期跨過到期日由背景工作 `WarrantyStatusSweeper` 每 `Quote__WarrantySweepSeconds` 秒（預設 3600）重算；每次變更寫入狀態紀錄（原因以「系統：」開頭）與稽核日誌。
+- **專案狀態依保固書自動推進**（`WarrantyProjectSync`，只處理執行中、已完成、保固中、已過保的專案；評估中、未成案、已結案不動）：多張保固書取最需要處理的——全部完成（本票已取回，或沒附本票且已到期）→ 已結案；任何一張到期且本票未取回 → 已過保；任何一張在保固期內 → 保固中；全部尚未開始（早於保固開始日）則不由保固決定。保固中／已過保的專案失去保固依據（保固書刪光或改成尚未開始）時退回已完成。這是系統代為變更，不需要 `projects:close`；把本票改回未取回時，已結案的專案會依保固書退回已過保或保固中。保固書存檔、刪除時立即重算，日期跨過開始日或到期日由背景工作 `WarrantyStatusSweeper` 每 `Quote__WarrantySweepSeconds` 秒（預設 3600）重算；每次變更寫入狀態紀錄（原因以「系統：」開頭）與稽核日誌。保固階段由保固書主導，手動改成這四個狀態之一可能在下次掃描被調整。
 - 出貨單沿用 `orders` 權限（出貨是訂單履約的一部分）。
 
 每種單據都可附多個檔案（`attachments`）；發票另外記錄收款狀態（部分收款、已收款、逾期）。上傳流程：
@@ -157,7 +157,7 @@ flowchart LR
   - **開票**（`invoiced`）：`project_invoices.SalesAmount`，只算 `issued`（排除作廢），依 `InvoiceDate`
 - 會計年度：`year` 為會計年度（以起始月所在的西元年命名），起始月取自 `company_settings.FiscalYearStartMonth`；季度是會計年度的第 1～4 季
 - 回傳：12 個月趨勢與去年同月、4 季與去年同季、年度累計／去年同期／成長率、本季、本月、三種口徑的年度合計
-- 案件數：各狀態專案數、進行中案件、本年度新增（含每月）、成交率（本年度得標 ÷（得標＋未得標），未得標以狀態紀錄判斷）
+- 案件數：各狀態專案數、進行中案件（評估中＋執行中）、本年度新增（含每月）、成交率（本年度成交 ÷（成交＋未成案）；成交以 `WonAt`、未成案以狀態紀錄判斷）
 - 業務排行（前 10 名，需 `dashboard:view_all_staff`）
 - 90 天內到期的保固（需 `warranties:read`）、未收款發票與逾期（需 `invoices:read`）：summary 只回件數與金額彙總；明細清單改走分頁 API `GET /api/dashboard/receivables`、`GET /api/dashboard/expiring-warranties`（`departmentId`、`ownerUserId`、`keyword`、`page`、`pageSize`，回 `{ total, page, pageSize, items }`），依到期日由近到遠排序
 - 沒有 `dashboard:view_amount` 時所有金額為 `null`，前端只顯示件數
@@ -248,7 +248,7 @@ flowchart LR
 - **待辦狀態**：有約定日期的紀錄是待辦，`Status` 為 `pending` 待處理（到期後提醒，直到標為完成）或 `done` 已完成（記 `CompletedAt`／`CompletedBy`）；**沒有約定日期的只是單純記錄，`Status` 固定為 `done`、不提醒**。新增有日期的紀錄一律是待處理；改了約定日期代表重新排定，回到待處理；只改主旨等其他欄位不會把已完成的改回去；清掉日期就變成單純記錄。**一個專案可以同時有多筆待處理**，各自提醒、各自完成，新增一筆不會取消前面還沒做的。約定日期不限制早晚（補記已過去的約定會直接逾期），表單的日期選擇器只擋掉今天以前的日期防止選錯。
 - **專案的下次聯絡**：`projects.NextFollowUpOn` 是所有待處理紀錄中**最早**的約定日期、`projects.LastFollowUpAt` 是最新建立的一筆，兩者是重算的快取，只由 `FollowUpService` 在同一交易內以單一 `ExecuteUpdateAsync`（UPDATE + 子查詢）寫入；寫入前先鎖住專案列，同專案的寫入會排隊序列化，不會死結也不會算出過期狀態。專案明細另外回傳 `pendingFollowUps`（待處理筆數）與 `nextAction`（最早那筆待處理的主旨，也就是要做的事）。刪除一筆只影響它自己：待辦與通知隨它消失，其他待處理不動。
 - **完成與重新開啟**：`POST /api/followups/{id}/complete` 把待處理標為已完成（本來就不是待處理回 400）；`POST /api/followups/{id}/reopen` 把已完成開回待處理（沒有約定日期的單純記錄不能開）。新增紀錄時可帶 `completeIds`，在同一個交易裡順便把同專案的其他待處理標為完成（需要修改權限；任何一個 id 不存在或已完成就整筆拒絕，新紀錄也不寫入）。完成按鈕放在專案頁（待處理卡片、時間軸）、首頁今日待辦與鈴鐺，已結案的專案不能完成。取代原本的「不用跟進」（`dismiss-next` 已移除；舊資料的「不用跟進」轉成已完成）。
-- 待跟進不含未得標、已結案、已取消的專案（日期保留）；逾期以台灣時間的今天為準。
+- 待跟進不含未成案、已結案的專案（日期保留）；逾期以台灣時間的今天為準。
 - API：`GET /api/followups`（跨專案總表）、`GET|POST /api/projects/{id}/followups`（列表可用 `status=pending|done` 篩選，回傳另含全部待處理的 `pending`，不受篩選與分頁影響）、`GET /api/projects/{id}/followups/contacts`（以專案範圍授權，因客戶依客戶部門判斷可見範圍）、`PUT|DELETE /api/followups/{id}`、`POST /api/followups/{id}/complete|reopen`；總表也支援 `status`；專案列表支援 `followUp=pending|overdue|none` 與 `sort=nextFollowUpOn|lastFollowUpAt`。沒有 `followups:read` 時專案的跟進欄位為 null，篩選與排序被忽略。
 - 前端：專案詳細頁「跟進紀錄」頁籤（`tab=followups` 可直接開啟；上方列出全部待處理並可一鍵完成，時間軸顯示待處理與已完成標籤）、專案列表「下次聯絡」欄與跟進狀態篩選、`/followups` 總表頁（含狀態欄與篩選）。
 - 既有角色的 `followups` 由 Seeder 一次性補上，部署此版本時必須執行一次 Seeder（見 `docs/permissions-and-data-scope.md`）。
@@ -341,8 +341,8 @@ company scope（公司一律取自 JWT，路由不帶 companyId）
               amountField(expected|contract), amountMin, amountMax, clientId, ownerUserId,
               departmentId, mine, page, pageSize, sort, desc
      回傳另含 statusCounts（套用狀態以外條件的各狀態筆數）、sumExpectedAmount、sumContractAmount
-✅ /api/projects/{id}                            GET（含 canWrite、nextStatuses、成員、狀態紀錄）、PUT、DELETE（僅草稿／已取消）
-✅ POST /api/projects/{id}/status                狀態流程，lost／cancelled 必填原因，closed 需 projects:close（已過保與依保固書自動結案由系統處理）
+✅ /api/projects/{id}                            GET（含 canWrite、nextStatuses、成員、狀態紀錄）、PUT、DELETE（僅評估中且沒有報價，或未成案）
+✅ POST /api/projects/{id}/status                7 種狀態任意切換，lost 必填原因，closed 需 projects:close（保固中、已過保與依保固書自動結案由系統處理）
 ✅ PUT  /api/projects/{id}/members               整批取代成員（需 projects:assign_member）
 ```
 
