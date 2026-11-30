@@ -21,6 +21,13 @@ public sealed record CreateOrderInput(DateOnly? OrderDate, string? CustomerPoNo,
 public sealed record OrderInput(DateOnly? OrderDate, string? CustomerPoNo, string? Status, string? Note);
 
 /// <summary>
+/// 出貨單對一期付款條件的分配金額輸入。
+/// </summary>
+/// <param name="OrderPaymentTermId">訂單付款條件識別碼（必須屬於出貨單對應的訂單）。</param>
+/// <param name="Amount">分配金額（大於 0，不可超過該期餘額）。</param>
+public sealed record ShipmentAllocationInput(Guid? OrderPaymentTermId, decimal? Amount);
+
+/// <summary>
 /// 專案出貨單建立與修改之資料輸入契約。
 /// </summary>
 /// <param name="OrderId">所屬訂單識別碼。</param>
@@ -31,7 +38,17 @@ public sealed record OrderInput(DateOnly? OrderDate, string? CustomerPoNo, strin
 /// <param name="DeliveryAddress">送貨詳細地址。</param>
 /// <param name="TrackingNo">物流追蹤碼或貨運單號。</param>
 /// <param name="Note">備註說明。</param>
-public sealed record ShipmentInput(Guid? OrderId, string? ShipmentNo, DateOnly? ShipDate, string? Status, string? ReceiverName, string? DeliveryAddress, string? TrackingNo, string? Note);
+/// <param name="Allocations">對訂單付款條件的金額分配（至少一期；一張出貨單可對應多期）。</param>
+public sealed record ShipmentInput(
+    Guid? OrderId,
+    string? ShipmentNo,
+    DateOnly? ShipDate,
+    string? Status,
+    string? ReceiverName,
+    string? DeliveryAddress,
+    string? TrackingNo,
+    string? Note,
+    ShipmentAllocationInput[]? Allocations = null);
 
 /// <summary>
 /// 專案保固書建立與修改之資料輸入契約；編號由系統產生，不對應訂單。

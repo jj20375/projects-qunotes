@@ -3,7 +3,7 @@
  * @component OrderPreviewDrawer
  * 訂單內容（側邊抽屜）：由定案報價產生的訂單快照，版面沿用報價單，表頭以「訂單日期」取代報價日期與有效期限。
  *
- * - 顯示客戶資料、明細、金額、付款條件（每期金額與交貨條件）與底下出貨單／發票統計。
+ * - 顯示客戶資料、明細、金額、付款條件（每期金額、已出貨分配、餘額、交貨條件）與底下出貨單／發票統計。
  * - 明細與付款條件鎖定；有權限時可在這裡修改訂單表頭（訂單日期、客戶 PO 號、狀態、備註）。
  * - 開立發票、建立出貨單選對應訂單時，也用這個抽屜確認訂單內容；來源報價可再開報價預覽（QuotePreviewDrawer）。
  */
@@ -70,7 +70,9 @@ const termColumns = [
   termCol.accessor('number', { header: '期', meta: { width: 44, align: 'center' } }),
   termCol.accessor('description', { header: '付款條件' }),
   termCol.accessor('deliveryTerms', { header: '交貨條件' }),
-  termCol.accessor('amount', { header: '金額', meta: { width: 110, align: 'right' } }),
+  termCol.accessor('amount', { header: '金額', meta: { width: 100, align: 'right' } }),
+  termCol.accessor('allocated', { header: '已出貨', meta: { width: 100, align: 'right' } }),
+  termCol.accessor('remaining', { header: '餘額', meta: { width: 100, align: 'right' } }),
 ];
 
 const editing = ref(false);
@@ -179,14 +181,17 @@ async function saveHeader() {
           <div class="total"><span>總計（{{ o.currency }}）</span>{{ formatMoney(o.total) }}</div>
         </div>
 
-        <h4 class="section">付款與交貨條件（金額為{{ baseLabel }}）</h4>
+        <h4 class="section">付款與交貨條件（金額為{{ baseLabel }}，出貨單依此分配）</h4>
         <DataTable :data="o.paymentSchedule" :columns="termColumns" row-key="id" size="small" :scroll-x="680" empty-text="沒有付款條件">
           <template #cell="{ columnId, record }">
             <template v-if="columnId === 'description'">
               {{ record.description }}<span v-if="record.inputMode === 'percent' && record.percent !== null" class="muted"> {{ record.percent }}%</span>
             </template>
             <template v-else-if="columnId === 'deliveryTerms'"><span class="pre">{{ record.deliveryTerms || '—' }}</span></template>
-            <template v-else-if="columnId === 'amount'">{{ formatMoney(record.amount) }}</template>
+            <template v-else-if="columnId === 'amount' || columnId === 'allocated'">{{ formatMoney(record[columnId as 'amount']) }}</template>
+            <template v-else-if="columnId === 'remaining'">
+              <span :class="{ done: record.remaining === 0 }">{{ formatMoney(record.remaining) }}</span>
+            </template>
           </template>
         </DataTable>
 
@@ -235,6 +240,9 @@ async function saveHeader() {
 }
 .pre {
   white-space: pre-wrap;
+}
+.done {
+  color: #8c8c8c;
 }
 .totals {
   margin: 12px 0 0 auto;

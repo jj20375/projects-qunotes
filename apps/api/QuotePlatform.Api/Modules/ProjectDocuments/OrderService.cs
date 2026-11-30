@@ -14,7 +14,7 @@ public sealed class OrderService(QuoteDbContext db, ProjectAccessService access,
     public static readonly string[] Statuses = ["received", "in_progress", "delivered", "cancelled"];
 
     /// <summary>
-    /// 專案底下的訂單（後端分頁與關鍵字）。
+    /// 專案底下的訂單（後端分頁與關鍵字），含已出貨金額。
     /// </summary>
     /// <param name="scope">目前請求的權限範圍。</param>
     /// <param name="projectId">專案識別碼。</param>
@@ -41,6 +41,7 @@ public sealed class OrderService(QuoteDbContext db, ProjectAccessService access,
         var total = await orders.CountAsync(cancellationToken);
         var rows = await orders.OrderByDescending(value => value.OrderDate).ThenByDescending(value => value.OrderNo).Skip(query.Skip).Take(query.PageSizeValue).ToListAsync(cancellationToken);
         var ids = rows.Select(value => value.Id).ToList();
+        var shipped = await ShippedAmountsAsync(ids, cancellationToken);
         var counts = await documents.AttachmentCountsAsync("order", ids, cancellationToken);
         return ServiceResult<object>.Ok(new
         {
@@ -66,6 +67,7 @@ public sealed class OrderService(QuoteDbContext db, ProjectAccessService access,
                 value.Total,
                 value.TaxIncluded,
                 value.PaymentBase,
+                shippedAmount = shipped.GetValueOrDefault(value.Id),
                 value.Status,
                 value.Note,
                 attachmentCount = counts.GetValueOrDefault(value.Id),
@@ -74,7 +76,7 @@ public sealed class OrderService(QuoteDbContext db, ProjectAccessService access,
     }
 
     /// <summary>
-    /// 單張訂單的完整內容：報價快照、明細、付款條件、所屬專案與底下出貨單／發票統計。
+    /// 單張訂單的完整內容：報價快照、明細、付款條件（含已分配與餘額）、所屬專案與底下出貨單／發票統計。
     /// </summary>
     /// <param name="scope">目前請求的權限範圍。</param>
     /// <param name="orderId">訂單識別碼。</param>
@@ -90,6 +92,8 @@ public sealed class OrderService(QuoteDbContext db, ProjectAccessService access,
         var project = await access.GetAsync(scope, order.ProjectId, track: false, cancellationToken);
         if (project is null) return ServiceResult<object>.NotFound("找不到訂單。");
 
+        var termIds = order.PaymentSchedule.Select(value => value.Id).ToList();
+        var allocated = await AllocatedByTermAsync(termIds, excludeShipmentId: null, cancellationToken);
         var canSeeCost = scope.HasOption("quotes", "view_cost");
         var invoices = db.ProjectInvoices.AsNoTracking().Where(value => value.OrderId == orderId && value.Status == "issued");
         return ServiceResult<object>.Ok(new
@@ -148,6 +152,8 @@ public sealed class OrderService(QuoteDbContext db, ProjectAccessService access,
                 value.Percent,
                 value.Amount,
                 value.DeliveryTerms,
+                allocated = allocated.GetValueOrDefault(value.Id),
+                remaining = value.Amount - allocated.GetValueOrDefault(value.Id),
             }),
             project = new { project.Project.Id, project.Project.ProjectNo, project.Project.Name },
             shipmentCount = await db.ProjectShipments.CountAsync(value => value.OrderId == orderId, cancellationToken),
@@ -265,6 +271,37 @@ public sealed class OrderService(QuoteDbContext db, ProjectAccessService access,
         audit.Add(scope.CompanyId, scope.UserId, "order", orderId, "delete", new { order.OrderNo, order.Total });
         await db.SaveChangesAsync(cancellationToken);
         return ServiceResult<Empty>.Ok(Empty.Value);
+    }
+
+    /// <summary>
+    /// 各期付款條件已被「未取消、未刪除」出貨單分配的金額合計。
+    /// </summary>
+    /// <param name="termIds">訂單付款條件識別碼。</param>
+    /// <param name="excludeShipmentId">要排除的出貨單（編輯時排除自己）。</param>
+    /// <param name="cancellationToken">非同步取消權杖。</param>
+    /// <returns>以付款條件識別碼為鍵的已分配金額。</returns>
+    internal async Task<Dictionary<Guid, decimal>> AllocatedByTermAsync(List<Guid> termIds, Guid? excludeShipmentId, CancellationToken cancellationToken)
+    {
+        if (termIds.Count == 0) return [];
+        // 出貨單的 Global Query Filter 會排除已刪除的；已取消的出貨單釋放分配額，不列入。
+        return await db.ShipmentPaymentAllocations.AsNoTracking()
+            .Where(value => termIds.Contains(value.OrderPaymentTermId)
+                && value.ShipmentId != excludeShipmentId
+                && db.ProjectShipments.Any(shipment => shipment.Id == value.ShipmentId && shipment.Status != "cancelled"))
+            .GroupBy(value => value.OrderPaymentTermId)
+            .Select(group => new { group.Key, Amount = group.Sum(value => value.Amount) })
+            .ToDictionaryAsync(value => value.Key, value => value.Amount, cancellationToken);
+    }
+
+    private async Task<Dictionary<Guid, decimal>> ShippedAmountsAsync(List<Guid> orderIds, CancellationToken cancellationToken)
+    {
+        if (orderIds.Count == 0) return [];
+        return await db.ProjectShipments.AsNoTracking()
+            .Where(value => orderIds.Contains(value.OrderId) && value.Status != "cancelled")
+            .SelectMany(value => value.Allocations, (shipment, allocation) => new { shipment.OrderId, allocation.Amount })
+            .GroupBy(value => value.OrderId)
+            .Select(group => new { group.Key, Amount = group.Sum(value => value.Amount) })
+            .ToDictionaryAsync(value => value.Key, value => value.Amount, cancellationToken);
     }
 
     private static string QuoteLabel(ProjectOrder order) =>

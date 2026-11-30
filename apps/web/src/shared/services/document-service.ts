@@ -3,7 +3,7 @@
  * 專案的訂單、出貨單、保固書、發票與附件 API。
  *
  * 業務層級：定案報價 →（產生）訂單 → 出貨單／發票；保固書直接掛在專案下（編號由系統產生）。
- * 訂單一律由定案報價產生並複製報價內容，明細與付款條件鎖定。
+ * 訂單一律由定案報價產生並複製報價內容，明細與付款條件鎖定；出貨單依訂單付款條件分配金額，各期分配合計不可超過該期金額。
  *
  * 附件上傳流程：向 API 申請上傳（API 檢查權限、簽發短效 token）→ 直接 PUT 到 file-server →
  * file-server 驗證並存檔後回呼 API；完成前附件不會出現在列表。
@@ -44,6 +44,8 @@ export interface Order {
   taxIncluded: boolean;
   /** 付款條件各期金額加總的基準 */
   paymentBase: number;
+  /** 已分配給未取消出貨單的金額合計 */
+  shippedAmount: number;
   /** 訂單狀態 */
   status: OrderStatus;
   /** 備註說明 */
@@ -52,7 +54,7 @@ export interface Order {
   attachmentCount: number;
 }
 
-/** 訂單付款條件的一期 */
+/** 訂單付款條件的一期，含出貨分配狀況 */
 export interface OrderPaymentTerm {
   /** 訂單付款條件識別碼 */
   id: string;
@@ -68,6 +70,10 @@ export interface OrderPaymentTerm {
   amount: number;
   /** 該期交貨條件 */
   deliveryTerms: string | null;
+  /** 已分配給未取消出貨單的金額 */
+  allocated: number;
+  /** 尚可分配的餘額 */
+  remaining: number;
 }
 
 /** 訂單明細（自報價複製，鎖定） */
@@ -111,8 +117,27 @@ export interface Shipment {
   trackingNo: string | null;
   /** 備註說明 */
   note: string | null;
+  /** 出貨金額（分配金額合計） */
+  amount: number;
+  /** 對訂單付款條件的分配 */
+  allocations: { orderPaymentTermId: string; description: string | null; amount: number }[];
   /** 關聯附件數量 */
   attachmentCount: number;
+}
+
+/** 出貨單存檔輸入；allocations 至少一期 */
+export interface ShipmentInput {
+  id?: string;
+  orderId?: string;
+  shipmentNo?: string;
+  shipDate?: string;
+  status?: Shipment['status'];
+  receiverName?: string | null;
+  deliveryAddress?: string | null;
+  trackingNo?: string | null;
+  note?: string | null;
+  /** 對訂單付款條件的分配金額 */
+  allocations: { orderPaymentTermId: string; amount: number }[];
 }
 
 /**
@@ -245,8 +270,8 @@ export function listOrdersApi(
   return apiRequest(`/api/projects/${projectId}/orders`, { query });
 }
 
-/** 單筆訂單完整內容：報價快照、明細、付款條件、所屬專案與底下單據統計 */
-export interface OrderDetail extends Omit<Order, 'attachmentCount'> {
+/** 單筆訂單完整內容：報價快照、明細、付款條件（含已分配與餘額）、所屬專案與底下單據統計 */
+export interface OrderDetail extends Omit<Order, 'attachmentCount' | 'shippedAmount'> {
   clientName: string;
   clientTaxId: string | null;
   clientAddress: string | null;
@@ -340,10 +365,11 @@ export function listShipmentsApi(
  * @param shipment 出貨單資料
  * @returns Promise<any>
  */
-export function saveShipmentApi(projectId: string, shipment: Partial<Shipment>): Promise<any> {
-  return shipment.id
-    ? apiRequest(`/api/shipments/${shipment.id}`, { method: 'PUT', body: shipment })
-    : apiRequest(`/api/projects/${projectId}/shipments`, { method: 'POST', body: shipment });
+export function saveShipmentApi(projectId: string, shipment: ShipmentInput): Promise<{ id: string }> {
+  const { id, ...body } = shipment;
+  return id
+    ? apiRequest(`/api/shipments/${id}`, { method: 'PUT', body })
+    : apiRequest(`/api/projects/${projectId}/shipments`, { method: 'POST', body });
 }
 
 /**

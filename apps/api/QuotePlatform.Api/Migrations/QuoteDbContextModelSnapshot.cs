@@ -974,7 +974,7 @@ namespace QuotePlatform.Api.Migrations
                     b.Property<decimal>("Amount")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)")
-                        .HasComment("該期金額");
+                        .HasComment("該期金額；出貨單分配合計不可超過此金額");
 
                     b.Property<Guid>("CompanyId")
                         .HasColumnType("char(36)")
@@ -1018,7 +1018,7 @@ namespace QuotePlatform.Api.Migrations
 
                     b.ToTable("order_payment_terms", null, t =>
                         {
-                            t.HasComment("訂單付款條件分期；自報價分期複製並鎖定");
+                            t.HasComment("訂單付款條件分期；自報價分期複製並鎖定，出貨單依此分配金額");
                         });
                 });
 
@@ -2697,6 +2697,45 @@ namespace QuotePlatform.Api.Migrations
                         });
                 });
 
+            modelBuilder.Entity("QuotePlatform.Api.Infrastructure.ShipmentPaymentAllocation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .HasComment("分配識別碼");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)")
+                        .HasComment("分配金額（大於 0，基準與付款條件相同）");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("char(36)")
+                        .HasComment("所屬公司識別碼");
+
+                    b.Property<Guid>("OrderPaymentTermId")
+                        .HasColumnType("char(36)")
+                        .HasComment("分配到的訂單付款條件識別碼");
+
+                    b.Property<Guid>("ShipmentId")
+                        .HasColumnType("char(36)")
+                        .HasComment("所屬出貨單識別碼");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrderPaymentTermId");
+
+                    b.HasIndex("CompanyId", "OrderPaymentTermId");
+
+                    b.HasIndex("ShipmentId", "OrderPaymentTermId")
+                        .IsUnique();
+
+                    b.ToTable("shipment_payment_allocations", null, t =>
+                        {
+                            t.HasComment("出貨單對訂單付款條件的金額分配（多對多）");
+                        });
+                });
+
             modelBuilder.Entity("QuotePlatform.Api.Infrastructure.User", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3341,6 +3380,21 @@ namespace QuotePlatform.Api.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("QuotePlatform.Api.Infrastructure.ShipmentPaymentAllocation", b =>
+                {
+                    b.HasOne("QuotePlatform.Api.Infrastructure.OrderPaymentTerm", null)
+                        .WithMany()
+                        .HasForeignKey("OrderPaymentTermId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("QuotePlatform.Api.Infrastructure.ProjectShipment", null)
+                        .WithMany("Allocations")
+                        .HasForeignKey("ShipmentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("QuotePlatform.Api.Infrastructure.User", b =>
                 {
                     b.HasOne("QuotePlatform.Api.Infrastructure.Role", "SystemRole")
@@ -3384,6 +3438,11 @@ namespace QuotePlatform.Api.Migrations
                     b.Navigation("Items");
 
                     b.Navigation("PaymentSchedule");
+                });
+
+            modelBuilder.Entity("QuotePlatform.Api.Infrastructure.ProjectShipment", b =>
+                {
+                    b.Navigation("Allocations");
                 });
 
             modelBuilder.Entity("QuotePlatform.Api.Infrastructure.Quote", b =>

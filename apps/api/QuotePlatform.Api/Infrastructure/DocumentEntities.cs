@@ -197,7 +197,7 @@ public sealed class ProjectOrder : ICompanyOwned, ISoftDelete
     /// <summary>訂單明細（自報價複製，鎖定）。</summary>
     public List<OrderItem> Items { get; set; } = [];
 
-    /// <summary>付款條件分期（自報價複製，鎖定）。</summary>
+    /// <summary>付款條件分期（自報價複製，鎖定）；出貨單依此分配金額。</summary>
     public List<OrderPaymentTerm> PaymentSchedule { get; set; } = [];
 }
 
@@ -253,7 +253,7 @@ public sealed class OrderItem : ICompanyOwned
     public string? Remark { get; set; }
 }
 
-/// <summary>訂單付款條件的一期（自報價分期複製，建立後鎖定）。</summary>
+/// <summary>訂單付款條件的一期（自報價分期複製，建立後鎖定）；出貨單依此分配金額，各期分配合計不可超過該期金額。</summary>
 public sealed class OrderPaymentTerm : ICompanyOwned
 {
     /// <summary>分期識別碼。</summary>
@@ -284,7 +284,26 @@ public sealed class OrderPaymentTerm : ICompanyOwned
     public string? DeliveryTerms { get; set; }
 }
 
-/// <summary>出貨單；掛在訂單下（一張訂單可分批出貨），記錄表頭與簽收單等附件。</summary>
+/// <summary>出貨單對付款條件的金額分配；一張出貨單可分配多期，一期也可被多張出貨單分配。</summary>
+public sealed class ShipmentPaymentAllocation : ICompanyOwned
+{
+    /// <summary>分配識別碼。</summary>
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    /// <summary>所屬公司識別碼。</summary>
+    public Guid CompanyId { get; set; }
+
+    /// <summary>所屬出貨單識別碼。</summary>
+    public Guid ShipmentId { get; set; }
+
+    /// <summary>分配到的訂單付款條件識別碼。</summary>
+    public Guid OrderPaymentTermId { get; set; }
+
+    /// <summary>分配金額（大於 0，基準與付款條件相同）。</summary>
+    public decimal Amount { get; set; }
+}
+
+/// <summary>出貨單；掛在訂單下（一張訂單可分批出貨），出貨金額由對訂單付款條件的分配決定，並記錄表頭與簽收單等附件。</summary>
 public sealed class ProjectShipment : ICompanyOwned, ISoftDelete
 {
     /// <summary>出貨單唯一識別碼。</summary>
@@ -337,6 +356,9 @@ public sealed class ProjectShipment : ICompanyOwned, ISoftDelete
 
     /// <summary>軟刪除時間戳記（UTC）。</summary>
     public DateTimeOffset? DeletedAt { get; set; }
+
+    /// <summary>這張出貨單對訂單付款條件的金額分配。</summary>
+    public List<ShipmentPaymentAllocation> Allocations { get; set; } = [];
 }
 
 /// <summary>保固書；直接掛在專案下，一個專案可多張。附銀行本票時要在保固結束後取回，取回與到期狀態會帶動專案自動過保／結案。</summary>

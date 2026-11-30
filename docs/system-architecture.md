@@ -122,13 +122,14 @@ flowchart LR
 ```
 客戶 ─1:N→ 專案 ─1:N→ 報價單（含改版，可有多份定案）
                          ├ 定案報價（可多份）─產生→ 訂單（一份報價一張有效訂單，複製報價並鎖定）
-                         │                  ├ 1:N → 出貨單（可分批出貨）
+                         │                  ├ 付款條件分期 ─N:M（分配金額）─ 出貨單（可分批出貨）
                          │                  └ 1:N → 發票
                          └ 1:N → 保固書（直接掛在專案下，可附銀行本票）
 ```
 
 - 訂單一律**從定案報價產生**（`POST /api/quotes/{id}/order`，報價頁「產生訂單」或專案訂單分頁「從報價產生訂單」）：完整複製客戶快照、明細、金額與付款條件（含每期交貨條件），只需填訂單日期、客戶 PO 號、備註；畫面上以「訂單日期」取代報價日期與有效期限。訂單編號由系統取號（`O{yyyyMM}-{4 碼}`）。建立後明細與付款條件鎖定，只能改訂單日期、PO 號、狀態、備註；要改內容就取消訂單、從報價重新產生。一份報價同時只能有一張有效訂單（`ActiveQuoteId` 唯一索引），取消或刪除後可重新產生。
-- 新增出貨單、發票必須對應同專案**未取消**的訂單（`OrderId`）；保固書不對應訂單，編號由系統取號（`W{yyyyMM}-{4 碼}`），不需人工輸入。
+- **出貨單依訂單付款條件分配金額**：一張出貨單可對應多期、一期可分給多張出貨單；每期「未取消、未刪除」出貨單的分配合計不可超過該期金額，超過回 400「第 N 期『…』餘額只剩 X」。出貨單取消即釋放額度，恢復時重新檢查；存檔時先更新訂單列取得 InnoDB 列鎖，同一張訂單的出貨單依序計算餘額。訂單還有未取消的出貨單時不能取消。
+- 新增出貨單、發票必須對應同專案**未取消**的訂單（`OrderId`），出貨單建立後不能改對應的訂單；保固書不對應訂單，編號由系統取號（`W{yyyyMM}-{4 碼}`），不需人工輸入。
 - 這些規則由 API 檢查；資料表欄位仍可為 NULL，規則上線前建立、沒有對應的舊資料，編輯時可以維持空白（出貨單是新功能，一律必填）。
 - 訂單底下還有開立中的發票或出貨單時不能刪除。
 - 保固書可勾選「附銀行本票」，保固結束後要取回；可登記取回日，也可改回未取回（回溯）。列表回傳狀態與剩餘天數（過期後為負數）。
@@ -369,7 +370,7 @@ company scope（公司一律取自 JWT，路由不帶 companyId）
 
 ```
 ✅ GET /api/projects/{id}/orders、POST /api/quotes/{id}/order、GET|PUT|DELETE /api/orders/{id}  訂單；由定案報價產生（一份報價一張有效訂單），PUT 只改表頭，合計排除已取消；GET 單筆供「查看訂單」預覽（含所屬專案、來源報價、底下發票／出貨／保固統計）
-✅ GET|POST /api/projects/{id}/shipments、PUT|DELETE /api/shipments/{id}           出貨單；必須對應未取消的訂單，權限沿用 orders
+✅ GET|POST /api/projects/{id}/shipments、PUT|DELETE /api/shipments/{id}           出貨單；必須對應未取消的訂單並分配付款條件金額（不可超過各期餘額），權限沿用 orders
 ✅ GET|POST /api/projects/{id}/warranties、PUT|DELETE /api/warranties/{id}         保固書；狀態 active／expiring（90 天內）／expired／note_outstanding／note_returned 與剩餘天數；存檔／刪除回傳專案被自動變更後的狀態
 ✅ GET|POST /api/projects/{id}/invoices、PUT|DELETE /api/invoices/{id}             發票；號碼正規化為 AB-12345678、公司內唯一
 ✅ POST /api/invoices/{id}/payment | void                                         登記累計收款（需 mark_paid）／作廢（需 void，需原因）

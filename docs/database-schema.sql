@@ -720,12 +720,12 @@ CREATE TABLE order_payment_terms (
   Description   VARCHAR(200)  NOT NULL COMMENT '款項說明（如訂金、第一批到貨、驗收後）',
   InputMode     VARCHAR(10)   NOT NULL COMMENT '輸入方式：percent 比例、amount 金額',
   Percent       DECIMAL(7,4)  NULL COMMENT '比例（百分比）；僅比例輸入時有值',
-  Amount        DECIMAL(18,2) NOT NULL COMMENT '該期金額',
+  Amount        DECIMAL(18,2) NOT NULL COMMENT '該期金額；出貨單分配合計不可超過此金額',
   DeliveryTerms VARCHAR(500)  NULL COMMENT '該期對應的交貨條件',
   PRIMARY KEY (Id),
   KEY IX_order_payment_terms_CompanyId_OrderId_SortOrder (CompanyId, OrderId, SortOrder),
   CONSTRAINT FK_order_payment_terms_orders FOREIGN KEY (OrderId) REFERENCES project_orders (Id) ON DELETE CASCADE
-) ENGINE=InnoDB COMMENT='訂單付款條件分期；自報價分期複製並鎖定';
+) ENGINE=InnoDB COMMENT='訂單付款條件分期；自報價分期複製並鎖定，出貨單依此分配金額';
 
 -- 出貨單：掛在訂單下，一張訂單可分批出貨（AddProjectShipments）。
 CREATE TABLE project_shipments (
@@ -752,6 +752,20 @@ CREATE TABLE project_shipments (
   CONSTRAINT FK_project_shipments_projects FOREIGN KEY (ProjectId) REFERENCES projects (Id) ON DELETE RESTRICT,
   CONSTRAINT FK_project_shipments_orders FOREIGN KEY (OrderId) REFERENCES project_orders (Id) ON DELETE RESTRICT
 ) ENGINE=InnoDB COMMENT='專案訂單出貨單履約紀錄表';
+
+-- 出貨單對訂單付款條件的金額分配（多對多）；每期未取消出貨單的分配合計不可超過該期金額（API 檢查）。
+CREATE TABLE shipment_payment_allocations (
+  Id                 CHAR(36)      NOT NULL COMMENT '分配識別碼',
+  CompanyId          CHAR(36)      NOT NULL COMMENT '所屬公司識別碼',
+  ShipmentId         CHAR(36)      NOT NULL COMMENT '所屬出貨單識別碼',
+  OrderPaymentTermId CHAR(36)      NOT NULL COMMENT '分配到的訂單付款條件識別碼',
+  Amount             DECIMAL(18,2) NOT NULL COMMENT '分配金額（大於 0，基準與付款條件相同）',
+  PRIMARY KEY (Id),
+  UNIQUE KEY IX_shipment_payment_allocations_ShipmentId_OrderPaymentTermId (ShipmentId, OrderPaymentTermId),
+  KEY IX_shipment_payment_allocations_CompanyId_OrderPaymentTermId (CompanyId, OrderPaymentTermId),
+  CONSTRAINT FK_shipment_payment_allocations_shipments FOREIGN KEY (ShipmentId) REFERENCES project_shipments (Id) ON DELETE CASCADE,
+  CONSTRAINT FK_shipment_payment_allocations_terms FOREIGN KEY (OrderPaymentTermId) REFERENCES order_payment_terms (Id) ON DELETE RESTRICT
+) ENGINE=InnoDB COMMENT='出貨單對訂單付款條件的金額分配（多對多）';
 
 CREATE TABLE project_warranties (
   Id          CHAR(36)     NOT NULL COMMENT '保固書唯一識別碼',

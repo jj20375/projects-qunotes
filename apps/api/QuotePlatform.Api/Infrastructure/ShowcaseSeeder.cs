@@ -310,13 +310,20 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
 
         var contactList = contacts[client.Id];
         var shipmentIndex = 0;
-        foreach (var ship in deal.Shipments)
+        // 出貨單依序分配付款條件：期數比出貨批數多時，第一批多帶前面幾期（例如訂金＋第一批到貨），之後每批一期。
+        var terms = order.PaymentSchedule.OrderBy(value => value.SortOrder).ToList();
+        var activeShips = deal.Shipments.Where(ship => orderDate.AddDays(ship.AfterOrderDays) <= today).ToList();
+        var termCursor = 0;
+        foreach (var ship in activeShips)
         {
             var shipDate = orderDate.AddDays(ship.AfterOrderDays);
-            if (shipDate > today) continue;
             var receiver = contactList.ElementAtOrDefault(ship.ContactIndex) ?? contactList.FirstOrDefault();
+            var take = shipmentIndex == 0 ? 1 + Math.Max(0, terms.Count - activeShips.Count) : 1;
+            var shipmentTerms = terms.Skip(termCursor).Take(take).ToList();
+            termCursor += take;
             db.ProjectShipments.Add(new ProjectShipment
             {
+                Allocations = shipmentTerms.Select(term => new ShipmentPaymentAllocation { OrderPaymentTermId = term.Id, Amount = term.Amount }).ToList(),
                 ProjectId = project.Id,
                 OrderId = order.Id,
                 ShipmentNo = $"SH-{shipDate:yyyyMMdd}-{++shipmentIndex}",

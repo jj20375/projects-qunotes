@@ -48,6 +48,7 @@ public sealed class QuoteDbContext(DbContextOptions<QuoteDbContext> options, Com
     public DbSet<ProjectWarranty> ProjectWarranties => Set<ProjectWarranty>();
     public DbSet<OrderItem> OrderItems => Set<OrderItem>();
     public DbSet<OrderPaymentTerm> OrderPaymentTerms => Set<OrderPaymentTerm>();
+    public DbSet<ShipmentPaymentAllocation> ShipmentPaymentAllocations => Set<ShipmentPaymentAllocation>();
     public DbSet<ProjectInvoice> ProjectInvoices => Set<ProjectInvoice>();
     public DbSet<ProjectFollowUp> ProjectFollowUps => Set<ProjectFollowUp>();
     public DbSet<Notification> Notifications => Set<Notification>();
@@ -334,7 +335,7 @@ public sealed class QuoteDbContext(DbContextOptions<QuoteDbContext> options, Com
 
         modelBuilder.Entity<OrderPaymentTerm>(entity =>
         {
-            entity.ToTable("order_payment_terms", table => table.HasComment("訂單付款條件分期；自報價分期複製並鎖定"));
+            entity.ToTable("order_payment_terms", table => table.HasComment("訂單付款條件分期；自報價分期複製並鎖定，出貨單依此分配金額"));
             entity.HasKey(value => value.Id);
             entity.Property(value => value.Id).HasComment("分期識別碼");
             entity.Property(value => value.CompanyId).HasComment("所屬公司識別碼");
@@ -343,10 +344,25 @@ public sealed class QuoteDbContext(DbContextOptions<QuoteDbContext> options, Com
             entity.Property(value => value.Description).HasMaxLength(200).IsRequired().HasComment("款項說明（如訂金、第一批到貨、驗收後）");
             entity.Property(value => value.InputMode).HasMaxLength(10).IsRequired().HasComment("輸入方式：percent 比例、amount 金額");
             entity.Property(value => value.Percent).HasPrecision(7, 4).HasComment("比例（百分比）；僅比例輸入時有值");
-            entity.Property(value => value.Amount).HasPrecision(18, 2).HasComment("該期金額");
+            entity.Property(value => value.Amount).HasPrecision(18, 2).HasComment("該期金額；出貨單分配合計不可超過此金額");
             entity.Property(value => value.DeliveryTerms).HasMaxLength(500).HasComment("該期對應的交貨條件");
             entity.HasIndex(value => new { value.CompanyId, value.OrderId, value.SortOrder });
             entity.HasOne<ProjectOrder>().WithMany(value => value.PaymentSchedule).HasForeignKey(value => value.OrderId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ShipmentPaymentAllocation>(entity =>
+        {
+            entity.ToTable("shipment_payment_allocations", table => table.HasComment("出貨單對訂單付款條件的金額分配（多對多）"));
+            entity.HasKey(value => value.Id);
+            entity.Property(value => value.Id).HasComment("分配識別碼");
+            entity.Property(value => value.CompanyId).HasComment("所屬公司識別碼");
+            entity.Property(value => value.ShipmentId).HasComment("所屬出貨單識別碼");
+            entity.Property(value => value.OrderPaymentTermId).HasComment("分配到的訂單付款條件識別碼");
+            entity.Property(value => value.Amount).HasPrecision(18, 2).HasComment("分配金額（大於 0，基準與付款條件相同）");
+            entity.HasIndex(value => new { value.CompanyId, value.OrderPaymentTermId });
+            entity.HasIndex(value => new { value.ShipmentId, value.OrderPaymentTermId }).IsUnique();
+            entity.HasOne<ProjectShipment>().WithMany(value => value.Allocations).HasForeignKey(value => value.ShipmentId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<OrderPaymentTerm>().WithMany().HasForeignKey(value => value.OrderPaymentTermId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<ProjectShipment>(entity =>

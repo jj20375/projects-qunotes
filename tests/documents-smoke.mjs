@@ -74,6 +74,7 @@ let orderNo;
 let cancelledOrderId;
 let secondQuoteId;
 let pagingQuoteId;
+let terms;
 let invoiceId;
 let acceptedQuoteId;
 let draftQuoteId;
@@ -137,8 +138,9 @@ await step('訂單：從定案報價產生並完整複製（明細、金額、�
   assert.equal(detail.clientName, `${suffix} 文件客戶股份有限公司`, '客戶資料自報價快照複製');
   assert.deepEqual(detail.items.map((item) => [item.name, item.amount]), [['伺服器', 100000]]);
   assert.deepEqual([detail.amount, detail.taxAmount, detail.total, detail.paymentBase], [100000, 5000, 105000, 100000]);
-  assert.deepEqual(detail.paymentSchedule.map((term) => [term.description, term.amount]), [['訂金', 30000], ['到貨', 40000], ['驗收', 30000]]);
+  assert.deepEqual(detail.paymentSchedule.map((term) => [term.description, term.amount, term.remaining]), [['訂金', 30000, 30000], ['到貨', 40000, 40000], ['驗收', 30000, 30000]]);
   assert.equal(detail.paymentSchedule[0].deliveryTerms, '簽約後 7 天內出貨第一批', '每期交貨條件一併複製');
+  terms = detail.paymentSchedule.map((term) => term.id);
 
   const quote = (await call('GET', `/api/quotes/${acceptedQuoteId}`, { token: sales })).data;
   assert.deepEqual(quote.order, { id: orderId, orderNo }, '報價詳情帶出它的有效訂單');
@@ -153,6 +155,7 @@ await step('訂單：從定案報價產生並完整複製（明細、金額、�
   const list = (await call('GET', `/api/projects/${projectId}/orders`, { token: sales })).data;
   assert.equal(list.activeTotal, 105000);
   assert.equal(list.total, 1, 'total 是筆數（分頁用），合計金額在 activeTotal');
+  assert.equal(list.items[0].shippedAmount, 0);
   assert.equal(list.canDelete, false);
   assert.equal((await call('DELETE', `/api/orders/${orderId}`, { token: sales })).status, 403);
 });
@@ -354,22 +357,52 @@ await step('訂單內容預覽：帶出來源報價、所屬專案與底下發�
 });
 
 let shipmentId;
-await step('出貨單：掛在訂單下（必填、不能選已取消的訂單），附件與訂單權限一致；訂單底下有出貨單不能取消或刪除', async () => {
-  const body = { orderId, shipmentNo: `SH-${suffix}-1`, shipDate: '2026-11-01', receiverName: '王小明', deliveryAddress: '台北市信義區', trackingNo: `TRK-${suffix}` };
-  assert.equal((await call('POST', `/api/projects/${projectId}/shipments`, { token: sales, body: { ...body, orderId: undefined } })).status, 400, '出貨單必須對應訂單');
-  assert.equal((await call('POST', `/api/projects/${projectId}/shipments`, { token: sales, body: { ...body, orderId: cancelledOrderId } })).status, 400, '不能選已取消的訂單');
-  assert.equal((await call('POST', `/api/projects/${projectId}/shipments`, { token: sales, body: { ...body, status: 'lost' } })).status, 400, '狀態不正確');
-  const created = await call('POST', `/api/projects/${projectId}/shipments`, { token: sales, body });
+await step('出貨單：依訂單付款條件分配金額（一張對應多期、一期分給多張、不可超過餘額、取消釋放、恢復重新檢查）；訂單有出貨單不能取消或刪除', async () => {
+  const [deposit, arrival, acceptance] = terms;
+  const base = { orderId, shipDate: '2026-11-01', receiverName: '王小明', deliveryAddress: '台北市信義區', trackingNo: `TRK-${suffix}` };
+  const post = (body) => call('POST', `/api/projects/${projectId}/shipments`, { token: sales, body });
+  const body = { ...base, shipmentNo: `SH-${suffix}-1`, allocations: [{ orderPaymentTermId: deposit, amount: 30000 }, { orderPaymentTermId: arrival, amount: 10000 }] };
+  assert.equal((await post({ ...body, orderId: undefined })).status, 400, '出貨單必須對應訂單');
+  assert.equal((await post({ ...body, orderId: cancelledOrderId })).status, 400, '不能選已取消的訂單');
+  assert.equal((await post({ ...body, status: 'lost' })).status, 400, '狀態不正確');
+  assert.equal((await post({ ...body, allocations: [] })).status, 400, '至少分配一期');
+  assert.equal((await post({ ...body, allocations: [{ orderPaymentTermId: '00000000-0000-0000-0000-000000000001', amount: 1 }] })).status, 400, '付款條件必須屬於這張訂單');
+  const over = await post({ ...body, allocations: [{ orderPaymentTermId: deposit, amount: 30001 }] });
+  assert.equal(over.status, 400, '超過該期金額');
+  assert.match(over.data.message, /第 1 期「訂金」餘額只剩 30,000/);
+
+  // 一張出貨單對應兩期。
+  const created = await post(body);
   assert.equal(created.status, 201, JSON.stringify(created.data));
   shipmentId = created.data.id;
-  assert.equal((await call('POST', `/api/projects/${projectId}/shipments`, { token: sales, body: { ...body, shipmentNo: `SH-${suffix}-2`, shipDate: '2026-11-05' } })).status, 201, '同一張訂單可分批出貨');
+  // 第 2 期分給另一張出貨單（一期分給多張）。
+  const second = await post({ ...base, shipmentNo: `SH-${suffix}-2`, shipDate: '2026-11-05', allocations: [{ orderPaymentTermId: arrival, amount: 30000 }, { orderPaymentTermId: acceptance, amount: 1000 }] });
+  assert.equal(second.status, 201, JSON.stringify(second.data));
+  const full = await post({ ...base, shipmentNo: `SH-${suffix}-x`, allocations: [{ orderPaymentTermId: arrival, amount: 1 }] });
+  assert.equal(full.status, 400, '第 2 期已分配完');
+  assert.match(full.data.message, /餘額只剩 0/);
+  let remaining = (await call('GET', `/api/orders/${orderId}`, { token: sales })).data.paymentSchedule.map((term) => term.remaining);
+  assert.deepEqual(remaining, [0, 0, 29000]);
+
+  // 編輯時排除自己：原分配不變可以存檔。
   assert.equal((await call('PUT', `/api/shipments/${shipmentId}`, { token: sales, body: { ...body, status: 'delivered' } })).status, 200);
+  // 取消第二張釋放額度，第 2 期可再分配；恢復時重新檢查餘額。
+  const secondBody = { ...base, shipmentNo: `SH-${suffix}-2`, shipDate: '2026-11-05', allocations: [{ orderPaymentTermId: arrival, amount: 30000 }, { orderPaymentTermId: acceptance, amount: 1000 }] };
+  assert.equal((await call('PUT', `/api/shipments/${second.data.id}`, { token: sales, body: { ...secondBody, status: 'cancelled' } })).status, 200);
+  remaining = (await call('GET', `/api/orders/${orderId}`, { token: sales })).data.paymentSchedule.map((term) => term.remaining);
+  assert.deepEqual(remaining, [0, 30000, 30000], '已取消的出貨單不佔用額度');
+  assert.equal((await post({ ...base, shipmentNo: `SH-${suffix}-3`, allocations: [{ orderPaymentTermId: arrival, amount: 20000 }] })).status, 201);
+  assert.equal((await call('PUT', `/api/shipments/${second.data.id}`, { token: sales, body: { ...secondBody, status: 'shipped' } })).status, 400, '恢復時第 2 期只剩 10,000');
+
   const list = (await call('GET', `/api/projects/${projectId}/shipments`, { token: sales })).data;
-  assert.equal(list.total, 2);
+  assert.equal(list.total, 3);
   assert.equal(list.canDelete, false, '業務沒有 orders:delete');
   const row = list.items.find((item) => item.id === shipmentId);
   assert.equal(row.orderNo, orderNo);
   assert.equal(row.status, 'delivered');
+  assert.equal(row.amount, 40000);
+  assert.deepEqual(row.allocations.map((allocation) => [allocation.description, allocation.amount]), [['訂金', 30000], ['到貨', 10000]]);
+  assert.equal((await call('GET', `/api/projects/${projectId}/orders`, { token: sales })).data.items.find((item) => item.id === orderId).shippedAmount, 60000, '已出貨金額不含已取消的出貨單');
   assert.equal((await call('PUT', `/api/orders/${orderId}`, { token: sales, body: { orderDate: '2026-10-29', status: 'cancelled' } })).status, 400, '還有未取消的出貨單不能取消訂單');
   // 出貨單附件：讀寫跟著 orders 權限
   const uploaded = await upload(sales, 'shipment', shipmentId, '簽收單.pdf', pdf);
@@ -381,7 +414,8 @@ await step('出貨單：掛在訂單下（必填、不能選已取消的訂單�
   assert.equal(Buffer.compare(Buffer.from(await (await fetch(`${fileUrl}${link.data.url}`)).arrayBuffer()), pdf), 0);
   // 只有出貨單的新訂單：有出貨單時不能刪，出貨單刪掉後可以刪
   const order = (await call('POST', `/api/quotes/${secondQuoteId}/order`, { token: accountant, body: { orderDate: '2026-10-31' } })).data.id;
-  const onlyShipment = (await call('POST', `/api/projects/${projectId}/shipments`, { token: accountant, body: { ...body, orderId: order, shipmentNo: `SH-${suffix}-3` } })).data.id;
+  const orderTerm = (await call('GET', `/api/orders/${order}`, { token: accountant })).data.paymentSchedule[0].id;
+  const onlyShipment = (await call('POST', `/api/projects/${projectId}/shipments`, { token: accountant, body: { ...base, orderId: order, shipmentNo: `SH-${suffix}-4`, allocations: [{ orderPaymentTermId: orderTerm, amount: 100 }] } })).data.id;
   const blocked = await call('DELETE', `/api/orders/${order}`, { token: accountant });
   assert.equal(blocked.status, 400);
   assert.match(blocked.data.message ?? JSON.stringify(blocked.data), /出貨單/);
@@ -466,7 +500,7 @@ await step('專案子資料的搜尋與分頁由後端處理：訂單、出貨�
     const paged = await call('POST', `/api/quotes/${pagingQuoteId}/order`, { token: accountant, body: { orderDate: '2026-01-15', customerPoNo: `PG-${suffix}-${no}` } });
     assert.equal(paged.status, 201, JSON.stringify(paged.data));
     assert.equal((await call('PUT', `/api/orders/${paged.data.id}`, { token: accountant, body: { orderDate: '2026-01-15', customerPoNo: `PG-${suffix}-${no}`, status: 'cancelled' } })).status, 200);
-    assert.equal((await call('POST', `/api/projects/${projectId}/shipments`, { token: sales, body: { orderId, shipmentNo: `SG-${suffix}-${no}`, shipDate: '2026-01-20', receiverName: `收貨人 ${no}` } })).status, 201);
+    assert.equal((await call('POST', `/api/projects/${projectId}/shipments`, { token: sales, body: { orderId, shipmentNo: `SG-${suffix}-${no}`, shipDate: '2026-01-20', receiverName: `收貨人 ${no}`, allocations: [{ orderPaymentTermId: terms[2], amount: 1 }] } })).status, 201);
     assert.equal((await call('POST', `/api/projects/${projectId}/warranties`, { token: sales, body: { subject: `分頁保固 ${no}`, startDate: '2026-01-01', endDate: '2027-01-01' } })).status, 201);
     assert.equal((await call('POST', `/api/projects/${projectId}/invoices`, { token: accountant, body: { orderId, invoiceNo: `PG${String(invoiceBase + i).padStart(8, '0')}`, invoiceDate: '2026-02-01', salesAmount: 1000, taxAmount: 50, dueDate: '2026-12-31' } })).status, 201);
   }
