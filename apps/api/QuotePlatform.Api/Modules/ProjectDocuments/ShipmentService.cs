@@ -13,11 +13,29 @@ public sealed class ShipmentService(QuoteDbContext db, ProjectAccessService acce
 {
     private static readonly string[] Statuses = ["shipped", "delivered", "cancelled"];
 
-    public async Task<ServiceResult<object>> ListAsync(RequestScope scope, Guid projectId, ListQuery query, CancellationToken cancellationToken)
+    /// <summary>
+    /// 查詢指定專案之出貨單列表（可依對應訂單與付款條件期別後端過濾），回傳各期分配、未稅／含稅金額換算與附件摘要。
+    /// </summary>
+    /// <param name="scope">目前請求的權限範圍。</param>
+    /// <param name="projectId">專案唯一識別碼。</param>
+    /// <param name="orderId">選填：限定查詢指定訂單底下的出貨單。</param>
+    /// <param name="orderPaymentTermId">選填：限定查詢有分配到指定付款條件期別的出貨單。</param>
+    /// <param name="query">分頁與關鍵字條件。</param>
+    /// <param name="cancellationToken">非同步取消權杖。</param>
+    /// <returns>分頁出貨單清單與權限資訊。</returns>
+    public async Task<ServiceResult<object>> ListAsync(
+        RequestScope scope,
+        Guid projectId,
+        Guid? orderId,
+        Guid? orderPaymentTermId,
+        ListQuery query,
+        CancellationToken cancellationToken)
     {
         var project = await access.GetAsync(scope, projectId, track: false, cancellationToken);
         if (project is null) return ServiceResult<object>.NotFound("找不到專案。");
         var shipments = db.ProjectShipments.AsNoTracking().Where(value => value.ProjectId == projectId);
+        if (orderId is Guid targetOrderId) shipments = shipments.Where(value => value.OrderId == targetOrderId);
+        if (orderPaymentTermId is Guid termId) shipments = shipments.Where(value => value.Allocations.Any(allocation => allocation.OrderPaymentTermId == termId));
         if (query.KeywordText is string keyword)
         {
             shipments = shipments.Where(value =>
@@ -29,43 +47,71 @@ public sealed class ShipmentService(QuoteDbContext db, ProjectAccessService acce
         var rows = await shipments.Include(value => value.Allocations)
             .OrderByDescending(value => value.ShipDate).ThenByDescending(value => value.ShipmentNo)
             .Skip(query.Skip).Take(query.PageSizeValue).ToListAsync(cancellationToken);
-        var orderNos = await documents.OrderNosAsync(rows.Select(value => value.OrderId), cancellationToken);
-        var termIds = rows.SelectMany(value => value.Allocations).Select(value => value.OrderPaymentTermId).Distinct().ToList();
-        var terms = termIds.Count == 0
+
+        var rowOrderIds = rows.Select(value => value.OrderId).Distinct().ToList();
+        var orderMap = rowOrderIds.Count == 0
             ? []
-            : await db.OrderPaymentTerms.AsNoTracking().Where(value => termIds.Contains(value.Id))
-                .Select(value => new { value.Id, value.SortOrder, value.Description }).ToDictionaryAsync(value => value.Id, cancellationToken);
-        var counts = await documents.AttachmentCountsAsync("shipment", rows.Select(value => value.Id), cancellationToken);
+            : await db.ProjectOrders.AsNoTracking()
+                .Where(value => rowOrderIds.Contains(value.Id))
+                .Select(value => new { value.Id, value.OrderNo, value.TaxIncluded, value.TaxType, value.TaxRate, value.Amount, value.Total, value.Currency })
+                .ToDictionaryAsync(value => value.Id, cancellationToken);
+
+        // 依每張訂單全部付款條件計算 1-based 期別序號，確保列表顯示的「第 N 期」與訂單內容一致。
+        var terms = rowOrderIds.Count == 0
+            ? []
+            : (await db.OrderPaymentTerms.AsNoTracking()
+                    .Where(value => rowOrderIds.Contains(value.OrderId))
+                    .OrderBy(value => value.OrderId).ThenBy(value => value.SortOrder)
+                    .Select(value => new { value.Id, value.OrderId, value.SortOrder, value.Description })
+                    .ToListAsync(cancellationToken))
+                .GroupBy(value => value.OrderId)
+                .SelectMany(group => group.Select((term, index) => new { term.Id, Number = index + 1, term.SortOrder, term.Description }))
+                .ToDictionary(value => value.Id);
+
+        var files = await documents.AttachmentSummariesAsync("shipment", rows.Select(value => value.Id), cancellationToken);
         return ServiceResult<object>.Ok(new
         {
             canCreate = project.CanWriteChild(scope, "orders", "create"),
             canUpdate = project.CanWriteChild(scope, "orders"),
             canDelete = project.CanWriteChild(scope, "orders", "delete"),
+            canDownloadAttachment = scope.HasOption("orders", "download"),
             total,
             page = query.PageValue,
             pageSize = query.PageSizeValue,
-            items = rows.Select(value => new
+            items = rows.Select(value =>
             {
-                value.Id,
-                value.OrderId,
-                orderNo = orderNos.GetValueOrDefault(value.OrderId),
-                value.ShipmentNo,
-                value.ShipDate,
-                value.Status,
-                value.ReceiverName,
-                value.DeliveryAddress,
-                value.TrackingNo,
-                value.Note,
-                amount = value.Allocations.Sum(allocation => allocation.Amount),
-                allocations = value.Allocations
-                    .OrderBy(allocation => terms.GetValueOrDefault(allocation.OrderPaymentTermId)?.SortOrder ?? 0)
-                    .Select(allocation => new
-                    {
-                        allocation.OrderPaymentTermId,
-                        description = terms.GetValueOrDefault(allocation.OrderPaymentTermId)?.Description,
-                        allocation.Amount,
-                    }),
-                attachmentCount = counts.GetValueOrDefault(value.Id),
+                var amount = value.Allocations.Sum(allocation => allocation.Amount);
+                var orderInfo = orderMap.GetValueOrDefault(value.OrderId);
+                var (netAmount, totalAmount) = orderInfo is null
+                    ? (amount, amount)
+                    : OrderRules.ShipmentAmounts(amount, orderInfo.TaxIncluded, orderInfo.TaxType, orderInfo.TaxRate, orderInfo.Amount, orderInfo.Total, orderInfo.Currency);
+                return new
+                {
+                    value.Id,
+                    value.OrderId,
+                    orderNo = orderInfo?.OrderNo,
+                    value.ShipmentNo,
+                    value.ShipDate,
+                    value.Status,
+                    value.ReceiverName,
+                    value.DeliveryAddress,
+                    value.TrackingNo,
+                    value.Note,
+                    amount,
+                    netAmount,
+                    totalAmount,
+                    allocations = value.Allocations
+                        .OrderBy(allocation => terms.GetValueOrDefault(allocation.OrderPaymentTermId)?.Number ?? 0)
+                        .Select(allocation => new
+                        {
+                            allocation.OrderPaymentTermId,
+                            number = terms.GetValueOrDefault(allocation.OrderPaymentTermId)?.Number ?? 0,
+                            description = terms.GetValueOrDefault(allocation.OrderPaymentTermId)?.Description,
+                            allocation.Amount,
+                        }),
+                    attachmentCount = files[value.Id].Count(),
+                    attachments = files[value.Id],
+                };
             }),
         });
     }
@@ -140,7 +186,13 @@ public sealed class ShipmentService(QuoteDbContext db, ProjectAccessService acce
         // 先更新訂單取得列鎖：同一張訂單的出貨單存檔依序執行，計算餘額時不會被並行的另一張出貨單搶用。
         var now = DateTimeOffset.UtcNow;
         await db.ProjectOrders.Where(value => value.Id == orderId).ExecuteUpdateAsync(setters => setters.SetProperty(value => value.UpdatedAt, now), cancellationToken);
-        var currency = await db.ProjectOrders.AsNoTracking().Where(value => value.Id == orderId).Select(value => value.Currency).SingleAsync(cancellationToken);
+        var orderInfo = await db.ProjectOrders.AsNoTracking().Where(value => value.Id == orderId).Select(value => new { value.Currency, value.Status }).SingleAsync(cancellationToken);
+        // 訂單已取消時禁止將底下原本已取消的出貨單改回有效狀態，避免已取消訂單重新出現有效出貨單。
+        if (orderInfo.Status == "cancelled" && status != "cancelled")
+        {
+            return ServiceResult<object>.BadRequest("所屬訂單已取消，出貨單不能設為有效狀態。");
+        }
+        var currency = orderInfo.Currency;
         var orderTerms = await db.OrderPaymentTerms.AsNoTracking().Where(value => value.OrderId == orderId).OrderBy(value => value.SortOrder).ToListAsync(cancellationToken);
         // 已取消的出貨單不佔用分配額，所以只有有效的出貨單才需要檢查各期餘額。
         var allocated = status == "cancelled"

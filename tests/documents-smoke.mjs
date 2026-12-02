@@ -622,6 +622,68 @@ await step('專案子資料的搜尋與分頁由後端處理：訂單、出貨�
   assert.equal(typeof quoted.total, 'number');
 });
 
+await step('出貨／發票請款整合：期別與訂單過濾、1對多附件摘要、多訂單預開發票不互抵、已取消訂單禁止恢復出貨單', async () => {
+  // 1. 同一張出貨單上傳第 2 個檔案（PNG），驗證列表一次帶出 1 對多附件摘要與換算未稅／含稅金額
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64)]);
+  assert.equal((await upload(sales, 'shipment', shipmentId, '現場照片.png', png)).status, 200);
+  const byTerm1 = (await call('GET', `/api/projects/${projectId}/shipments?orderId=${orderId}&orderPaymentTermId=${terms[0]}`, { token: sales })).data;
+  assert.equal(byTerm1.total, 1, '第 1 期訂金只有一張出貨單分配到');
+  assert.equal(byTerm1.canDownloadAttachment, true);
+  assert.equal(byTerm1.items[0].id, shipmentId);
+  assert.equal(byTerm1.items[0].netAmount, 40000);
+  assert.equal(byTerm1.items[0].totalAmount, 42000, '外加 5% 稅換算含稅');
+  assert.deepEqual(byTerm1.items[0].allocations.map((a) => a.number), [1, 2], '帶出 1-based 期別序號');
+  assert.equal(byTerm1.items[0].attachmentCount, 2);
+  assert.deepEqual(byTerm1.items[0].attachments.map((a) => a.fileName), ['簽收單.pdf', '現場照片.png']);
+
+  // 2. 第二張有效訂單預先開立訂金發票（0 出貨），不得沖銷第一張訂單的待補開發票；已取消訂單亦禁止恢復底下的出貨單
+  const order2 = (await call('POST', `/api/quotes/${secondQuoteId}/order`, { token: accountant, body: { orderDate: '2026-11-10', customerPoNo: `PO-MULTI-${suffix}` } })).data;
+  const order2Terms = (await call('GET', `/api/orders/${order2.id}`, { token: accountant })).data.paymentSchedule;
+  const preInvNo = `PR${String(Date.now()).slice(-8)}`;
+  const preInv = await call('POST', `/api/projects/${projectId}/invoices`, {
+    token: accountant,
+    body: { orderId: order2.id, invoiceNo: preInvNo, invoiceDate: '2026-11-11', salesAmount: 30000, taxAmount: 1500 },
+  });
+  assert.equal(preInv.status, 201, JSON.stringify(preInv.data));
+
+  const order1Invoices = (await call('GET', `/api/projects/${projectId}/invoices?orderId=${orderId}`, { token: accountant })).data;
+  const order2Invoices = (await call('GET', `/api/projects/${projectId}/invoices?orderId=${order2.id}`, { token: accountant })).data;
+  assert.equal(order2Invoices.total, 1, '依 orderId 只回傳第二張訂單的發票');
+  assert.equal(order2Invoices.totalAmount, 31500);
+
+  const ordersRes = (await call('GET', `/api/projects/${projectId}/orders?activeOnly=true`, { token: accountant })).data;
+  const row1 = ordersRes.items.find((item) => item.id === orderId);
+  const row2 = ordersRes.items.find((item) => item.id === order2.id);
+  assert.equal(row1.invoicedAmount, order1Invoices.totalAmount);
+  assert.equal(row2.shippedTotal, 0);
+  assert.equal(row2.invoicedAmount, 31500);
+  assert.equal(row2.pendingInvoiceAmount, 0, '預先開票高於已出貨時該單待補開為 0');
+  assert.equal(ordersRes.billingSummary.pendingInvoiceTotal, row1.pendingInvoiceAmount, '第二張訂單的預開發票不會跨單沖銷第一張訂單的待補開金額');
+  const overview = (await call('GET', `/api/projects/${projectId}`, { token: accountant })).data.overview;
+  assert.equal(overview.billing.pending, ordersRes.billingSummary.pendingInvoiceTotal, '上方總覽卡與請款頁籤待補開金額一致');
+
+  // 3. 訂單取消後，禁止把底下原本已取消的出貨單改回 shipped
+  const tempShip = (await call('POST', `/api/projects/${projectId}/shipments`, {
+    token: sales,
+    body: { orderId: order2.id, shipmentNo: `SH-CANCEL-${suffix}`, shipDate: '2026-11-12', allocations: [{ orderPaymentTermId: order2Terms[0].id, amount: 10000 }] },
+  })).data;
+  assert.equal((await call('PUT', `/api/shipments/${tempShip.id}`, {
+    token: sales,
+    body: { orderId: order2.id, shipmentNo: `SH-CANCEL-${suffix}`, shipDate: '2026-11-12', status: 'cancelled', allocations: [{ orderPaymentTermId: order2Terms[0].id, amount: 10000 }] },
+  })).status, 200);
+  assert.equal((await call('PUT', `/api/orders/${order2.id}`, {
+    token: accountant,
+    body: { orderDate: '2026-11-10', status: 'cancelled' },
+  })).status, 200);
+  const reactivate = await call('PUT', `/api/shipments/${tempShip.id}`, {
+    token: sales,
+    body: { orderId: order2.id, shipmentNo: `SH-CANCEL-${suffix}`, shipDate: '2026-11-12', status: 'shipped', allocations: [{ orderPaymentTermId: order2Terms[0].id, amount: 10000 }] },
+  });
+  assert.equal(reactivate.status, 400, '所屬訂單已取消，出貨單不能恢復為有效狀態');
+  const cancelledRow = (await call('GET', `/api/projects/${projectId}/orders?pageSize=100`, { token: accountant })).data.items.find((item) => item.id === order2.id);
+  assert.equal(cancelledRow.activeInvoiceCount, 1, '已取消訂單仍帶出底下尚未作廢的有效發票張數供提醒');
+});
+
 await step('清理：停用這次建立的測試帳號（不讓公司通訊錄與成員下拉堆滿測試帳號）', async () => {
   for (const account of [`ds-${suffix}`, `da-${suffix}`]) {
     const found = (await call('GET', `/api/admin/users?keyword=${account}`, { token: admin })).data.items.find((user) => user.account === account);

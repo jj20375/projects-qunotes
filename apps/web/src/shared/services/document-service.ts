@@ -44,14 +44,42 @@ export interface Order {
   taxIncluded: boolean;
   /** 付款條件各期金額加總的基準 */
   paymentBase: number;
-  /** 已分配給未取消出貨單的金額合計 */
+  /** 已分配給未取消出貨單的金額合計（基準與 paymentBase 相同） */
   shippedAmount: number;
+  /** 已分配給未取消出貨單並換算為含稅的金額合計 */
+  shippedTotal: number;
+  /** 該訂單底下正常開立發票的含稅合計；無 invoices:read 權限時為 null */
+  invoicedAmount: number | null;
+  /** 該訂單底下正常開立發票的累計已收款金額；無 invoices:read 權限時為 null */
+  paidAmount: number | null;
+  /** 該訂單待補開發票含稅金額（預先開票高於已出貨時為 0）；無 invoices:read 權限時為 null */
+  pendingInvoiceAmount: number | null;
+  /** 該訂單底下正常開立（未作廢）的發票張數；無 invoices:read 權限時為 null */
+  activeInvoiceCount: number | null;
   /** 訂單狀態 */
   status: OrderStatus;
   /** 備註說明 */
   note: string | null;
   /** 關聯附件數量 */
   attachmentCount: number;
+}
+
+/** 專案級請款進度彙總（涵蓋全專案未取消訂單，不受列表分頁影響） */
+export interface ProjectBillingSummary {
+  /** 有效訂單未稅總額 */
+  orderAmount: number;
+  /** 有效訂單含稅總額 */
+  orderTotal: number;
+  /** 未取消出貨單換算含稅總額 */
+  shippedTotal: number;
+  /** 正常開立發票含稅總額；無 invoices:read 時為 null */
+  invoicedTotal: number | null;
+  /** 正常開立發票累計已收款總額；無 invoices:read 時為 null */
+  paidTotal: number | null;
+  /** 待補開發票含稅總額（逐有效訂單計算後加總）；無 invoices:read 時為 null */
+  pendingInvoiceTotal: number | null;
+  /** 未綁定訂單（OrderId 為空）的舊發票張數 */
+  unlinkedInvoiceCount: number;
 }
 
 /** 訂單付款條件的一期，含出貨分配狀況 */
@@ -121,16 +149,22 @@ export interface Shipment {
   trackingNo: string | null;
   /** 備註說明 */
   note: string | null;
-  /** 出貨金額（分配金額合計） */
+  /** 出貨金額（分配金額合計，基準與訂單付款條件相同） */
   amount: number;
+  /** 換算後未稅金額 */
+  netAmount: number;
+  /** 換算後含稅金額 */
+  totalAmount: number;
   /** 對訂單付款條件的分配 */
-  allocations: { orderPaymentTermId: string; description: string | null; amount: number }[];
+  allocations: { orderPaymentTermId: string; number: number; description: string | null; amount: number }[];
   /** 關聯附件數量 */
   attachmentCount: number;
+  /** 關聯就緒附件摘要（支援 1 對多浮層顯示） */
+  attachments: AttachmentRow[];
 }
 
 /** 單張出貨單的完整內容（點開查看用）：表頭、所屬訂單與專案、對訂單各期付款條件的分配 */
-export interface ShipmentDetail extends Omit<Shipment, 'allocations' | 'attachmentCount'> {
+export interface ShipmentDetail extends Omit<Shipment, 'allocations' | 'attachmentCount' | 'attachments' | 'netAmount' | 'totalAmount'> {
   /** 目前使用者能否修改出貨單 */
   canUpdate: boolean;
   /** 對訂單各期付款條件的分配（依期別排序） */
@@ -245,6 +279,8 @@ export interface Invoice {
   isOverdue: boolean;
   /** 關聯附件數量 */
   attachmentCount: number;
+  /** 關聯就緒附件摘要（支援 1 對多浮層顯示） */
+  attachments: AttachmentRow[];
 }
 
 /**
@@ -280,12 +316,12 @@ interface PagedResult {
 export function listOrdersApi(
   projectId: string,
   query: ListParams & { activeOnly?: boolean } = {}
-): Promise<Permissions & PagedResult & { activeTotal: number; items: Order[] }> {
+): Promise<Permissions & PagedResult & { activeTotal: number; billingSummary: ProjectBillingSummary; items: Order[] }> {
   return apiRequest(`/api/projects/${projectId}/orders`, { query });
 }
 
 /** 單筆訂單完整內容：報價快照、明細、付款條件（含已分配與餘額）、所屬專案與底下單據統計 */
-export interface OrderDetail extends Omit<Order, 'attachmentCount' | 'shippedAmount'> {
+export interface OrderDetail extends Omit<Order, 'attachmentCount' | 'shippedAmount' | 'shippedTotal' | 'invoicedAmount' | 'paidAmount' | 'pendingInvoiceAmount' | 'activeInvoiceCount'> {
   clientName: string;
   clientTaxId: string | null;
   clientAddress: string | null;
@@ -369,16 +405,16 @@ export function getShipmentApi(shipmentId: string): Promise<ShipmentDetail> {
 }
 
 /**
- * 查詢指定專案之出貨單列表
+ * 查詢指定專案之出貨單列表（可依對應訂單或付款條件期別後端過濾）
  *
  * @param projectId 專案識別碼
- * @param query 查詢分頁條件
- * @returns 傳回出貨單列表
+ * @param query 查詢分頁與過濾條件
+ * @returns 傳回出貨單列表與權限資訊
  */
 export function listShipmentsApi(
   projectId: string,
-  query: ListParams = {}
-): Promise<Permissions & PagedResult & { items: Shipment[] }> {
+  query: ListParams & { orderId?: string; orderPaymentTermId?: string } = {}
+): Promise<Permissions & PagedResult & { canDownloadAttachment: boolean; items: Shipment[] }> {
   return apiRequest(`/api/projects/${projectId}/shipments`, { query });
 }
 
@@ -467,16 +503,16 @@ export function deleteWarrantyApi(id: string): Promise<WarrantySaveResult> {
 }
 
 /**
- * 查詢指定專案之發票列表
+ * 查詢指定專案之發票列表（可依對應訂單或未綁定訂單過濾）
  *
  * @param projectId 專案識別碼
- * @param query 查詢分頁條件
- * @returns 傳回發票列表及開立/結案統計金額
+ * @param query 查詢分頁與過濾條件
+ * @returns 傳回發票列表及開立/收款統計金額
  */
 export function listInvoicesApi(
   projectId: string,
-  query: ListParams = {}
-): Promise<Permissions & PagedResult & { canMarkPaid: boolean; canVoid: boolean; totalAmount: number; paidAmount: number; items: Invoice[] }> {
+  query: ListParams & { orderId?: string; unlinkedOnly?: boolean } = {}
+): Promise<Permissions & PagedResult & { canMarkPaid: boolean; canVoid: boolean; canDownloadAttachment: boolean; totalAmount: number; paidAmount: number; items: Invoice[] }> {
   return apiRequest(`/api/projects/${projectId}/invoices`, { query });
 }
 
@@ -485,9 +521,9 @@ export function listInvoicesApi(
  *
  * @param projectId 專案識別碼
  * @param invoice 發票資料
- * @returns Promise<any>
+ * @returns 儲存後的發票識別碼與正規化發票號碼
  */
-export function saveInvoiceApi(projectId: string, invoice: Partial<Invoice>): Promise<any> {
+export function saveInvoiceApi(projectId: string, invoice: Partial<Invoice>): Promise<{ id: string; invoiceNo: string }> {
   return invoice.id
     ? apiRequest(`/api/invoices/${invoice.id}`, { method: 'PUT', body: invoice })
     : apiRequest(`/api/projects/${projectId}/invoices`, { method: 'POST', body: invoice });
@@ -498,7 +534,7 @@ export interface InvoiceLookup {
   exists: boolean;
   visible?: boolean;
   invoiceNo: string;
-  invoice?: Omit<Invoice, 'orderId' | 'orderNo' | 'isOverdue' | 'attachmentCount'> & { id: string };
+  invoice?: Omit<Invoice, 'orderId' | 'orderNo' | 'isOverdue' | 'attachmentCount' | 'attachments'> & { id: string };
   order?: { id: string; orderNo: string; orderDate: string; amount: number; taxAmount: number; total: number; status: Order['status']; quoteId: string | null; quoteNo: string | null } | null;
   project?: { id: string; projectNo: string; name: string };
 }
@@ -685,4 +721,33 @@ export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** 檔案類型視覺標籤分類 */
+export type FileBadgeKind = 'pdf' | 'img' | 'xls' | 'doc' | 'file';
+
+/**
+ * 依據 MIME Content-Type 或副檔名判斷檔案顯示標籤與色系分類
+ *
+ * @param contentType MIME 內容型態
+ * @param fileName 原始檔案名稱
+ * @returns 標籤文字與色系分類
+ */
+export function fileTypeBadge(contentType: string, fileName: string): { label: string; kind: FileBadgeKind } {
+  const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
+  if (contentType === 'application/pdf' || ext === 'pdf') return { label: 'PDF', kind: 'pdf' };
+  if (contentType.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp', 'heic'].includes(ext)) return { label: 'IMG', kind: 'img' };
+  if (contentType.includes('spreadsheet') || ext === 'xlsx') return { label: 'XLS', kind: 'xls' };
+  if (contentType.includes('wordprocessing') || ext === 'docx') return { label: 'DOC', kind: 'doc' };
+  return { label: 'FILE', kind: 'file' };
+}
+
+/**
+ * 判斷附件是否支援瀏覽器新分頁直接預覽（PDF 與常見點陣圖片）
+ *
+ * @param contentType MIME 內容型態
+ * @returns 是否支援線上預覽
+ */
+export function isPreviewableContent(contentType: string): boolean {
+  return contentType === 'application/pdf' || ['image/png', 'image/jpeg', 'image/webp'].includes(contentType);
 }

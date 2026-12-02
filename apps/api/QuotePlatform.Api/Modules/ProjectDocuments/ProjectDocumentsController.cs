@@ -168,15 +168,22 @@ public sealed class ProjectDocumentsController(ProjectDocumentService service, O
     // ---------- 出貨（權限沿用訂單） ----------
 
     /// <summary>
-    /// 查詢指定專案之出貨單列表。
+    /// 查詢指定專案之出貨單列表（支援依對應訂單或付款條件期別後端過濾）。
     /// </summary>
     /// <param name="projectId">專案唯一識別碼。</param>
+    /// <param name="orderId">選填：對應訂單識別碼。</param>
+    /// <param name="orderPaymentTermId">選填：訂單付款條件分期識別碼。</param>
     /// <param name="query">分頁與關鍵字查詢條件。</param>
     /// <param name="cancellationToken">非同步取消權杖。</param>
     /// <returns>傳回分頁出貨單清單。</returns>
     [HttpGet("projects/{projectId:guid}/shipments")]
-    public async Task<ActionResult> ListShipments(Guid projectId, [FromQuery] ListQuery query, CancellationToken cancellationToken) =>
-        TryCompany("orders", "read", out var scope) ? ToResult(await shipments.ListAsync(scope, projectId, query, cancellationToken)) : Forbidden();
+    public async Task<ActionResult> ListShipments(
+        Guid projectId,
+        [FromQuery] Guid? orderId,
+        [FromQuery] Guid? orderPaymentTermId,
+        [FromQuery] ListQuery query,
+        CancellationToken cancellationToken) =>
+        TryCompany("orders", "read", out var scope) ? ToResult(await shipments.ListAsync(scope, projectId, orderId, orderPaymentTermId, query, cancellationToken)) : Forbidden();
 
     /// <summary>
     /// 取得單張出貨單之完整內容：表頭、所屬訂單與專案、對訂單各期付款條件的分配金額。
@@ -268,15 +275,22 @@ public sealed class ProjectDocumentsController(ProjectDocumentService service, O
     // ---------- 發票 ----------
 
     /// <summary>
-    /// 查詢指定專案之發票列表與開立收款統計金額。
+    /// 查詢指定專案之發票列表與開立收款統計金額（支援依對應訂單或未綁定訂單過濾）。
     /// </summary>
     /// <param name="projectId">專案唯一識別碼。</param>
+    /// <param name="orderId">選填：對應訂單識別碼。</param>
+    /// <param name="unlinkedOnly">選填：是否只查詢未指定對應訂單的舊資料發票。</param>
     /// <param name="query">分頁與關鍵字條件。</param>
     /// <param name="cancellationToken">非同步取消權杖。</param>
     /// <returns>傳回分頁發票列表與統計數據。</returns>
     [HttpGet("projects/{projectId:guid}/invoices")]
-    public async Task<ActionResult> ListInvoices(Guid projectId, [FromQuery] ListQuery query, CancellationToken cancellationToken) =>
-        TryCompany("invoices", "read", out var scope) ? ToResult(await service.ListInvoicesAsync(scope, projectId, query, cancellationToken)) : Forbidden();
+    public async Task<ActionResult> ListInvoices(
+        Guid projectId,
+        [FromQuery] Guid? orderId,
+        [FromQuery] bool? unlinkedOnly,
+        [FromQuery] ListQuery query,
+        CancellationToken cancellationToken) =>
+        TryCompany("invoices", "read", out var scope) ? ToResult(await service.ListInvoicesAsync(scope, projectId, orderId, unlinkedOnly ?? false, query, cancellationToken)) : Forbidden();
 
     /// <summary>
     /// 即時檢查發票號碼是否已被使用（重複防呆查詢）。

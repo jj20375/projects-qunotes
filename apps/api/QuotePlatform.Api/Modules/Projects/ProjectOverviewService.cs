@@ -59,7 +59,7 @@ public sealed class ProjectOverviewService(QuoteDbContext db)
                 orderAmount = canOrders ? await activeOrders.SumAsync(value => (decimal?)value.Amount, cancellationToken) ?? 0 : (decimal?)null,
                 orderTotal = canOrders ? await activeOrders.SumAsync(value => (decimal?)value.Total, cancellationToken) ?? 0 : (decimal?)null,
             },
-            billing = canOrders && canInvoices ? await BillingAsync(projectId, digits, cancellationToken) : null,
+            billing = canOrders && canInvoices ? await BillingAsync(projectId, cancellationToken) : null,
             quoteProgress = project.Status == ProjectStatuses.Evaluating && scope.Has("quotes", "read")
                 ? await db.Quotes.AsNoTracking()
                     .Where(value => value.ProjectId == projectId && value.IsLatest)
@@ -130,34 +130,51 @@ public sealed class ProjectOverviewService(QuoteDbContext db)
     }
 
     /// <summary>
-    /// 待開發票：已出貨（未取消出貨單的付款條件分配合計）減去已開票（開立中發票的含稅金額），統一以含稅比較。
+    /// 待開發票：依各有效訂單計算含稅已出貨與待補開發票後彙總，統一以含稅口徑比較。
     /// </summary>
     /// <param name="projectId">專案識別碼。</param>
-    /// <param name="digits">幣別小數位數。</param>
     /// <param name="cancellationToken">非同步取消權杖。</param>
     /// <returns>已出貨、已開票與待開發票（不小於 0）。</returns>
-    private async Task<object> BillingAsync(Guid projectId, int digits, CancellationToken cancellationToken)
+    private async Task<object> BillingAsync(Guid projectId, CancellationToken cancellationToken)
     {
-        var shippedByOrder = await db.ShipmentPaymentAllocations.AsNoTracking()
-            .Join(db.ProjectShipments.AsNoTracking().Where(value => value.ProjectId == projectId && value.Status != "cancelled"),
-                allocation => allocation.ShipmentId, shipment => shipment.Id,
-                (allocation, shipment) => new { shipment.OrderId, allocation.Amount })
-            .GroupBy(value => value.OrderId)
-            .Select(group => new { OrderId = group.Key, Amount = group.Sum(value => value.Amount) })
+        var activeOrders = await db.ProjectOrders.AsNoTracking()
+            .Where(value => value.ProjectId == projectId && value.Status != "cancelled")
+            .Select(value => new { value.Id, value.TaxIncluded, value.TaxType, value.TaxRate, value.Amount, value.Total, value.Currency })
             .ToListAsync(cancellationToken);
-        var orderIds = shippedByOrder.Select(value => value.OrderId).ToList();
-        var orders = await db.ProjectOrders.AsNoTracking()
-            .Where(value => orderIds.Contains(value.Id))
-            .Select(value => new { value.Id, value.TaxIncluded, value.Amount, value.Total })
-            .ToDictionaryAsync(value => value.Id, cancellationToken);
-        // 出貨分配金額的基準跟著報價（含稅或未稅）；發票以含稅比較，所以未稅基準的訂單依該訂單含稅／未稅比例換算。
-        var shipped = shippedByOrder.Sum(value =>
-            orders.TryGetValue(value.OrderId, out var order) && !order.TaxIncluded && order.Amount > 0
-                ? QuoteCalculator.Round(value.Amount * order.Total / order.Amount, digits)
-                : value.Amount);
-        var invoiced = await db.ProjectInvoices.AsNoTracking()
+        var activeOrderIds = activeOrders.Select(value => value.Id).ToList();
+        var shippedByOrder = activeOrderIds.Count == 0
+            ? []
+            : await db.ShipmentPaymentAllocations.AsNoTracking()
+                .Join(db.ProjectShipments.AsNoTracking().Where(value => activeOrderIds.Contains(value.OrderId) && value.Status != "cancelled"),
+                    allocation => allocation.ShipmentId, shipment => shipment.Id,
+                    (allocation, shipment) => new { shipment.OrderId, allocation.Amount })
+                .GroupBy(value => value.OrderId)
+                .Select(group => new { OrderId = group.Key, Amount = group.Sum(value => value.Amount) })
+                .ToDictionaryAsync(value => value.OrderId, value => value.Amount, cancellationToken);
+
+        var invoiceGroups = await db.ProjectInvoices.AsNoTracking()
             .Where(value => value.ProjectId == projectId && value.Status == "issued")
-            .SumAsync(value => (decimal?)value.TotalAmount, cancellationToken) ?? 0;
-        return new { shipped, invoiced, pending = Math.Max(shipped - invoiced, 0) };
+            .GroupBy(value => value.OrderId)
+            .Select(group => new { OrderId = group.Key, Total = group.Sum(value => value.TotalAmount) })
+            .ToListAsync(cancellationToken);
+        var invoicedByOrder = invoiceGroups.Where(value => value.OrderId is not null).ToDictionary(value => value.OrderId!.Value, value => value.Total);
+        var unlinkedInvoiced = invoiceGroups.Where(value => value.OrderId is null).Sum(value => value.Total);
+
+        var pairs = activeOrders.Select(order =>
+        {
+            var (_, shippedTotal) = OrderRules.ShipmentAmounts(
+                shippedByOrder.GetValueOrDefault(order.Id),
+                order.TaxIncluded,
+                order.TaxType,
+                order.TaxRate,
+                order.Amount,
+                order.Total,
+                order.Currency);
+            return new OrderBillingPair(shippedTotal, invoicedByOrder.GetValueOrDefault(order.Id));
+        }).ToList();
+
+        var shipped = pairs.Sum(value => value.ShippedTotal);
+        var invoiced = invoiceGroups.Sum(value => value.Total);
+        return new { shipped, invoiced, pending = OrderRules.PendingInvoiceTotal(pairs, unlinkedInvoiced) };
     }
 }

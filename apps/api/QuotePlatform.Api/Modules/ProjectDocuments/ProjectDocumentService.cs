@@ -6,6 +6,27 @@ using QuotePlatform.Api.Modules.Files;
 
 namespace QuotePlatform.Api.Modules.ProjectDocuments;
 
+/// <summary>
+/// 單據列表內嵌的就緒附件摘要，供前端表格以 1 對多浮層呈現與預覽下載，免除逐列查詢。
+/// </summary>
+/// <param name="Id">附件唯一識別碼。</param>
+/// <param name="Category">分類標籤。</param>
+/// <param name="Note">備註說明。</param>
+/// <param name="CreatedAt">上傳時間（UTC）。</param>
+/// <param name="CreatedBy">上傳者顯示名稱。</param>
+/// <param name="FileName">原始檔案名稱。</param>
+/// <param name="ContentType">MIME 內容類型。</param>
+/// <param name="Size">檔案大小（Bytes）。</param>
+public sealed record AttachmentSummaryDto(
+    Guid Id,
+    string? Category,
+    string? Note,
+    DateTimeOffset CreatedAt,
+    string? CreatedBy,
+    string FileName,
+    string ContentType,
+    long Size);
+
 /// <summary>保固書、發票的 CRUD 與發票收款／作廢，以及訂單／出貨單共用的輔助查詢（訂單本身見 <see cref="OrderService"/>）。</summary>
 /// <remarks>
 /// 層級：定案報價 → 訂單（由報價產生）→ 出貨單／發票。新增發票必須對應同專案未取消的訂單；
@@ -160,18 +181,41 @@ public sealed partial class ProjectDocumentService(
 
     // ---------------------------------------------------------------- 發票
 
-    public async Task<ServiceResult<object>> ListInvoicesAsync(RequestScope scope, Guid projectId, ListQuery query, CancellationToken cancellationToken)
+    /// <summary>
+    /// 查詢指定專案之發票列表（可選依對應訂單或未綁定訂單過濾）與開立收款統計。
+    /// </summary>
+    /// <param name="scope">目前請求的權限範圍。</param>
+    /// <param name="projectId">專案唯一識別碼。</param>
+    /// <param name="orderId">選填：限定查詢指定訂單底下的發票。</param>
+    /// <param name="unlinkedOnly">是否只查詢未指定對應訂單的舊資料發票。</param>
+    /// <param name="query">分頁與關鍵字條件。</param>
+    /// <param name="cancellationToken">非同步取消權杖。</param>
+    /// <returns>分頁發票清單、有效開立合計與附件摘要。</returns>
+    public async Task<ServiceResult<object>> ListInvoicesAsync(
+        RequestScope scope,
+        Guid projectId,
+        Guid? orderId,
+        bool unlinkedOnly,
+        ListQuery query,
+        CancellationToken cancellationToken)
     {
         var project = await access.GetAsync(scope, projectId, track: false, cancellationToken);
         if (project is null) return ServiceResult<object>.NotFound("找不到專案。");
-        var all = db.ProjectInvoices.AsNoTracking().Where(value => value.ProjectId == projectId);
-        // 已開立與已收款合計涵蓋整個專案（不受分頁、關鍵字影響）。
-        var sums = await all.Where(value => value.Status == "issued").GroupBy(_ => 1).Select(group => new { Total = group.Sum(value => value.TotalAmount), Paid = group.Sum(value => value.PaidAmount) }).SingleOrDefaultAsync(cancellationToken);
-        var invoices = query.KeywordText is string keyword ? all.Where(value => value.InvoiceNo.Contains(keyword) || (value.BuyerName != null && value.BuyerName.Contains(keyword))) : all;
+        var scoped = db.ProjectInvoices.AsNoTracking().Where(value => value.ProjectId == projectId);
+        if (unlinkedOnly) scoped = scoped.Where(value => value.OrderId == null);
+        else if (orderId is Guid targetOrderId) scoped = scoped.Where(value => value.OrderId == targetOrderId);
+
+        // 已開立與已收款合計涵蓋目前篩選範圍（全專案或指定訂單），不受分頁與關鍵字影響。
+        var sums = await scoped.Where(value => value.Status == "issued").GroupBy(_ => 1)
+            .Select(group => new { Total = group.Sum(value => value.TotalAmount), Paid = group.Sum(value => value.PaidAmount) })
+            .SingleOrDefaultAsync(cancellationToken);
+        var invoices = query.KeywordText is string keyword
+            ? scoped.Where(value => value.InvoiceNo.Contains(keyword) || (value.BuyerName != null && value.BuyerName.Contains(keyword)))
+            : scoped;
         var total = await invoices.CountAsync(cancellationToken);
         var rows = await invoices.OrderByDescending(value => value.InvoiceDate).ThenByDescending(value => value.InvoiceNo).Skip(query.Skip).Take(query.PageSizeValue).ToListAsync(cancellationToken);
         var orderNos = await OrderNosAsync(rows.Where(value => value.OrderId is not null).Select(value => value.OrderId!.Value), cancellationToken);
-        var counts = await AttachmentCountsAsync("invoice", rows.Select(value => value.Id), cancellationToken);
+        var files = await AttachmentSummariesAsync("invoice", rows.Select(value => value.Id), cancellationToken);
         var today = BusinessTime.Today;
         return ServiceResult<object>.Ok(new
         {
@@ -180,6 +224,7 @@ public sealed partial class ProjectDocumentService(
             canDelete = project.CanWriteChild(scope, "invoices", "delete"),
             canMarkPaid = project.CanWriteChild(scope, "invoices") && scope.HasOption("invoices", "mark_paid"),
             canVoid = project.CanWriteChild(scope, "invoices") && scope.HasOption("invoices", "void"),
+            canDownloadAttachment = scope.HasOption("invoices", "download"),
             totalAmount = sums?.Total ?? 0,
             paidAmount = sums?.Paid ?? 0,
             total,
@@ -206,7 +251,8 @@ public sealed partial class ProjectDocumentService(
                 value.VoidReason,
                 value.Note,
                 isOverdue = value.Status == "issued" && value.PaymentStatus != "paid" && value.DueDate < today,
-                attachmentCount = counts.GetValueOrDefault(value.Id),
+                attachmentCount = files[value.Id].Count(),
+                attachments = files[value.Id],
             }),
         });
     }
@@ -397,6 +443,30 @@ public sealed partial class ProjectDocumentService(
             .GroupBy(value => value.OwnerId)
             .Select(group => new { group.Key, Count = group.Count() })
             .ToDictionaryAsync(value => value.Key, value => value.Count, cancellationToken);
+    }
+
+    internal async Task<ILookup<Guid, AttachmentSummaryDto>> AttachmentSummariesAsync(string ownerType, IEnumerable<Guid> ownerIds, CancellationToken cancellationToken)
+    {
+        var ids = ownerIds.Distinct().ToList();
+        if (ids.Count == 0) return Enumerable.Empty<(Guid Key, AttachmentSummaryDto Item)>().ToLookup(value => value.Key, value => value.Item);
+        var rows = await db.Attachments.AsNoTracking()
+            .Where(value => value.OwnerType == ownerType && ids.Contains(value.OwnerId) && value.File.Status == FileStatuses.Ready)
+            .OrderBy(value => value.CreatedAt)
+            .Select(value => new
+            {
+                value.OwnerId,
+                Item = new AttachmentSummaryDto(
+                    value.Id,
+                    value.Category,
+                    value.Note,
+                    value.CreatedAt,
+                    db.Users.Where(user => user.Id == value.CreatedBy).Select(user => user.DisplayName).FirstOrDefault(),
+                    value.File.OriginalName,
+                    value.File.ContentType,
+                    value.File.Size),
+            })
+            .ToListAsync(cancellationToken);
+        return rows.ToLookup(value => value.OwnerId, value => value.Item);
     }
 
     private async Task<Dictionary<Guid, string>> QuoteLabelsAsync(IEnumerable<Guid> quoteIds, CancellationToken cancellationToken)

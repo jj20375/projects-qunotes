@@ -25,7 +25,18 @@ public sealed record TermBalance(Guid Id, int Number, string Description, decima
 public sealed record AllocationRequest(Guid OrderPaymentTermId, decimal Amount);
 
 /// <summary>
-/// 訂單的純規則：由定案報價複製產生訂單、出貨單對付款條件的分配檢查（供服務、種子資料與 <c>--self-test</c> 共用）。
+/// 單張有效訂單的含稅已出貨與已開票金額，供專案待補開發票彙總計算。
+/// </summary>
+/// <param name="ShippedTotal">該訂單未取消出貨單換算後的含稅合計。</param>
+/// <param name="InvoicedTotal">該訂單底下正常開立（未作廢）發票的含稅合計。</param>
+public sealed record OrderBillingPair(decimal ShippedTotal, decimal InvoicedTotal)
+{
+    /// <summary>此訂單已出貨但尚未開立發票的含稅差額（預先開票高於已出貨時為 0）。</summary>
+    public decimal PendingInvoice => Math.Max(ShippedTotal - InvoicedTotal, 0m);
+}
+
+/// <summary>
+/// 訂單的純規則：由定案報價複製產生訂單、出貨單對付款條件的分配檢查與稅額口徑換算（供服務、種子資料與 <c>--self-test</c> 共用）。
 /// </summary>
 public static class OrderRules
 {
@@ -138,6 +149,53 @@ public static class OrderRules
         return null;
     }
 
+    /// <summary>
+    /// 將出貨分配金額（基準與訂單 <see cref="ProjectOrder.PaymentBase"/> 相同）換算為未稅金額與含稅金額。
+    /// </summary>
+    /// <param name="allocatedAmount">分配給付款條件的金額合計。</param>
+    /// <param name="taxIncluded">訂單單價是否含稅（決定分配金額是含稅或未稅基準）。</param>
+    /// <param name="taxType">訂單稅別（應稅、零稅率、免稅）。</param>
+    /// <param name="taxRate">訂單營業稅率百分比。</param>
+    /// <param name="orderNetAmount">訂單未稅總額。</param>
+    /// <param name="orderTotal">訂單含稅總額。</param>
+    /// <param name="currency">幣別代碼。</param>
+    /// <returns>換算後的未稅金額與含稅金額。</returns>
+    public static (decimal NetAmount, decimal TotalAmount) ShipmentAmounts(
+        decimal allocatedAmount,
+        bool taxIncluded,
+        string taxType,
+        decimal taxRate,
+        decimal orderNetAmount,
+        decimal orderTotal,
+        string currency)
+    {
+        if (allocatedAmount == 0m) return (0m, 0m);
+        if (taxType != QuoteTaxTypes.Taxable || taxRate == 0m) return (allocatedAmount, allocatedAmount);
+
+        var digits = QuoteCalculator.Digits(currency);
+        if (taxIncluded)
+        {
+            // 剛好等於整張訂單含稅總額時直接沿用訂單未稅金額，避免反推尾差。
+            var net = allocatedAmount == orderTotal ? orderNetAmount : QuoteCalculator.Round(allocatedAmount / (1m + taxRate / 100m), digits);
+            return (net, allocatedAmount);
+        }
+
+        // 外加稅訂單依訂單含稅／未稅比例換算，全額出貨時剛好等於訂單含稅總額。
+        var total = orderNetAmount > 0m
+            ? QuoteCalculator.Round(allocatedAmount * orderTotal / orderNetAmount, digits)
+            : QuoteCalculator.Round(allocatedAmount * (1m + taxRate / 100m), digits);
+        return (allocatedAmount, total);
+    }
+
+    /// <summary>
+    /// 計算整個專案的待補開發票含稅總額：逐張有效訂單計算待補開後加總，再扣抵未綁定訂單的舊發票。
+    /// </summary>
+    /// <param name="activeOrders">各張未取消訂單的已出貨與已開票含稅金額。</param>
+    /// <param name="unlinkedInvoicedTotal">未指定對應訂單（舊資料）的有效發票含稅合計。</param>
+    /// <returns>待補開發票含稅總額（不小於 0）。</returns>
+    public static decimal PendingInvoiceTotal(IEnumerable<OrderBillingPair> activeOrders, decimal unlinkedInvoicedTotal = 0m) =>
+        Math.Max(activeOrders.Sum(value => value.PendingInvoice) - Math.Max(unlinkedInvoicedTotal, 0m), 0m);
+
     /// <summary>供 <c>--self-test</c> 驗證訂單複製與出貨分配規則。</summary>
     public static void AssertExamples()
     {
@@ -152,6 +210,13 @@ public static class OrderRules
         Expect("金額需大於 0", ValidateAllocations([new(arrival.Id, 0m)], terms, "TWD") is not null);
         Expect("重複期別", ValidateAllocations([new(arrival.Id, 1m), new(arrival.Id, 1m)], terms, "TWD") is not null);
         Expect("別張訂單的期別", ValidateAllocations([new(Guid.NewGuid(), 1m)], terms, "TWD") is not null);
+
+        Expect("外加稅出貨換算含稅", ShipmentAmounts(60000m, false, QuoteTaxTypes.Taxable, 5m, 100000m, 105000m, "TWD") == (60000m, 63000m));
+        Expect("內含稅出貨反推未稅", ShipmentAmounts(600000m, true, QuoteTaxTypes.Taxable, 5m, 1904762m, 2000000m, "TWD") == (571429m, 600000m));
+        Expect("免稅出貨金額不變", ShipmentAmounts(50000m, false, QuoteTaxTypes.Exempt, 5m, 50000m, 50000m, "TWD") == (50000m, 50000m));
+        // A 單預先開訂金發票 50 萬（尚未出貨），不可沖銷 B 單已出貨未開票的 30 萬。
+        Expect("多訂單待補開不跨單互抵", PendingInvoiceTotal([new(0m, 500000m), new(1800000m, 1500000m)]) == 300000m);
+        Expect("未綁定訂單舊發票可扣抵待補開", PendingInvoiceTotal([new(300000m, 0m)], 100000m) == 200000m);
 
         var quote = new Quote { QuoteNo = "Q202611-0001", RevisionNo = 1, ClientName = "客戶", Currency = "TWD", TaxRate = 5, NetAmount = 1000m, TaxAmount = 50m, Total = 1050m };
         quote.Items.Add(new QuoteItem { SortOrder = 0, Name = "設備", Quantity = 1, UnitPrice = 1000m, Amount = 1000m });

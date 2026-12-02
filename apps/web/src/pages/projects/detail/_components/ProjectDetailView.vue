@@ -16,9 +16,8 @@ import ProjectOverview from './ProjectOverview.vue';
 import ProjectMembersModal from './ProjectMembersModal.vue';
 import ProjectQuotesTab from './ProjectQuotesTab.vue';
 import ProjectOrdersTab from './ProjectOrdersTab.vue';
-import ProjectShipmentsTab from './ProjectShipmentsTab.vue';
+import ProjectBillingTab from './ProjectBillingTab.vue';
 import ProjectWarrantiesTab from './ProjectWarrantiesTab.vue';
-import ProjectInvoicesTab from './ProjectInvoicesTab.vue';
 import ProjectFollowUpsTab from './ProjectFollowUpsTab.vue';
 import ProjectProfitTab from './ProjectProfitTab.vue';
 import AttachmentList from '@/app/components/AttachmentList.vue';
@@ -26,8 +25,9 @@ import { useMe } from '@/app/composables/use-me';
 import { withBasePath } from '@/shared/utils/base-path';
 
 const projectId = new URLSearchParams(window.location.search).get('id') ?? '';
-// 總表的連結會帶 tab=followups，直接開到跟進紀錄頁籤。
-const requestedTab = ref(new URLSearchParams(window.location.search).get('tab') ?? 'members');
+const rawTab = new URLSearchParams(window.location.search).get('tab') ?? 'members';
+// 總表的連結會帶 tab=followups；舊書籤若帶 shipments 或 invoices 自動導向合併後的 billing 頁籤。
+const requestedTab = ref(rawTab === 'shipments' || rawTab === 'invoices' ? 'billing' : rawTab);
 const { can, canOption } = useMe();
 // 網址的 tab 可能指向沒權限或不存在的頁籤；權限資料載入後會重新計算，所以用 computed 而不是在初始化時判斷一次。
 const tabVisible: Record<string, () => boolean> = {
@@ -36,8 +36,7 @@ const tabVisible: Record<string, () => boolean> = {
   followups: () => can('followups', 'read'),
   quotes: () => can('quotes', 'read'),
   orders: () => can('orders', 'read'),
-  shipments: () => can('orders', 'read'),
-  invoices: () => can('invoices', 'read'),
+  billing: () => can('orders', 'read') || can('invoices', 'read'),
   profit: () => can('projects', 'read') && canOption('quotes', 'view_cost'),
   warranties: () => can('warranties', 'read'),
   attachments: () => true,
@@ -164,11 +163,8 @@ const historyVars = computed(() => ({
         <a-tab-pane v-if="can('orders', 'read')" key="orders" tab="訂單">
           <ProjectOrdersTab :project="p" @changed="project.refetch()" />
         </a-tab-pane>
-        <a-tab-pane v-if="can('orders', 'read')" key="shipments" tab="出貨單">
-          <ProjectShipmentsTab :project="p" @changed="project.refetch()" />
-        </a-tab-pane>
-        <a-tab-pane v-if="can('invoices', 'read')" key="invoices" tab="發票">
-          <ProjectInvoicesTab :project="p" @changed="project.refetch()" />
+        <a-tab-pane v-if="can('orders', 'read') || can('invoices', 'read')" key="billing" tab="出貨／發票請款">
+          <ProjectBillingTab :project="p" @changed="project.refetch()" />
         </a-tab-pane>
         <a-tab-pane v-if="canOption('quotes', 'view_cost')" key="profit" tab="成本與損益">
           <ProjectProfitTab :project="p" />

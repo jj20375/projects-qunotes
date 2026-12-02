@@ -68,15 +68,21 @@ const props = withDefaults(
     emptyText?: string;
     selectedKeys?: string[];
     rowSelectable?: (row: T) => boolean;
+    /** 目前聚焦檢視的單一列 key（呈現左側主題色邊條與底色高亮）。 */
+    activeKey?: string | null;
+    /** 整列可點擊選取（排除列內連結、按鈕與浮層點擊）。 */
+    rowClickable?: boolean;
   }>(),
-  { rowKey: 'id' as never, size: 'middle', pagination: false, emptyText: '沒有資料' },
+  { rowKey: 'id' as never, size: 'middle', pagination: false, emptyText: '沒有資料', activeKey: undefined, rowClickable: false },
 );
-const emit = defineEmits<{ change: [state: TableChange]; 'update:selectedKeys': [keys: string[]] }>();
+const emit = defineEmits<{ change: [state: TableChange]; 'update:selectedKeys': [keys: string[]]; rowClick: [record: T] }>();
 const slots = defineSlots<{
   /** 自訂儲存格內容；沒有輸出內容的欄位顯示欄位值。`columnId` 是欄位的 id（accessor 的名稱或 display 欄位的 id）。 */
   cell?(props: { columnId: string; record: T; value: unknown; index: number }): VNode[];
   /** 展開列的詳細內容；有這個 slot 時每列左邊出現展開鈕。 */
   expanded?(props: { record: T }): VNode[];
+  /** 表格底部合計列（渲染於 tfoot 內）。 */
+  footer?(props: { columnCount: number }): VNode[];
   /** 沒有資料時顯示的畫面；預設是「沒有資料」。 */
   empty?(): VNode[];
 }>();
@@ -171,6 +177,14 @@ function onPage(page: number, pageSize: number) {
   else clientPagination.value = { pageIndex: page - 1, pageSize };
 }
 
+function onRowClick(event: MouseEvent, record: T) {
+  if (!props.rowClickable) return;
+  const target = event.target as HTMLElement | null;
+  // 列內的按鈕、連結、勾選框或浮層有各自的操作，不觸發整列切換。
+  if (target?.closest('a, button, input, label, .ant-checkbox-wrapper, .ant-popover')) return;
+  emit('rowClick', record);
+}
+
 // ---------- 儲存格 ----------
 /** slot 有輸出實際內容（不是只有註解或空片段）。 */
 function hasContent(nodes: VNode[] | undefined): boolean {
@@ -202,6 +216,8 @@ const styleVars = computed(() => ({
   // 固定在右側的欄位與固定表頭會透出底下被捲動的內容。這裡把它疊在不透明的容器底色上。
   '--dt-head-bg': `color-mix(in srgb, #000 3%, ${token.value.colorBgContainer})`,
   '--dt-hover-bg': `color-mix(in srgb, #000 3%, ${token.value.colorBgContainer})`,
+  '--dt-active-bg': `color-mix(in srgb, ${token.value.colorPrimary} 9%, ${token.value.colorBgContainer})`,
+  '--dt-active-hover-bg': `color-mix(in srgb, ${token.value.colorPrimary} 13%, ${token.value.colorBgContainer})`,
   '--dt-text': token.value.colorText,
   '--dt-muted': token.value.colorTextTertiary,
   '--dt-primary': token.value.colorPrimary,
@@ -247,7 +263,16 @@ const sortLabel = (order: false | 'asc' | 'desc') => (order === 'asc' ? 'ascendi
           </thead>
           <tbody>
             <template v-for="row in rows" :key="row.id">
-              <tr class="dt-row" :class="{ 'dt-row-expanded': row.getIsExpanded(), 'dt-row-selected': selectedSet.has(row.id) }">
+              <tr
+                class="dt-row"
+                :class="{
+                  'dt-row-expanded': row.getIsExpanded(),
+                  'dt-row-selected': selectedSet.has(row.id),
+                  'dt-row-active': activeKey != null && row.id === String(activeKey),
+                  'dt-row-clickable': !!rowClickable,
+                }"
+                @click="onRowClick($event, row.original as T)"
+              >
                 <td v-if="hasSelection" class="dt-select-col">
                   <a-checkbox
                     :checked="selectedSet.has(row.id)"
@@ -298,6 +323,9 @@ const sortLabel = (order: false | 'asc' | 'desc') => (order === 'asc' ? 'ascendi
               </td>
             </tr>
           </tbody>
+          <tfoot v-if="slots.footer" class="dt-foot">
+            <slot name="footer" :column-count="leafColumnCount" />
+          </tfoot>
         </table>
       </div>
     </a-spin>
@@ -356,6 +384,9 @@ export default { inheritAttrs: true };
 .dt-table tbody tr:last-child > td {
   border-bottom: none;
 }
+.dt-row-clickable {
+  cursor: pointer;
+}
 .dt-row:hover > td {
   background: var(--dt-hover-bg);
 }
@@ -365,6 +396,25 @@ export default { inheritAttrs: true };
 }
 .dt-row-selected > td {
   background: color-mix(in srgb, var(--dt-primary) 6%, var(--dt-bg));
+}
+.dt-row-active > td {
+  background: var(--dt-active-bg);
+}
+.dt-row-active > td:first-child {
+  box-shadow: inset 3px 0 0 var(--dt-primary);
+}
+.dt-row-active:hover > td {
+  background: var(--dt-active-hover-bg);
+}
+.dt-foot :deep(td) {
+  padding: 12px 16px;
+  border-top: 1px solid var(--dt-border);
+  background: var(--dt-head-bg);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.dt-small .dt-foot :deep(td) {
+  padding: 8px;
 }
 .dt-detail > td {
   background: var(--dt-head-bg);
@@ -392,6 +442,12 @@ th.dt-fixed-right {
 }
 .dt-row:hover > td.dt-fixed-right {
   background: var(--dt-hover-bg);
+}
+.dt-row-active > td.dt-fixed-right {
+  background: var(--dt-active-bg);
+}
+.dt-row-active:hover > td.dt-fixed-right {
+  background: var(--dt-active-hover-bg);
 }
 .dt-expand-col {
   width: 44px;

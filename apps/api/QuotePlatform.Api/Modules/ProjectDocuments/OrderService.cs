@@ -13,22 +13,69 @@ public sealed class OrderService(QuoteDbContext db, ProjectAccessService access,
     /// <summary>合法的訂單狀態。</summary>
     public static readonly string[] Statuses = ["received", "in_progress", "delivered", "cancelled"];
 
+    private sealed record OrderInvoiceRollup(decimal Total, decimal Paid, int Count);
+
     /// <summary>
-    /// 專案底下的訂單（後端分頁與關鍵字），含已出貨金額。
+    /// 專案底下的訂單（後端分頁與關鍵字），含專案級請款進度彙總與單張訂單的已出貨／已開票／待補開發票統計。
     /// </summary>
     /// <param name="scope">目前請求的權限範圍。</param>
     /// <param name="projectId">專案識別碼。</param>
     /// <param name="activeOnly">是否排除已取消的訂單（例如開發票選訂單時）。</param>
     /// <param name="query">分頁與關鍵字。</param>
     /// <param name="cancellationToken">非同步取消權杖。</param>
-    /// <returns>訂單分頁清單與整個專案的有效訂單合計。</returns>
+    /// <returns>訂單分頁清單、有效訂單合計與專案請款進度彙總。</returns>
     public async Task<ServiceResult<object>> ListAsync(RequestScope scope, Guid projectId, bool activeOnly, ListQuery query, CancellationToken cancellationToken)
     {
         var project = await access.GetAsync(scope, projectId, track: false, cancellationToken);
         if (project is null) return ServiceResult<object>.NotFound("找不到專案。");
         var all = db.ProjectOrders.AsNoTracking().Where(value => value.ProjectId == projectId);
         // 合計涵蓋整個專案（不受分頁、關鍵字影響）。
-        var activeTotal = await all.Where(value => value.Status != "cancelled").SumAsync(value => (decimal?)value.Total, cancellationToken) ?? 0;
+        var activeMeta = await all.Where(value => value.Status != "cancelled")
+            .Select(value => new { value.Id, value.TaxIncluded, value.TaxType, value.TaxRate, value.Amount, value.Total, value.Currency })
+            .ToListAsync(cancellationToken);
+        var shippedByOrder = await db.ProjectShipments.AsNoTracking()
+            .Where(value => value.ProjectId == projectId && value.Status != "cancelled")
+            .SelectMany(value => value.Allocations, (shipment, allocation) => new { shipment.OrderId, allocation.Amount })
+            .GroupBy(value => value.OrderId)
+            .Select(group => new { group.Key, Amount = group.Sum(value => value.Amount) })
+            .ToDictionaryAsync(value => value.Key, value => value.Amount, cancellationToken);
+
+        var canReadInvoices = scope.Has("invoices", "read");
+        Dictionary<Guid, OrderInvoiceRollup> invoiceByOrder = [];
+        decimal issuedAllTotal = 0m;
+        decimal issuedAllPaid = 0m;
+        decimal unlinkedIssuedTotal = 0m;
+        var unlinkedInvoiceCount = 0;
+        if (canReadInvoices)
+        {
+            var invoiceGroups = await db.ProjectInvoices.AsNoTracking()
+                .Where(value => value.ProjectId == projectId && value.Status == "issued")
+                .GroupBy(value => value.OrderId)
+                .Select(group => new { OrderId = group.Key, Total = group.Sum(value => value.TotalAmount), Paid = group.Sum(value => value.PaidAmount), Count = group.Count() })
+                .ToListAsync(cancellationToken);
+            invoiceByOrder = invoiceGroups.Where(value => value.OrderId is not null)
+                .ToDictionary(value => value.OrderId!.Value, value => new OrderInvoiceRollup(value.Total, value.Paid, value.Count));
+            issuedAllTotal = invoiceGroups.Sum(value => value.Total);
+            issuedAllPaid = invoiceGroups.Sum(value => value.Paid);
+            unlinkedIssuedTotal = invoiceGroups.Where(value => value.OrderId is null).Sum(value => value.Total);
+            unlinkedInvoiceCount = await db.ProjectInvoices.AsNoTracking().CountAsync(value => value.ProjectId == projectId && value.OrderId == null, cancellationToken);
+        }
+
+        var activeTotal = activeMeta.Sum(value => value.Total);
+        var activeAmount = activeMeta.Sum(value => value.Amount);
+        var pairs = activeMeta.Select(order =>
+        {
+            var (_, shippedGross) = OrderRules.ShipmentAmounts(
+                shippedByOrder.GetValueOrDefault(order.Id),
+                order.TaxIncluded,
+                order.TaxType,
+                order.TaxRate,
+                order.Amount,
+                order.Total,
+                order.Currency);
+            return new OrderBillingPair(shippedGross, invoiceByOrder.GetValueOrDefault(order.Id)?.Total ?? 0m);
+        }).ToList();
+
         var orders = activeOnly ? all.Where(value => value.Status != "cancelled") : all;
         if (query.KeywordText is string keyword)
         {
@@ -40,37 +87,56 @@ public sealed class OrderService(QuoteDbContext db, ProjectAccessService access,
         }
         var total = await orders.CountAsync(cancellationToken);
         var rows = await orders.OrderByDescending(value => value.OrderDate).ThenByDescending(value => value.OrderNo).Skip(query.Skip).Take(query.PageSizeValue).ToListAsync(cancellationToken);
-        var ids = rows.Select(value => value.Id).ToList();
-        var shipped = await ShippedAmountsAsync(ids, cancellationToken);
-        var counts = await documents.AttachmentCountsAsync("order", ids, cancellationToken);
+        var counts = await documents.AttachmentCountsAsync("order", rows.Select(value => value.Id), cancellationToken);
         return ServiceResult<object>.Ok(new
         {
             canCreate = project.CanWriteChild(scope, "orders", "create"),
             canUpdate = project.CanWriteChild(scope, "orders"),
             canDelete = project.CanWriteChild(scope, "orders", "delete"),
             activeTotal,
+            billingSummary = new
+            {
+                orderAmount = activeAmount,
+                orderTotal = activeTotal,
+                shippedTotal = pairs.Sum(value => value.ShippedTotal),
+                invoicedTotal = canReadInvoices ? (decimal?)issuedAllTotal : null,
+                paidTotal = canReadInvoices ? (decimal?)issuedAllPaid : null,
+                pendingInvoiceTotal = canReadInvoices ? (decimal?)OrderRules.PendingInvoiceTotal(pairs, unlinkedIssuedTotal) : null,
+                unlinkedInvoiceCount = canReadInvoices ? unlinkedInvoiceCount : 0,
+            },
             total,
             page = query.PageValue,
             pageSize = query.PageSizeValue,
-            items = rows.Select(value => new
+            items = rows.Select(value =>
             {
-                value.Id,
-                value.QuoteId,
-                quoteNo = QuoteLabel(value),
-                value.OrderNo,
-                value.CustomerPoNo,
-                value.OrderDate,
-                value.Title,
-                value.Currency,
-                value.Amount,
-                value.TaxAmount,
-                value.Total,
-                value.TaxIncluded,
-                value.PaymentBase,
-                shippedAmount = shipped.GetValueOrDefault(value.Id),
-                value.Status,
-                value.Note,
-                attachmentCount = counts.GetValueOrDefault(value.Id),
+                var alloc = value.Status == "cancelled" ? 0m : shippedByOrder.GetValueOrDefault(value.Id);
+                var (_, rowShippedTotal) = OrderRules.ShipmentAmounts(alloc, value.TaxIncluded, value.TaxType, value.TaxRate, value.Amount, value.Total, value.Currency);
+                var inv = invoiceByOrder.GetValueOrDefault(value.Id);
+                return new
+                {
+                    value.Id,
+                    value.QuoteId,
+                    quoteNo = QuoteLabel(value),
+                    value.OrderNo,
+                    value.CustomerPoNo,
+                    value.OrderDate,
+                    value.Title,
+                    value.Currency,
+                    value.Amount,
+                    value.TaxAmount,
+                    value.Total,
+                    value.TaxIncluded,
+                    value.PaymentBase,
+                    shippedAmount = alloc,
+                    shippedTotal = rowShippedTotal,
+                    invoicedAmount = canReadInvoices ? (decimal?)(inv?.Total ?? 0m) : null,
+                    paidAmount = canReadInvoices ? (decimal?)(inv?.Paid ?? 0m) : null,
+                    pendingInvoiceAmount = canReadInvoices ? (decimal?)(value.Status == "cancelled" ? 0m : Math.Max(rowShippedTotal - (inv?.Total ?? 0m), 0m)) : null,
+                    activeInvoiceCount = canReadInvoices ? (int?)(inv?.Count ?? 0) : null,
+                    value.Status,
+                    value.Note,
+                    attachmentCount = counts.GetValueOrDefault(value.Id),
+                };
             }),
         });
     }
@@ -307,17 +373,6 @@ public sealed class OrderService(QuoteDbContext db, ProjectAccessService access,
                 && value.ShipmentId != excludeShipmentId
                 && db.ProjectShipments.Any(shipment => shipment.Id == value.ShipmentId && shipment.Status != "cancelled"))
             .GroupBy(value => value.OrderPaymentTermId)
-            .Select(group => new { group.Key, Amount = group.Sum(value => value.Amount) })
-            .ToDictionaryAsync(value => value.Key, value => value.Amount, cancellationToken);
-    }
-
-    private async Task<Dictionary<Guid, decimal>> ShippedAmountsAsync(List<Guid> orderIds, CancellationToken cancellationToken)
-    {
-        if (orderIds.Count == 0) return [];
-        return await db.ProjectShipments.AsNoTracking()
-            .Where(value => orderIds.Contains(value.OrderId) && value.Status != "cancelled")
-            .SelectMany(value => value.Allocations, (shipment, allocation) => new { shipment.OrderId, allocation.Amount })
-            .GroupBy(value => value.OrderId)
             .Select(group => new { group.Key, Amount = group.Sum(value => value.Amount) })
             .ToDictionaryAsync(value => value.Key, value => value.Amount, cancellationToken);
     }
