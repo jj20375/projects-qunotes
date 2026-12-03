@@ -13,6 +13,7 @@ import { CalendarOutlined, DollarOutlined, FileTextOutlined, FolderOutlined, Inf
 import type { ProjectDetail } from '@/shared/services/business-service';
 import { formatMoney, projectStatusLabel } from '@/shared/types/business';
 import ProjectTag from '@/app/components/ProjectTag.vue';
+import ReminderTag from '@/app/components/ReminderTag.vue';
 import { useMe } from '@/app/composables/use-me';
 import { durationDays, followUpTag, plannedEndTag, quoteProgressTag, warrantyTag } from '@/shared/utils/project-overview';
 
@@ -101,7 +102,7 @@ const vars = computed(() => ({
           <dt>預計完成日</dt>
           <dd class="num">
             {{ o.schedule.plannedEndDate ?? '—' }}
-            <ProjectTag v-if="endTag" :tone="endTag.color" :preserve-appearance="endTag.preserveAppearance" class="tag">{{ endTag.text }}</ProjectTag>
+            <ReminderTag v-if="endTag" :variant="endTag.variant" class="tag">{{ endTag.text }}</ReminderTag>
           </dd>
           <dt>實際完成日</dt>
           <dd class="num">{{ o.schedule.completedOn ?? '—' }}</dd>
@@ -112,7 +113,7 @@ const vars = computed(() => ({
                 <span class="nowrap">{{ o.warranty.startDate }}</span> ~ <span class="nowrap">{{ o.warranty.endDate }}</span>
               </template>
               <template v-else>—</template>
-              <div v-if="wTag"><ProjectTag :tone="wTag.color" :preserve-appearance="wTag.preserveAppearance" class="tag block">{{ wTag.text }}</ProjectTag></div>
+              <div v-if="wTag"><ReminderTag :variant="wTag.variant" class="tag block">{{ wTag.text }}</ReminderTag></div>
             </dd>
           </template>
         </dl>
@@ -141,7 +142,7 @@ const vars = computed(() => ({
                 {{ p.nextFollowUpOn ?? '—' }}<span v-if="(p.pendingFollowUps ?? 0) > 1" class="muted count">共 {{ p.pendingFollowUps }} 件</span>
               </div>
             </div>
-            <ProjectTag :tone="nextTag.color" :preserve-appearance="nextTag.preserveAppearance" class="tag">{{ nextTag.text }}</ProjectTag>
+            <ReminderTag :variant="nextTag.variant" class="tag">{{ nextTag.text }}</ReminderTag>
           </div>
 
           <div v-if="showQuote" class="box">

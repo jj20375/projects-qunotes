@@ -25,6 +25,7 @@ import {
   UserOutlined,
 } from '@ant-design/icons-vue';
 import type { ProjectDetail } from '@/shared/services/business-service';
+import ReminderTag from '@/app/components/ReminderTag.vue';
 import {
   completeFollowUpApi,
   deleteFollowUpApi,
@@ -180,8 +181,8 @@ function search() {
         <ul class="pending">
           <li v-for="row in pending" :key="row.id">
             <span class="when">{{ row.nextFollowUpOn }}</span>
-            <a-tag v-if="dueOf(row).state === 'overdue'" color="red">逾期 {{ -dueOf(row).days }} 天</a-tag>
-            <a-tag v-else-if="dueOf(row).state === 'today'" color="orange">今天</a-tag>
+            <ReminderTag v-if="dueOf(row).state === 'overdue'" variant="overdue">逾期 {{ -dueOf(row).days }} 天</ReminderTag>
+            <ReminderTag v-else-if="dueOf(row).state === 'today'" variant="today">今天</ReminderTag>
             <span class="what">{{ row.summary }}</span>
             <span v-if="row.contactName" class="muted">· {{ row.contactName }}</span>
             <a-button v-if="first?.canUpdate" size="small" type="primary" ghost class="push" :loading="busyId === row.id" @click="toggleDone(row)">完成</a-button>

@@ -11,6 +11,7 @@ import { keepPreviousData, useQuery } from '@tanstack/vue-query';
 import ClientSelect from '@/app/components/ClientSelect.vue';
 import DataTable, { type TableChange } from '@/app/components/DataTable.vue';
 import ProjectTag from '@/app/components/ProjectTag.vue';
+import ReminderTag from '@/app/components/ReminderTag.vue';
 import UserSelect from '@/app/components/UserSelect.vue';
 import { useMe } from '@/app/composables/use-me';
 import { FOLLOW_UP_FILTERS, followUpDue, type FollowUpFilter } from '@/shared/services/followup-service';
@@ -201,7 +202,7 @@ function onCreated(id: string) {
           <template v-else-if="columnId === 'nextFollowUpOn'">
             <template v-if="record.nextFollowUpOn">
               <span :class="['due', followUpDue(record.nextFollowUpOn, record.status).state]">{{ record.nextFollowUpOn }}</span>
-              <a-tag v-if="followUpDue(record.nextFollowUpOn, record.status).state === 'today'" color="orange" class="today">今天</a-tag>
+              <ReminderTag v-if="followUpDue(record.nextFollowUpOn, record.status).state === 'today'" variant="today" class="today">今天</ReminderTag>
             </template>
             <span v-else class="muted">—</span>
           </template>

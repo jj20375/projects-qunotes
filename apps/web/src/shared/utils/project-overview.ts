@@ -1,21 +1,27 @@
 /**
  * @file project-overview.ts
  * 專案明細上方資訊卡的 tag 與提示詞組字：依專案狀態與後端回傳的日期、天數決定文字與顏色。
- * 提醒使用專案指定色碼；今天的標籤保留既有 Ant Design 顏色，等待客戶確認。
+ * 提醒輸出共用語意；今天的標籤保留既有 Ant Design 顏色與外觀。
  */
 import { followUpDue, taipeiToday } from '@/shared/services/followup-service';
 import type { ProjectOverview } from '@/shared/services/business-service';
 import { quoteStatusLabel } from '@/shared/types/business';
-import type { ProjectTagTone } from '@/shared/utils/project-tags';
+import type { AppTagTone, ReminderTagVariant } from '@/shared/utils/app-tags';
 
-/** 資訊卡上的小標籤 */
+/** 資訊卡報價進度的標籤，保留該區既有 Ant Design 配色。 */
 export interface OverviewTag {
   /** 顯示文字 */
   text: string;
-  /** 專案提醒色彩名稱 */
-  color: ProjectTagTone;
-  /** 今天標籤保留原外觀，等待客戶確認。 */
-  preserveAppearance?: boolean;
+  /** 報價進度色彩名稱。 */
+  color: AppTagTone;
+}
+
+/** 明細提醒的文字與語意；日期及門檻仍由既有函式決定。 */
+export interface OverviewReminder {
+  /** 顯示文字。 */
+  text: string;
+  /** 提醒語意，今天統一由 today 保留原外觀。 */
+  variant: ReminderTagVariant;
 }
 
 /**
@@ -47,12 +53,12 @@ export function durationDays(orderDate: string | null, plannedEndDate: string | 
  * @param status 專案狀態
  * @returns tag；不需要提醒時為 null
  */
-export function plannedEndTag(schedule: ProjectOverview['schedule'], status: string): OverviewTag | null {
+export function plannedEndTag(schedule: ProjectOverview['schedule'], status: string): OverviewReminder | null {
   if (status !== 'in_progress' || !schedule.plannedEndDate || schedule.completedOn) return null;
   const days = daysFromToday(schedule.plannedEndDate);
-  if (days < 0) return { text: `逾期 ${-days} 天`, color: 'red' };
-  if (days === 0) return { text: '今天到期', color: 'orange', preserveAppearance: true };
-  return { text: `還有 ${days} 天`, color: days <= 14 ? 'orange' : 'blue' };
+  if (days < 0) return { text: `逾期 ${-days} 天`, variant: 'overdue' };
+  if (days === 0) return { text: '今天到期', variant: 'today' };
+  return { text: `還有 ${days} 天`, variant: days <= 14 ? 'upcoming' : 'not-due' };
 }
 
 /**
@@ -62,22 +68,22 @@ export function plannedEndTag(schedule: ProjectOverview['schedule'], status: str
  * @param status 專案狀態
  * @returns tag；評估中、未成案沒有保固書時不顯示
  */
-export function warrantyTag(warranty: ProjectOverview['warranty'], status: string): OverviewTag | null {
+export function warrantyTag(warranty: ProjectOverview['warranty'], status: string): OverviewReminder | null {
   if (!warranty) return null;
   const days = warranty.days ?? 0;
   switch (warranty.state) {
     case 'none':
-      return status === 'in_progress' || status === 'completed' ? { text: '尚未上傳保固書', color: 'default' } : null;
+      return status === 'in_progress' || status === 'completed' ? { text: '尚未上傳保固書', variant: 'neutral' } : null;
     case 'note_outstanding':
-      return { text: `已過保 ${days} 天・本票未取回`, color: 'red' };
+      return { text: `已過保 ${days} 天・本票未取回`, variant: 'overdue' };
     case 'expiring':
-      return { text: days === 0 ? '今天到期' : `剩 ${days} 天到期`, color: 'orange', preserveAppearance: days === 0 };
+      return { text: days === 0 ? '今天到期' : `剩 ${days} 天到期`, variant: days === 0 ? 'today' : 'upcoming' };
     case 'active':
-      return { text: `剩 ${days} 天到期`, color: 'green' };
+      return { text: `剩 ${days} 天到期`, variant: 'warranty-remaining' };
     case 'not_started':
-      return { text: `${days} 天後開始`, color: 'blue' };
+      return { text: `${days} 天後開始`, variant: 'not-due' };
     default:
-      return { text: warranty.noteReturned ? '保證本票已取回' : '保固已結束', color: 'default' };
+      return { text: warranty.noteReturned ? '保證本票已取回' : '保固已結束', variant: 'neutral' };
   }
 }
 
@@ -88,19 +94,19 @@ export function warrantyTag(warranty: ProjectOverview['warranty'], status: strin
  * @param status 專案狀態
  * @returns tag
  */
-export function followUpTag(nextFollowUpOn: string | null, status: string): OverviewTag {
+export function followUpTag(nextFollowUpOn: string | null, status: string): OverviewReminder {
   const due = followUpDue(nextFollowUpOn, status);
   switch (due.state) {
     case 'none':
-      return { text: '未排定', color: 'default' };
+      return { text: '未排定', variant: 'neutral' };
     case 'inactive':
-      return { text: '已停止提醒', color: 'default' };
+      return { text: '已停止提醒', variant: 'neutral' };
     case 'overdue':
-      return { text: `逾期 ${-due.days} 天`, color: 'red' };
+      return { text: `逾期 ${-due.days} 天`, variant: 'overdue' };
     case 'today':
-      return { text: '今天', color: 'orange', preserveAppearance: true };
+      return { text: '今天', variant: 'today' };
     default:
-      return { text: `還有 ${due.days} 天`, color: 'blue' };
+      return { text: `還有 ${due.days} 天`, variant: 'not-due' };
   }
 }
 
