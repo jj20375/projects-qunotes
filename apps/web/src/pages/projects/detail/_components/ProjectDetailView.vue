@@ -21,6 +21,7 @@ import ProjectWarrantiesTab from './ProjectWarrantiesTab.vue';
 import ProjectFollowUpsTab from './ProjectFollowUpsTab.vue';
 import ProjectProfitTab from './ProjectProfitTab.vue';
 import AttachmentList from '@/app/components/AttachmentList.vue';
+import ProjectTag from '@/app/components/ProjectTag.vue';
 import { useMe } from '@/app/composables/use-me';
 import { withBasePath } from '@/shared/utils/base-path';
 
@@ -96,7 +97,7 @@ function confirmDelete() {
   });
 }
 
-// 狀態紀錄的配色取自 AdminShell 設定的主題 token，主色改了這裡會跟著變。
+// 狀態紀錄的時間軸與列底色取自 AdminShell 設定的主題 token，狀態膠囊使用共用指定色碼。
 // 主色 #1f4e79 偏深，Ant Design 推算出的 colorPrimaryBg 會變成灰藍，所以底色與框線改用主色混容器底色。
 const { token } = theme.useToken();
 const historyVars = computed(() => ({
@@ -105,8 +106,6 @@ const historyVars = computed(() => ({
   '--h-primary-border': `color-mix(in srgb, ${token.value.colorPrimary} 22%, ${token.value.colorBgContainer})`,
   '--h-line': token.value.colorBorderSecondary,
   '--h-dot': token.value.colorTextQuaternary,
-  '--h-pill-bg': token.value.colorFillTertiary,
-  '--h-pill-border': token.value.colorBorder,
   '--h-text': token.value.colorText,
   '--h-muted': token.value.colorTextSecondary,
   '--h-radius': `${token.value.borderRadiusLG}px`,
@@ -145,7 +144,7 @@ const historyVars = computed(() => ({
               <div class="entry-body">
                 <span class="status-col">
                   <a-tooltip :title="entry.fromStatus ? `${projectStatusLabel(entry.fromStatus)} → ${projectStatusLabel(entry.toStatus)}` : `建立為${projectStatusLabel(entry.toStatus)}`">
-                    <span class="pill">{{ projectStatusLabel(entry.toStatus) }}</span>
+                    <ProjectTag :status="entry.toStatus" />
                   </a-tooltip>
                 </span>
                 <span class="when">{{ dayjs(entry.changedAt).format('YYYY-MM-DD HH:mm') }} · <b>{{ entry.changedBy }}</b></span>
@@ -276,23 +275,6 @@ const historyVars = computed(() => ({
 }
 .status-col {
   flex: 0 0 96px;
-}
-.pill {
-  display: inline-block;
-  padding: 2px 14px;
-  border: 1px solid var(--h-pill-border);
-  border-radius: 999px;
-  background: var(--h-pill-bg);
-  color: var(--h-muted);
-  font-size: 13px;
-  line-height: 22px;
-  white-space: nowrap;
-}
-.current .pill {
-  background: var(--h-primary);
-  border-color: var(--h-primary);
-  color: #fff;
-  font-weight: 500;
 }
 .when {
   flex: 0 0 210px;

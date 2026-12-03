@@ -1,18 +1,21 @@
 /**
  * @file project-overview.ts
  * 專案明細上方資訊卡的 tag 與提示詞組字：依專案狀態與後端回傳的日期、天數決定文字與顏色。
- * 顏色只用 Ant Design 的 tag 色（blue／green／orange／red／default），跟著系統主題。
+ * 提醒使用專案指定色碼；今天的標籤保留既有 Ant Design 顏色，等待客戶確認。
  */
 import { followUpDue, taipeiToday } from '@/shared/services/followup-service';
 import type { ProjectOverview } from '@/shared/services/business-service';
 import { quoteStatusLabel } from '@/shared/types/business';
+import type { ProjectTagTone } from '@/shared/utils/project-tags';
 
 /** 資訊卡上的小標籤 */
 export interface OverviewTag {
   /** 顯示文字 */
   text: string;
-  /** Ant Design tag 顏色 */
-  color: string;
+  /** 專案提醒色彩名稱 */
+  color: ProjectTagTone;
+  /** 今天標籤保留原外觀，等待客戶確認。 */
+  preserveAppearance?: boolean;
 }
 
 /**
@@ -48,7 +51,7 @@ export function plannedEndTag(schedule: ProjectOverview['schedule'], status: str
   if (status !== 'in_progress' || !schedule.plannedEndDate || schedule.completedOn) return null;
   const days = daysFromToday(schedule.plannedEndDate);
   if (days < 0) return { text: `逾期 ${-days} 天`, color: 'red' };
-  if (days === 0) return { text: '今天到期', color: 'orange' };
+  if (days === 0) return { text: '今天到期', color: 'orange', preserveAppearance: true };
   return { text: `還有 ${days} 天`, color: days <= 14 ? 'orange' : 'blue' };
 }
 
@@ -66,13 +69,13 @@ export function warrantyTag(warranty: ProjectOverview['warranty'], status: strin
     case 'none':
       return status === 'in_progress' || status === 'completed' ? { text: '尚未上傳保固書', color: 'default' } : null;
     case 'note_outstanding':
-      return { text: `已過保 ${days} 天・本票未取回`, color: 'orange' };
+      return { text: `已過保 ${days} 天・本票未取回`, color: 'red' };
     case 'expiring':
-      return { text: days === 0 ? '今天到期' : `剩 ${days} 天到期`, color: 'orange' };
+      return { text: days === 0 ? '今天到期' : `剩 ${days} 天到期`, color: 'orange', preserveAppearance: days === 0 };
     case 'active':
       return { text: `剩 ${days} 天到期`, color: 'green' };
     case 'not_started':
-      return { text: `${days} 天後開始`, color: 'default' };
+      return { text: `${days} 天後開始`, color: 'blue' };
     default:
       return { text: warranty.noteReturned ? '保證本票已取回' : '保固已結束', color: 'default' };
   }
@@ -95,7 +98,7 @@ export function followUpTag(nextFollowUpOn: string | null, status: string): Over
     case 'overdue':
       return { text: `逾期 ${-due.days} 天`, color: 'red' };
     case 'today':
-      return { text: '今天', color: 'orange' };
+      return { text: '今天', color: 'orange', preserveAppearance: true };
     default:
       return { text: `還有 ${due.days} 天`, color: 'blue' };
   }

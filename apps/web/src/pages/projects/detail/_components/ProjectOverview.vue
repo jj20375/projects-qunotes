@@ -5,13 +5,14 @@
  *
  * - tag 與提示詞依專案狀態組合（`shared/utils/project-overview.ts`）；資料來自專案詳情 API 的 `overview`，
  *   沒有對應讀取權限的區塊後端回傳 null，這裡就不顯示。
- * - 顏色沿用系統主題：狀態色用 `projectStatusColor`，圖示底色由主題主色混合容器底色推算。
+ * - 狀態與時程提醒採指定膠囊色碼，圖示底色由主題主色混合容器底色推算。
  */
 import { computed } from 'vue';
 import { theme } from 'ant-design-vue';
 import { CalendarOutlined, DollarOutlined, FileTextOutlined, FolderOutlined, InfoCircleOutlined, ScheduleOutlined } from '@ant-design/icons-vue';
 import type { ProjectDetail } from '@/shared/services/business-service';
-import { formatMoney, projectStatusColor, projectStatusLabel } from '@/shared/types/business';
+import { formatMoney, projectStatusLabel } from '@/shared/types/business';
+import ProjectTag from '@/app/components/ProjectTag.vue';
 import { useMe } from '@/app/composables/use-me';
 import { durationDays, followUpTag, plannedEndTag, quoteProgressTag, warrantyTag } from '@/shared/utils/project-overview';
 
@@ -56,7 +57,7 @@ const vars = computed(() => ({
       <div>
         <div class="code">
           專案代號：{{ p.projectNo }}
-          <a-tag :color="projectStatusColor(p.status)" class="status-pill"><span class="dot" />{{ projectStatusLabel(p.status) }}</a-tag>
+          <ProjectTag :status="p.status" />
         </div>
         <h2>{{ p.name }}</h2>
       </div>
@@ -100,7 +101,7 @@ const vars = computed(() => ({
           <dt>預計完成日</dt>
           <dd class="num">
             {{ o.schedule.plannedEndDate ?? '—' }}
-            <a-tag v-if="endTag" :color="endTag.color" class="tag">{{ endTag.text }}</a-tag>
+            <ProjectTag v-if="endTag" :tone="endTag.color" :preserve-appearance="endTag.preserveAppearance" class="tag">{{ endTag.text }}</ProjectTag>
           </dd>
           <dt>實際完成日</dt>
           <dd class="num">{{ o.schedule.completedOn ?? '—' }}</dd>
@@ -111,7 +112,7 @@ const vars = computed(() => ({
                 <span class="nowrap">{{ o.warranty.startDate }}</span> ~ <span class="nowrap">{{ o.warranty.endDate }}</span>
               </template>
               <template v-else>—</template>
-              <div v-if="wTag"><a-tag :color="wTag.color" class="tag block">{{ wTag.text }}</a-tag></div>
+              <div v-if="wTag"><ProjectTag :tone="wTag.color" :preserve-appearance="wTag.preserveAppearance" class="tag block">{{ wTag.text }}</ProjectTag></div>
             </dd>
           </template>
         </dl>
@@ -140,7 +141,7 @@ const vars = computed(() => ({
                 {{ p.nextFollowUpOn ?? '—' }}<span v-if="(p.pendingFollowUps ?? 0) > 1" class="muted count">共 {{ p.pendingFollowUps }} 件</span>
               </div>
             </div>
-            <a-tag :color="nextTag.color" class="tag">{{ nextTag.text }}</a-tag>
+            <ProjectTag :tone="nextTag.color" :preserve-appearance="nextTag.preserveAppearance" class="tag">{{ nextTag.text }}</ProjectTag>
           </div>
 
           <div v-if="showQuote" class="box">
@@ -190,19 +191,6 @@ const vars = computed(() => ({
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.status-pill {
-  margin: 0;
-  border-radius: 999px;
-}
-.dot {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
-  margin-right: 5px;
-  vertical-align: 1px;
 }
 h2 {
   margin: 6px 0 0;
