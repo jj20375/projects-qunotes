@@ -22,3 +22,8 @@ file-server/node_modules/
 
 # 資料庫備份（含客戶資料與密碼雜湊，不進版控）
 backups/
+
+# 本機產出的報告與使用手冊（體積大且為二進位檔，不進版控）
+docs/reports/
+docs/*.pdf
+docs/*.pptx
