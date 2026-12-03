@@ -56,7 +56,7 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
             items,
             pending = await ToItems(db.ProjectFollowUps.AsNoTracking()
                 .Where(value => value.ProjectId == projectId && value.Status == FollowUpStatuses.Pending)
-                .OrderBy(value => value.NextFollowUpOn).ThenBy(value => value.CreatedAt).ThenBy(value => value.Id)).ToListAsync(cancellationToken),
+                .OrderBy(value => value.NextFollowUpOn).ThenBy(value => value.NextFollowUpTime).ThenBy(value => value.CreatedAt).ThenBy(value => value.Id)).ToListAsync(cancellationToken),
             project = await StateAsync(projectId, cancellationToken),
         });
     }
@@ -114,8 +114,8 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
         // 依約定日期排序時，沒有約定日期的不論升降冪都排最後，同一天再依記錄時間新到舊。
         var sorted = (query.Sort == "nextFollowUpOn", query.Desc ?? true) switch
         {
-            (true, true) => rows.OrderBy(value => value.NextFollowUpOn == null).ThenByDescending(value => value.NextFollowUpOn).ThenByDescending(value => value.CreatedAt).ThenByDescending(value => value.Id),
-            (true, false) => rows.OrderBy(value => value.NextFollowUpOn == null).ThenBy(value => value.NextFollowUpOn).ThenByDescending(value => value.CreatedAt).ThenByDescending(value => value.Id),
+            (true, true) => rows.OrderBy(value => value.NextFollowUpOn == null).ThenByDescending(value => value.NextFollowUpOn).ThenByDescending(value => value.NextFollowUpTime).ThenByDescending(value => value.CreatedAt).ThenByDescending(value => value.Id),
+            (true, false) => rows.OrderBy(value => value.NextFollowUpOn == null).ThenBy(value => value.NextFollowUpOn).ThenBy(value => value.NextFollowUpTime).ThenByDescending(value => value.CreatedAt).ThenByDescending(value => value.Id),
             (false, false) => rows.OrderBy(value => value.CreatedAt).ThenBy(value => value.Id),
             _ => rows.LatestFirst(),
         };
@@ -145,6 +145,7 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
                     item.Summary,
                     item.Content,
                     item.NextFollowUpOn,
+                    item.NextFollowUpTime,
                     item.Status,
                     item.CompletedAt,
                     item.CompletedBy,
@@ -330,7 +331,7 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
     public Task<string?> NextActionAsync(Guid projectId, CancellationToken cancellationToken) =>
         db.ProjectFollowUps.AsNoTracking()
             .Where(value => value.ProjectId == projectId && value.Status == FollowUpStatuses.Pending && value.NextFollowUpOn != null)
-            .OrderBy(value => value.NextFollowUpOn).ThenBy(value => value.CreatedAt).ThenBy(value => value.Id)
+            .OrderBy(value => value.NextFollowUpOn).ThenBy(value => value.NextFollowUpTime).ThenBy(value => value.CreatedAt).ThenBy(value => value.Id)
             .Select(value => (string?)value.Summary).FirstOrDefaultAsync(cancellationToken);
 
     private static ServiceResult<object>? Denied(RequestScope scope, ProjectAccess project, string action)
@@ -369,8 +370,10 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
 
         // 狀態跟著約定日期走：沒有日期只是單純記錄（已完成）；新增或改了日期代表重新排定，回到待處理。
         // 只改主旨等其他欄位時狀態不變，已完成的紀錄不會被改回待處理。
-        var dateChanged = row.NextFollowUpOn != input.NextFollowUpOn;
+        var time = input.NextFollowUpOn is null || input.NextFollowUpTime is not TimeOnly value ? (TimeOnly?)null : new TimeOnly(value.Hour, value.Minute);
+        var dateChanged = row.NextFollowUpOn != input.NextFollowUpOn || row.NextFollowUpTime != time;
         row.NextFollowUpOn = input.NextFollowUpOn;
+        row.NextFollowUpTime = time;
         if (input.NextFollowUpOn is null)
         {
             row.Status = FollowUpStatuses.Done;
@@ -442,6 +445,7 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
         value.Summary,
         value.Content,
         value.NextFollowUpOn,
+        value.NextFollowUpTime,
         value.Status,
         value.CompletedAt,
         value.CompletedBy == null ? null : new FollowUpUser(value.CompletedBy.Value, db.Users.Where(user => user.Id == value.CompletedBy).Select(user => user.DisplayName).FirstOrDefault()),
@@ -458,6 +462,7 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
         row.Summary,
         row.Content,
         row.NextFollowUpOn,
+        row.NextFollowUpTime,
         row.Status,
     };
 }

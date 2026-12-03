@@ -2,7 +2,7 @@
 /**
  * @component ProjectOrdersTab
  * 專案的客戶訂單（可多筆）。訂單一律從定案報價產生（完整複製報價，一份報價同時只能有一張有效訂單），
- * 不能手動新增；點單號開啟訂單內容（可修改訂單日期、客戶 PO 號、狀態、備註）。展開列可管理訂單附件（例如 PO 掃描檔）。
+ * 不能手動新增；點單號開啟訂單內容（可修改訂單日期、自訂單號、狀態、備註）。展開列可管理訂單附件（例如客戶 PO 掃描檔）。
  */
 import { reactive, ref } from 'vue';
 import { message, Modal } from 'ant-design-vue';
@@ -72,7 +72,7 @@ function remove(row: Order) {
 const col = dataColumns<Order>();
 const columns = [
   col.accessor('orderNo', { header: '訂單編號', meta: { width: 140 } }),
-  col.accessor('customerPoNo', { header: '客戶 PO 號', meta: { width: 140 } }),
+  col.accessor('customerPoNo', { header: '自訂單號', meta: { width: 140 } }),
   col.accessor('orderDate', { header: '訂單日期', meta: { width: 110 } }),
   col.accessor('quoteNo', { header: '來源報價', meta: { width: 160 } }),
   col.accessor('total', { header: '含稅合計', meta: { width: 120, align: 'right' } }),

@@ -124,15 +124,15 @@ flowchart LR
                          ├ 定案報價（可多份）─產生→ 訂單（一份報價一張有效訂單，複製報價並鎖定）
                          │                  ├ 付款條件分期 ─N:M（分配金額）─ 出貨單（可分批出貨）
                          │                  └ 1:N → 發票
-                         └ 1:N → 保固書（直接掛在專案下，可附銀行本票）
+                         └ 1:N → 保固書（直接掛在專案下，可附保固本票）
 ```
 
-- 訂單一律**從定案報價產生**（`POST /api/quotes/{id}/order`，報價頁「產生訂單」或專案訂單分頁「從報價產生訂單」）：完整複製客戶快照、明細、金額與付款條件（含每期交貨條件），只需填訂單日期、客戶 PO 號、備註；畫面上以「訂單日期」取代報價日期與有效期限。訂單編號由系統取號（`O{yyyyMM}-{4 碼}`）。建立後明細與付款條件鎖定，只能改訂單日期、PO 號、狀態、備註；要改內容就取消訂單、從報價重新產生。一份報價同時只能有一張有效訂單（`ActiveQuoteId` 唯一索引），取消或刪除後可重新產生。
+- 訂單一律**從定案報價產生**（`POST /api/quotes/{id}/order`，報價頁「產生訂單」或專案訂單分頁「從報價產生訂單」）：完整複製客戶快照、明細、金額與付款條件（含每期交貨條件），只需填訂單日期、自訂單號、備註；畫面上以「訂單日期」取代報價日期與有效期限。訂單編號由系統取號（`O{yyyyMM}-{4 碼}`）。建立後明細與付款條件鎖定，只能改訂單日期、自訂單號、狀態、備註；要改內容就取消訂單、從報價重新產生。一份報價同時只能有一張有效訂單（`ActiveQuoteId` 唯一索引），取消或刪除後可重新產生。
 - **出貨單依訂單付款條件分配金額**：一張出貨單可對應多期、一期可分給多張出貨單；每期「未取消、未刪除」出貨單的分配合計不可超過該期金額，超過回 400「第 N 期『…』餘額只剩 X」。出貨單取消即釋放額度，恢復時重新檢查；存檔時先更新訂單列取得 InnoDB 列鎖，同一張訂單的出貨單依序計算餘額。訂單還有未取消的出貨單時不能取消。
 - 新增出貨單、發票必須對應同專案**未取消**的訂單（`OrderId`），出貨單建立後不能改對應的訂單；保固書不對應訂單，編號由系統取號（`W{yyyyMM}-{4 碼}`），不需人工輸入。
 - 這些規則由 API 檢查；資料表欄位仍可為 NULL，規則上線前建立、沒有對應的舊資料，編輯時可以維持空白（出貨單是新功能，一律必填）。
 - 訂單底下還有開立中的發票或出貨單時不能刪除。
-- 保固書可勾選「附銀行本票」，保固結束後要取回；可登記取回日，也可改回未取回（回溯）。列表回傳狀態與剩餘天數（過期後為負數）。
+- 保固書可勾選「附保固本票」，保固結束後要取回；可登記取回日，也可改回未取回（回溯）。列表回傳狀態與剩餘天數（過期後為負數）。
 - **專案狀態依保固書自動推進**（`WarrantyProjectSync`，只處理執行中、已完成、保固中、已過保的專案；評估中、未成案、已結案不動）：多張保固書取最需要處理的——全部完成（本票已取回，或沒附本票且已到期）→ 已結案；任何一張到期且本票未取回 → 已過保；任何一張在保固期內 → 保固中；全部尚未開始（早於保固開始日）則不由保固決定。保固中／已過保的專案失去保固依據（保固書刪光或改成尚未開始）時退回已完成。這是系統代為變更，不需要 `projects:close`；把本票改回未取回時，已結案的專案會依保固書退回已過保或保固中。保固書存檔、刪除時立即重算，日期跨過開始日或到期日由背景工作 `WarrantyStatusSweeper` 每 `Quote__WarrantySweepSeconds` 秒（預設 3600）重算；每次變更寫入狀態紀錄（原因以「系統：」開頭）與稽核日誌。保固階段由保固書主導，手動改成這四個狀態之一可能在下次掃描被調整。
 - 出貨單沿用 `orders` 權限（出貨是訂單履約的一部分）。
 
@@ -147,23 +147,25 @@ flowchart LR
 
 ### 6.4 Dashboard
 
-`GET /api/dashboard/summary?year=&metric=accepted|orders|invoiced&departmentId=&ownerUserId=`（需 `dashboard:read`）
+`GET /api/dashboard/summary?year=&metric=shipped|accepted|orders|invoiced&departmentId=&ownerUserId=`（需 `dashboard:read`；`metric` 預設 `shipped`）
 
 先用 `ProjectAccessService.VisibleProjects` 套用目前使用者的資料範圍，再聚合：業務只看到自己的業績，主管看到部門，全公司範圍看到全部。目前在記憶體彙總「本會計年度＋去年度」的資料列；資料量變大時再加 `monthly_sales_snapshots` 月結快照表。
 
-- 業績口徑可切換，**一律為未稅金額**：
+- 業績口徑可切換，**一律為未稅金額**；業績以出貨認列，所以預設是出貨：
+  - **出貨**（`shipped`，預設）：未取消訂單底下、未取消出貨單的付款條件分配金額，含稅基準的訂單以 `OrderRules.ShipmentAmounts` 換算回未稅，依 `ShipDate` 歸月（每張出貨單各自換算，和請款頁籤整張訂單合計後換算可能差 1 元）
   - **報價接受**（`accepted`）：`quotes.Status = accepted` 的 `NetAmount`，依 `AcceptedAt`（台灣時間）歸月
   - **接單**（`orders`）：`project_orders.Amount`，排除 `cancelled`，依 `OrderDate`
-  - **開票**（`invoiced`）：`project_invoices.SalesAmount`，只算 `issued`（排除作廢），依 `InvoiceDate`
+  - **開票**（`invoiced`）：`project_invoices.SalesAmount`，只算 `issued`（排除作廢），也不含已取消訂單底下的發票（和請款頁籤同一口徑），依 `InvoiceDate`
 - 會計年度：`year` 為會計年度（以起始月所在的西元年命名），起始月取自 `company_settings.FiscalYearStartMonth`；季度是會計年度的第 1～4 季
-- 回傳：12 個月趨勢與去年同月、4 季與去年同季、年度累計／去年同期／成長率、本季、本月、三種口徑的年度合計
+- 回傳：12 個月趨勢與去年同月、4 季與去年同季、年度累計／去年同期／成長率、本季、本月、四種口徑的年度合計
 - 案件數：各狀態專案數、進行中案件（評估中＋執行中）、本年度新增（含每月）、成交率（本年度成交 ÷（成交＋未成案）；成交以 `WonAt`、未成案以狀態紀錄判斷）
 - 業務排行（前 10 名，需 `dashboard:view_all_staff`）
-- 90 天內到期的保固（需 `warranties:read`）、未收款發票與逾期（需 `invoices:read`）：summary 只回件數與金額彙總；明細清單改走分頁 API `GET /api/dashboard/receivables`、`GET /api/dashboard/expiring-warranties`（`departmentId`、`ownerUserId`、`keyword`、`page`、`pageSize`，回 `{ total, page, pageSize, items }`），依到期日由近到遠排序
+- 90 天內到期的保固（需 `warranties:read`）：summary 只回件數彙總；明細清單改走分頁 API `GET /api/dashboard/expiring-warranties`（`departmentId`、`ownerUserId`、`keyword`、`page`、`pageSize`，回 `{ total, page, pageSize, items }`），依到期日由近到遠排序
+- 帳務提醒 `billingAlerts`（需 `dashboard:view_amount`、`orders:read`、`invoices:read`，否則為 null）：開票應等於已出貨，逐專案、逐張未取消訂單以 `OrderRules` 計算待補開與多開（含稅，不跨訂單互抵），summary 只回 `{ pendingTotal, pendingProjects, overTotal, overProjects }`；專案清單走分頁 API `GET /api/dashboard/billing-alerts?kind=pending|over`（`departmentId`、`ownerUserId`、`keyword`、`page`、`pageSize`），依金額由大到小。金額要逐單套規則才算得出來，所以在後端記憶體計算後排序分頁
 - 沒有 `dashboard:view_amount` 時所有金額為 `null`，前端只顯示件數
 - `departmentId` 篩選含下層部門，且仍受資料範圍限制；`ownerUserId` 篩選專案負責人
 
-前端（首頁）：篩選列（年度、口徑、部門、負責人）、KPI 卡片、月趨勢折線（今年 vs 去年，十字線提示框，可切換成表格檢視）、季度長條、案件狀態與業務排行橫條、應收帳款與到期保固表。圖表用 ECharts（只註冊折線、長條、格線、圖例、提示框與 SVG renderer），配色與樣式集中在 `apps/web/src/shared/utils/chart-theme.ts`。
+前端（首頁）：篩選列（年度、口徑、部門、負責人）、KPI 卡片、月趨勢折線（今年 vs 去年，十字線提示框，可切換成表格檢視）、季度長條、案件狀態與業務排行橫條、帳務提醒（待補開／多開兩個頁籤，點專案直接開請款頁籤）、即將到期保固表。圖表用 ECharts（只註冊折線、長條、格線、圖例、提示框與 SVG renderer），配色與樣式集中在 `apps/web/src/shared/utils/chart-theme.ts`。
 
 ### 6.5 公司參數
 
@@ -303,8 +305,8 @@ flowchart LR
   - `GET /api/auth/scopes?keyword=&offset=&limit=`：切換公司；平台管理員可進入所有公司，所以由後端搜尋與分頁：自己所屬的公司排前面，其餘依名稱排序，`limit` 預設 20、上限 50，`keyword` 同時過濾「平台管理」；第一頁（offset 0）一定帶出目前所在的公司。前端公司選單輸入文字時重新向後端查詢，捲到底時用 `offset` 載入下一頁（`AdminShell.vue`）。
 - 前端對應：`UserSelect.vue`、`ClientSelect.vue`、`ProjectSelect.vue` 輸入文字後 250 毫秒送出查詢；列表頁的搜尋框按 Enter 才送出，換頁與換每頁筆數會重新查詢。
 - 不再有「一次回傳全部」的列表：`GET /api/admin/users`、`/api/platform/companies`、`/api/platform/system-users` 以前回傳陣列，現在回傳上面的分頁格式。
-- 專案明細的各分頁（報價、訂單、出貨／發票請款、保固）一樣由後端分頁：`GET /api/projects/{id}/quotes|orders|shipments|invoices|warranties?keyword=&page=&pageSize=`，回傳 `{ total, page, pageSize, items }`（`total` 是符合條件的筆數）。「出貨／發票請款」分頁將訂單列表與選中訂單的付款條件、出貨單、發票收在同一畫面，切換訂單與點選付款條件期別時分別帶 `orderId`、`orderPaymentTermId` 由後端查詢過濾，出貨單與發票列表並一次帶回當前頁的就緒附件摘要（`attachments`）供 1 對多附件浮層呈現。分頁表頭的合計不受分頁與關鍵字影響，由後端對整個專案計算：訂單 `activeTotal` 與 `billingSummary`（不含已取消訂單，待補開發票依各有效訂單逐單計算後加總）、發票 `totalAmount`／`paidAmount`。報價依單號、版次排序，同一單號的各版本收合只是這一頁內的顯示。表單裡的「對應訂單」（`OrderSelect`，旁邊有「查看訂單」開預覽抽屜）「來源報價」下拉用共用的 `RemoteSelect`，輸入關鍵字時向後端查詢（訂單加 `activeOnly=true` 排除已取消、報價以 `status` 篩選），只取第一頁 20 筆。
-- 例外（前端處理，資料量固定且小）：已完整載入的部門樹的顯示組裝、使用者剛上傳的匯入檔預覽、同一報價單號的各版本收合顯示（只在已由後端分頁取回的那一頁內）、個人有效權限表（目錄固定約數十項）、首頁 Dashboard 的「前 10 筆」小表（應收帳款、即將到期保固，後端只回前 10 筆）與月份表。
+- 專案明細的各分頁（報價、訂單、出貨／發票請款、保固）一樣由後端分頁：`GET /api/projects/{id}/quotes|orders|shipments|invoices|warranties?keyword=&page=&pageSize=`，回傳 `{ total, page, pageSize, items }`（`total` 是符合條件的筆數）。「出貨／發票請款」分頁將訂單列表與選中訂單的付款條件、出貨單、發票收在同一畫面，切換訂單與點選付款條件期別時分別帶 `orderId`、`orderPaymentTermId` 由後端查詢過濾，出貨單與發票列表並一次帶回當前頁的就緒附件摘要（`attachments`）供 1 對多附件浮層呈現。營收與入帳一律依未取消出貨單認列，發票只負責開立、編輯、作廢與刪除（無收款狀態，供與已出貨金額核對是否漏開發票）。分頁表頭的合計不受分頁與關鍵字影響，由後端對整個專案計算：訂單 `activeTotal` 與 `billingSummary`（不含已取消訂單；開票應等於已出貨，所以開票進度是「已開票 ÷ 已出貨」而不是對訂單總額。待補開發票 `pendingInvoiceTotal`（出貨大於開票）與多開發票 `overInvoicedTotal`（開票大於出貨，例如預開或重複開立，需追蹤後續出貨沖抵或作廢重開）都依各有效訂單逐單計算後加總，不跨單互抵，兩者可同時大於 0；各訂單列另有 `pendingInvoiceAmount`、`overInvoicedAmount`）、發票 `totalAmount`。報價依單號、版次排序，同一單號的各版本收合只是這一頁內的顯示。表單裡的「對應訂單」（`OrderSelect`，旁邊有「查看訂單」開預覽抽屜）「來源報價」下拉用共用的 `RemoteSelect`，輸入關鍵字時向後端查詢（訂單加 `activeOnly=true` 排除已取消、報價以 `status` 篩選），只取第一頁 20 筆。
+- 例外（前端處理，資料量固定且小）：已完整載入的部門樹的顯示組裝、使用者剛上傳的匯入檔預覽、同一報價單號的各版本收合顯示（只在已由後端分頁取回的那一頁內）、個人有效權限表（目錄固定約數十項）、首頁 Dashboard 的月份表。
 
 第一階段已實作（✅）：
 
@@ -341,7 +343,7 @@ company scope（公司一律取自 JWT，路由不帶 companyId）
               amountField(expected|contract), amountMin, amountMax, clientId, ownerUserId,
               departmentId, mine, page, pageSize, sort, desc
      回傳另含 statusCounts（套用狀態以外條件的各狀態筆數）、sumExpectedAmount、sumContractAmount
-✅ /api/projects/{id}                            GET（含 canWrite、nextStatuses、成員、狀態紀錄，以及上方資訊卡的 overview：下單日期、預計／實際完成日、保固彙總、預估含稅與訂單金額、已出貨／已開票／待開發票、評估中的報價進度、未成案原因；各塊依對應讀取權限回傳，沒有權限為 null）、PUT、DELETE（僅評估中且沒有報價，或未成案）
+✅ /api/projects/{id}                            GET（含 canWrite、nextStatuses、成員、狀態紀錄，以及上方資訊卡的 overview：下單日期、預計／實際完成日、保固彙總、預估含稅與訂單金額、已出貨／已開票／待開發票／多開發票、評估中的報價進度、未成案原因；各塊依對應讀取權限回傳，沒有權限為 null）、PUT、DELETE（僅評估中且沒有報價，或未成案）
 ✅ POST /api/projects/{id}/status                7 種狀態任意切換，lost 必填原因，closed 需 projects:close（保固中、已過保與依保固書自動結案由系統處理）
 ✅ PUT  /api/projects/{id}/members               整批取代成員（需 projects:assign_member）
 ```
@@ -373,20 +375,21 @@ company scope（公司一律取自 JWT，路由不帶 companyId）
 ✅ GET /api/projects/{id}/orders、POST /api/quotes/{id}/order、GET|PUT|DELETE /api/orders/{id}  訂單；由定案報價產生（一份報價一張有效訂單），PUT 只改表頭，列表回傳 activeTotal 與專案請款彙總 billingSummary；GET 單筆供「查看訂單」預覽（含所屬專案、來源報價、底下發票／出貨統計）
 ✅ GET|POST /api/projects/{id}/shipments、GET|PUT|DELETE /api/shipments/{id}   出貨單（GET 支援 orderId、orderPaymentTermId 過濾並附未稅／含稅換算與 1 對多附件摘要）；必須對應未取消的訂單並分配付款條件金額（不可超過各期餘額；訂單已取消時不可恢復為有效出貨單），權限沿用 orders
 ✅ GET|POST /api/projects/{id}/warranties、PUT|DELETE /api/warranties/{id}         保固書；狀態 active／expiring（90 天內）／expired／note_outstanding／note_returned 與剩餘天數；存檔／刪除回傳專案被自動變更後的狀態
-✅ GET|POST /api/projects/{id}/invoices、PUT|DELETE /api/invoices/{id}             發票（GET 支援 orderId、unlinkedOnly 過濾與 1 對多附件摘要）；號碼正規化為 AB-12345678、公司內唯一
-✅ POST /api/invoices/{id}/payment | void                                         登記累計收款（需 mark_paid）／作廢（需 void，需原因）
+✅ GET|POST /api/projects/{id}/invoices、PUT|DELETE /api/invoices/{id}             發票（GET 支援 orderId、unlinkedOnly 過濾與 1 對多附件摘要）；號碼正規化為 AB-12345678、公司內唯一；正常開立狀態下可直接編輯或刪除
+✅ POST /api/invoices/{id}/void                                                    作廢發票（需 void，需原因）
 ✅ POST /api/files/upload-sessions                                                申請上傳（ownerType：project｜quote｜order｜shipment｜warranty｜invoice）
 ✅ GET  /api/attachments?ownerType=&ownerId=、GET /api/attachments/{id}/download、DELETE /api/attachments/{id}
 ✅ POST /api/internal/files/{id}/completed                                        file-server 回呼（共享密鑰；nginx 對外封鎖）
 ✅ file-server：PUT /files/uploads/{fileId}、GET /files/objects/{fileId}?token=、GET /files/health
-✅ GET /api/projects/{id} 新增 summary：訂單金額、已開票、已收款、保固中件數（沒有讀取權的欄位為 null）
+✅ GET /api/projects/{id} 新增 summary：訂單金額、已開票、保固中件數（沒有讀取權的欄位為 null）；訂單金額與已開票都不含已取消訂單（overview 與請款頁籤的已開票同一口徑）
 ```
 
 第五階段已實作（✅）：
 
 ```
 ✅ GET /api/dashboard/summary?year=&metric=&departmentId=&ownerUserId=          戰情 Dashboard（見 6.4）
-✅ GET /api/dashboard/receivables|expiring-warranties?page=&pageSize=&keyword=  Dashboard 應收／到期保固分頁清單
+✅ GET /api/dashboard/expiring-warranties?page=&pageSize=&keyword=              Dashboard 到期保固分頁清單
+✅ GET /api/dashboard/billing-alerts?kind=pending|over&page=&pageSize=&keyword=  Dashboard 帳務提醒（待補開／多開）分頁清單
 ✅ GET|PUT /api/admin/settings                                                  公司參數（見 6.5）
 ```
 
@@ -418,7 +421,7 @@ company scope（公司一律取自 JWT，路由不帶 companyId）
 2. ✅ **客戶＋專案**（2026-10-29 完成；客戶 Excel 匯入匯出延到第三階段）：客戶／聯絡人、專案 CRUD、成員、資料範圍、搜尋
 3. ✅ **報價單**（2026-10-29 完成；圖像識別於第六階段完成）：表單、帶入客戶、單號、改版、審核、PDF、Excel 匯出、Excel 範本匯入、舊報價匯入
 4. ✅ **檔案＋專案文件**（2026-10-29 完成）：file-server、訂單／保固／發票＋附件
-5. ✅ **Dashboard**（2026-10-29 完成）：年／季／月業績（三種口徑、去年同期）、案件數與成交率、業務排行、到期保固、應收帳款、公司參數（會計年度起始月）
+5. ✅ **Dashboard**（2026-10-29 完成）：年／季／月業績（出貨、報價接受、接單、開票四種口徑，預設出貨，去年同期）、案件數與成交率、業務排行、帳務提醒（待補開／多開）、到期保固、公司參數（會計年度起始月）
 6. ✅ **圖像識別匯入**（2026-10-29 完成）：照片／掃描檔／PDF 經 Claude 或 Gemini 辨識後進入匯入預覽，原圖與明細並排核對
 
 ## 9. 部署與資料庫連線（沿用美達特 shared-db）
@@ -548,7 +551,7 @@ npm run dev:web:lan          # 同上，但監聽 0.0.0.0，讓區網其他裝�
     - Gemini：API 以 `Quote__LoginCaptchaEnabled=false Ai__Ocr__Provider=gemini Quote__GeminiApiKey=test-key Quote__GeminiBaseUrl=http://127.0.0.1:5299` 啟動。
     - 模型與強度的預期值讀自 `ai-settings.json`。要測設定檔熱更新（第 11 項），先複製一份設定檔，API 加上 `Quote__AiSettingsPath=<副本路徑>`，測試加上 `AI_SETTINGS_PATH=<副本路徑> AI_SETTINGS_RELOAD_TEST=1`；測試會改寫副本再還原，不要指向版控中的設定檔。
   - `npm run test:smoke:notifications`：今日待辦與站內通知 13 項（待辦一筆一列的區間與件數、只看我的、資料範圍、分頁、背景工作產生通知與收件人、同一專案多筆待處理各自通知、同一到期日不重複、已讀、改期完成重新開啟後的通知與待辦、刪除只影響自己那筆、換負責人後的可見性、公司隔離）。API 需以 `Quote__LoginCaptchaEnabled=false Quote__FollowUpNotificationSweepSeconds=5 Quote__FollowUpNotificationStartHour=0` 啟動（每 5 秒掃一次、不受測試時間影響）。測試會等背景工作約 1 分鐘。
-  - `npm run test:smoke:dashboard`：第五階段 10 項（三種口徑與未稅金額、月／季／年與去年同期、排除已取消訂單、成交率、業務排行、到期保固、逾期應收、部門篩選、資料範圍、無金額權限、會計年度起始月）。每次在新建立的公司裡造資料，不受其他測試資料影響。
+  - `npm run test:smoke:dashboard`：第五階段 11 項（四種口徑與未稅金額、預設出貨口徑、月／季／年與去年同期、排除已取消訂單與其發票、成交率、業務排行、到期保固、帳務提醒的待補開與多開、部門篩選、資料範圍、無金額權限、會計年度起始月）。每次在新建立的公司裡造資料，不受其他測試資料影響。
   - `npm run test:file`：file-server 單元測試（檔頭判斷、token 格式與 API 相容）。
   - S3 路徑已用臨時 MinIO 容器實測過上傳、下載與 Range；正式環境 compose 預設 `STORAGE_DRIVER=s3`。
   - `npm run check:web`（`astro check` 加 `vue-tsc --noEmit`；只跑 `astro check` 不會檢查 `.vue` 檔的型別，必須兩個都過）、`npm run build:web`

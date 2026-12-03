@@ -2,8 +2,8 @@
 /**
  * @component OrderShipmentsSection
  * 選中訂單的「付款條件對應出貨單」區塊：
- * - 依選中訂單（及選填的付款條件期別）向後端分頁查詢出貨單。
- * - 清楚呈現每張出貨單分配到的期別明細、折算未稅／含稅金額、出貨狀態與 1 對多附件浮層。
+ * - 依選中訂單（及左側點選的付款條件期別）向後端分頁查詢出貨單。
+ * - 呈現出貨單號、出貨日期（營收月）、折算未稅／含稅金額、出貨狀態與 1 對多附件浮層。
  * - 訂單若為已取消狀態，自動停用新增出貨單按鈕並提示。
  */
 import { computed, reactive, ref, watch } from 'vue';
@@ -110,13 +110,12 @@ function remove(row: Shipment) {
 
 const col = dataColumns<Shipment>();
 const columns = [
-  col.accessor('shipmentNo', { header: '出貨單號', meta: { width: 120 } }),
-  col.accessor('shipDate', { header: '出貨日期 (營收月)', meta: { width: 125 } }),
-  col.accessor('allocations', { header: '對應付款條件', meta: { width: 185 } }),
-  col.accessor('netAmount', { header: '未稅金額', meta: { width: 105, align: 'right' } }),
-  col.accessor('totalAmount', { header: '含稅金額', meta: { width: 105, align: 'right' } }),
-  col.accessor('status', { header: '狀態', meta: { width: 82 } }),
-  col.display({ id: 'attachments', header: '附件', meta: { width: 170 } }),
+  col.accessor('shipmentNo', { header: '出貨單號', meta: { width: 135 } }),
+  col.accessor('shipDate', { header: '出貨日期 (營收月)', meta: { width: 130 } }),
+  col.accessor('netAmount', { header: '未稅金額', meta: { width: 110, align: 'right' } }),
+  col.accessor('totalAmount', { header: '含稅金額', meta: { width: 110, align: 'right' } }),
+  col.accessor('status', { header: '狀態', meta: { width: 86 } }),
+  col.display({ id: 'attachments', header: '附件', meta: { width: 175 } }),
   col.display({ id: 'ops', header: '操作', meta: { width: 76, align: 'center' } }),
 ];
 
@@ -128,7 +127,6 @@ const vars = computed(() => ({
   '--ss-green-bg': '#f6ffed',
   '--ss-green-border': '#b7eb8f',
   '--ss-muted': token.value.colorTextSecondary,
-  '--ss-primary': token.value.colorPrimary,
 }));
 </script>
 
@@ -173,7 +171,7 @@ const vars = computed(() => ({
           ? { page: paging.page, pageSize: paging.pageSize, total: shipments.data.value?.total ?? 0, showSizeChanger: false, showTotal: (t: number) => `共 ${t} 張` }
           : false
       "
-      :scroll-x="880"
+      :scroll-x="700"
       @change="onTableChange"
     >
       <template #cell="{ columnId, record }">
@@ -182,19 +180,6 @@ const vars = computed(() => ({
           <div v-if="record.receiverName || record.trackingNo" class="sub-meta">
             {{ [record.receiverName, record.trackingNo].filter(Boolean).join(' · ') }}
           </div>
-        </template>
-        <template v-else-if="columnId === 'allocations'">
-          <div
-            v-for="alloc in record.allocations"
-            :key="alloc.orderPaymentTermId"
-            class="alloc-line"
-            :class="{ highlight: selectedTerm?.id === alloc.orderPaymentTermId, dimmed: record.status === 'cancelled' }"
-          >
-            <span class="term-no">#{{ alloc.number }}</span>
-            <span class="term-desc">{{ alloc.description }}</span>
-            <span class="num">{{ formatMoney(alloc.amount) }}</span>
-          </div>
-          <div v-if="record.status === 'cancelled'" class="sub-meta">已取消，不佔用額度</div>
         </template>
         <template v-else-if="columnId === 'netAmount'">
           <span class="num" :class="{ dimmed: record.status === 'cancelled' }">{{ formatMoney(record.netAmount) }}</span>
@@ -297,31 +282,6 @@ h4 {
 }
 .filter-tag {
   margin: 0;
-}
-.alloc-line {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  line-height: 1.65;
-}
-.alloc-line.highlight {
-  color: var(--ss-primary);
-  font-weight: 600;
-}
-.term-no {
-  padding: 0 4px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.04);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-.term-desc {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .sub-meta {
   color: var(--ss-muted);

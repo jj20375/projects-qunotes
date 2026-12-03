@@ -6,7 +6,7 @@ namespace QuotePlatform.Api.Modules.Projects;
 /// <summary>
 /// 專案搜尋條件參數契約；狀態支援以多選陣列傳入。
 /// </summary>
-/// <param name="Keyword">關鍵字（專案編號、名稱或客戶名稱）。</param>
+/// <param name="Keyword">關鍵字（專案編號、名稱、客戶名稱或簡稱，以及專案底下訂單的自訂單號；沒有訂單讀取權限時不比對自訂單號）。</param>
 /// <param name="Status">狀態篩選陣列（如 quoting, won, in_progress 等）。</param>
 /// <param name="DateField">日期比對欄位（created、start、end）。</param>
 /// <param name="From">起始日期。</param>

@@ -53,7 +53,7 @@ public static class PermissionCatalog
         ]),
         new("orders", "訂單", "company", "business", null, [("download", "下載附件")]),
         new("warranties", "保固書", "company", "business", null, [("download", "下載附件")]),
-        new("invoices", "發票", "company", "business", null, [("download", "下載附件"), ("mark_paid", "登記收款"), ("void", "作廢")]),
+        new("invoices", "發票", "company", "business", null, [("download", "下載附件"), ("void", "作廢")]),
 
         new("company.manager", "公司設定", "company", null, null, []),
         new("company.departments", "部門", "company", "company.manager", "/admin/departments", []),
@@ -115,7 +115,7 @@ public static class PermissionCatalog
             Allow("quotes", "R", "export_pdf", "view_cost"),
             Allow("orders", "CRUD", "download"),
             Allow("warranties", "R", "download"),
-            Allow("invoices", "CRUD", "download", "mark_paid", "void"),
+            Allow("invoices", "CRUD", "download", "void"),
         ]),
         new("viewer", "唯讀", "company", DataScopes.Own, false,
             new[] { "dashboard", "office", "clients", "products", "projects", "followups", "quotes", "orders", "warranties", "invoices" }.Select(code => Allow(code, "R")).ToArray()),

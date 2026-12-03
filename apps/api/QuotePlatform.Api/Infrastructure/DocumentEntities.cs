@@ -76,7 +76,7 @@ public sealed class Attachment : ICompanyOwned
 
 /// <summary>
 /// 客戶訂單：一律由定案報價產生，完整複製報價的客戶資料、明細、金額與付款條件（一份報價同時只能有一張有效訂單）。
-/// 建立後明細與付款條件鎖定，只能改訂單日期、客戶 PO 號、狀態與備註；內容要變更就取消訂單、從報價重新產生。
+/// 建立後明細與付款條件鎖定，只能改訂單日期、自訂單號、狀態與備註；內容要變更就取消訂單、從報價重新產生。
 /// </summary>
 public sealed class ProjectOrder : ICompanyOwned, ISoftDelete
 {
@@ -98,7 +98,7 @@ public sealed class ProjectOrder : ICompanyOwned, ISoftDelete
     /// <summary>訂單編號；由系統取號（O{年月}-{4 碼}）。</summary>
     public string OrderNo { get; set; } = string.Empty;
 
-    /// <summary>客戶採購單（PO）號碼，選填。</summary>
+    /// <summary>自訂單號（可填客戶 PO 或自行編列的號碼），選填；專案列表的關鍵字搜尋會比對。欄位沿用 CustomerPoNo 名稱，避免為改名動資料庫。</summary>
     public string? CustomerPoNo { get; set; }
 
     /// <summary>來源報價單號（快照，顯示用）。</summary>
@@ -361,7 +361,7 @@ public sealed class ProjectShipment : ICompanyOwned, ISoftDelete
     public List<ShipmentPaymentAllocation> Allocations { get; set; } = [];
 }
 
-/// <summary>保固書；直接掛在專案下，一個專案可多張。附銀行本票時要在保固結束後取回，取回與到期狀態會帶動專案自動過保／結案。</summary>
+/// <summary>保固書；直接掛在專案下，一個專案可多張。附保固本票時要在保固結束後取回，取回與到期狀態會帶動專案自動過保／結案。</summary>
 public sealed class ProjectWarranty : ICompanyOwned, ISoftDelete
 {
     /// <summary>保固書唯一識別碼。</summary>
@@ -394,7 +394,7 @@ public sealed class ProjectWarranty : ICompanyOwned, ISoftDelete
     /// <summary>備註說明。</summary>
     public string? Note { get; set; }
 
-    /// <summary>是否附銀行本票（保固保證本票），保固結束後要向客戶取回。</summary>
+    /// <summary>是否附保固本票，保固結束後要向客戶取回。</summary>
     public bool HasPromissoryNote { get; set; }
 
     /// <summary>本票金額（選填）。</summary>

@@ -340,7 +340,7 @@ export interface ProjectDetail {
   nextStatuses: string[];
   members: (ProjectMember & { displayName: string; addedAt: string })[];
   history: { fromStatus: string | null; toStatus: string; reason: string | null; changedAt: string; changedBy: string | null }[];
-  summary: { orderTotal: number | null; invoicedTotal: number | null; paidTotal: number | null; activeWarranties: number | null };
+  summary: { orderTotal: number | null; invoicedTotal: number | null; activeWarranties: number | null };
   /** 上方資訊卡的整理資料（時程、保固、金額、待開發票、報價進度、未成案原因） */
   overview: ProjectOverview;
 }
@@ -366,8 +366,8 @@ export interface ProjectOverview {
   } | null;
   /** 金額：預估含稅（公司預設稅率換算，顯示用）、有效訂單未稅與含稅合計（沒有 orders:read 為 null） */
   amounts: { expectedTotal: number | null; orderAmount: number | null; orderTotal: number | null };
-  /** 待開發票（含稅）：已出貨、已開票、待開發票；需同時有 orders:read 與 invoices:read */
-  billing: { shipped: number; invoiced: number; pending: number } | null;
+  /** 請款核對（含稅）：已出貨、已開票、待開發票、多開發票（開票超過出貨）；需同時有 orders:read 與 invoices:read */
+  billing: { shipped: number; invoiced: number; pending: number; overInvoiced: number } | null;
   /** 評估中專案的最新報價；沒有報價、不是評估中或沒有 quotes:read 時為 null */
   quoteProgress: { quoteNo: string; revisionNo: number; status: string; sentAt: string | null } | null;
   /** 未成案專案最近一次改為未成案的原因與時間；其他狀態為 null */

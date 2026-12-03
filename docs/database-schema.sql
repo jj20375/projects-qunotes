@@ -883,6 +883,7 @@ CREATE TABLE project_followups (
   Summary         VARCHAR(200)  NOT NULL COMMENT '主旨：約好要做的事',
   Content         TEXT          NULL COMMENT '內容',
   NextFollowUpOn  DATE          NULL COMMENT '約定日期（台灣日期）；沒有日期的紀錄只是單純記錄',
+  NextFollowUpTime TIME         NULL COMMENT '約定時間（台灣時間，時分）；選填，只在有約定日期時才有值',
   Status          VARCHAR(20)   NOT NULL DEFAULT 'done' COMMENT '處理狀態（pending 待處理 / done 已完成）；沒有約定日期時固定為 done',
   CompletedAt     DATETIME(6)   NULL COMMENT '標示完成的時間戳記（UTC）；NULL 表示待處理、單純記錄或舊資料轉入',
   CompletedBy     CHAR(36)      NULL COMMENT '標示完成的使用者識別碼',
@@ -937,7 +938,7 @@ CREATE TABLE sales_targets (
   Id         CHAR(36)      NOT NULL COMMENT '業績目標唯一識別碼',
   CompanyId  CHAR(36)      NOT NULL COMMENT '所屬公司識別碼',
   FiscalYear INT           NOT NULL COMMENT '會計年度（起始月所在西元年）',
-  Metric     VARCHAR(20)   NOT NULL DEFAULT 'accepted' COMMENT '衡量口徑（accepted 報價接受 / orders 接單 / invoiced 開票）',
+  Metric     VARCHAR(20)   NOT NULL DEFAULT 'accepted' COMMENT '衡量口徑（shipped 出貨 / accepted 報價接受 / orders 接單 / invoiced 開票）',
   ScopeType  VARCHAR(20)   NOT NULL COMMENT '目標層級（company 全公司 / department 部門 / user 個人）',
   TargetId   CHAR(36)      NOT NULL COMMENT '目標對象識別碼；全公司層級固定為 00000000-0000-0000-0000-000000000000',
   Q1         DECIMAL(18,2) NOT NULL COMMENT '第 1 季目標金額（未稅）',
@@ -950,7 +951,7 @@ CREATE TABLE sales_targets (
   UNIQUE KEY IX_sales_targets_CompanyId_FiscalYear_Metric_ScopeType_TargetId (CompanyId, FiscalYear, Metric, ScopeType, TargetId),
   KEY IX_sales_targets_CompanyId_FiscalYear_Metric (CompanyId, FiscalYear, Metric),
   CONSTRAINT FK_sales_targets_companies_CompanyId FOREIGN KEY (CompanyId) REFERENCES companies (Id) ON DELETE CASCADE,
-  CONSTRAINT CK_sales_targets_Metric CHECK (Metric IN ('accepted', 'orders', 'invoiced')),
+  CONSTRAINT CK_sales_targets_Metric CHECK (Metric IN ('shipped', 'accepted', 'orders', 'invoiced')),
   CONSTRAINT CK_sales_targets_ScopeType CHECK (ScopeType IN ('company', 'department', 'user'))
 ) ENGINE=InnoDB COMMENT='公司、部門與業務之年度／季度業績目標檔';
 

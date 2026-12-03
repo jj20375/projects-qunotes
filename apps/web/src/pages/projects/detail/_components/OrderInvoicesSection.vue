@@ -2,11 +2,10 @@
 /**
  * @component OrderInvoicesSection
  * 選中訂單的「發票紀錄」區塊（亦可切換檢視未綁定訂單的歷史舊發票，或在無訂單讀取權時降級顯示全專案發票）：
- * - 依對應訂單向後端分頁查詢發票，顯示未稅／含稅金額、收款狀態、逾期警示與 1 對多附件浮層。
- * - 完整保留「登記收款」、「編輯」、「作廢」、「刪除（未收款開錯字軌）」功能與狀態連鎖防呆。
+ * - 依對應訂單向後端分頁查詢發票，顯示未稅／含稅金額、1 對多附件浮層與編輯／作廢／刪除操作。
+ * - 發票不再維護收款狀態（入帳以有效出貨單為準，發票僅供與出貨金額核對是否漏開發票）。
  */
 import { computed, reactive, ref, watch } from 'vue';
-import dayjs, { type Dayjs } from 'dayjs';
 import { message, Modal, theme } from 'ant-design-vue';
 import { DeleteOutlined, EditOutlined, FileTextOutlined, PlusOutlined, StopOutlined } from '@ant-design/icons-vue';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/vue-query';
@@ -18,7 +17,6 @@ import type { ProjectDetail } from '@/shared/services/business-service';
 import {
   deleteInvoiceApi,
   listInvoicesApi,
-  recordPaymentApi,
   voidInvoiceApi,
   type Invoice,
   type Order,
@@ -76,17 +74,9 @@ const typeLabels: Record<Invoice['invoiceType'], string> = {
   triplicate: '三聯式',
   e_invoice: '電子發票',
 };
-const paymentLabels = {
-  unpaid: ['未收款', 'default'],
-  partial: ['部分收款', 'orange'],
-  paid: ['已收款', 'green'],
-} as const;
 
-const overBilledAmount = computed(() => {
-  if (!props.order || props.order.status === 'cancelled') return 0;
-  const invoiced = invoices.data.value?.totalAmount ?? 0;
-  return Math.max(invoiced - props.order.total, 0);
-});
+// 開票應等於已出貨：超過的部分是預開或多開（由後端逐訂單計算，與請款頁籤上方的多開金額同一口徑）。
+const overBilledAmount = computed(() => (props.order && props.order.status !== 'cancelled' ? (props.order.overInvoicedAmount ?? 0) : 0));
 
 const modalOpen = ref(false);
 const editingInvoice = ref<Invoice | null>(null);
@@ -108,28 +98,6 @@ async function refreshAll() {
     queryClient.invalidateQueries({ queryKey: ['order'] }),
   ]);
   emit('changed');
-}
-
-const payment = reactive<{ invoice: Invoice | null; amount: number; date: Dayjs }>({
-  invoice: null,
-  amount: 0,
-  date: dayjs(),
-});
-const paymentSaving = ref(false);
-
-async function savePayment() {
-  if (!payment.invoice) return;
-  paymentSaving.value = true;
-  try {
-    await recordPaymentApi(payment.invoice.id, payment.amount, payment.date.format('YYYY-MM-DD'));
-    message.success('收款已登記');
-    payment.invoice = null;
-    await refreshAll();
-  } catch (error) {
-    message.error((error as Error).message);
-  } finally {
-    paymentSaving.value = false;
-  }
 }
 
 const voiding = reactive<{ invoice: Invoice | null; reason: string }>({ invoice: null, reason: '' });
@@ -175,15 +143,14 @@ function remove(row: Invoice) {
 
 const col = dataColumns<Invoice>();
 const columns = computed(() => [
-  col.accessor('invoiceNo', { header: '發票號碼', meta: { width: 135 } }),
-  col.accessor('invoiceDate', { header: '發票日期', meta: { width: 105 } }),
-  col.accessor('invoiceType', { header: '類型', meta: { width: 72 } }),
-  ...(props.allProjectMode ? [col.accessor('orderNo', { header: '對應訂單', meta: { width: 125 } })] : []),
-  col.accessor('salesAmount', { header: '未稅金額', meta: { width: 110, align: 'right' } }),
-  col.accessor('totalAmount', { header: '含稅金額', meta: { width: 110, align: 'right' } }),
-  col.accessor('paymentStatus', { header: '收款狀態／到期日', meta: { width: 195 } }),
-  col.display({ id: 'attachments', header: '附件', meta: { width: 175 } }),
-  col.display({ id: 'ops', header: '操作', meta: { width: 150, align: 'right' } }),
+  col.accessor('invoiceNo', { header: '發票號碼', meta: { width: 180 } }),
+  col.accessor('invoiceDate', { header: '發票日期', meta: { width: 115 } }),
+  col.accessor('invoiceType', { header: '類型', meta: { width: 90 } }),
+  ...(props.allProjectMode ? [col.accessor('orderNo', { header: '對應訂單', meta: { width: 130 } })] : []),
+  col.accessor('salesAmount', { header: '未稅金額', meta: { width: 120, align: 'right' } }),
+  col.accessor('totalAmount', { header: '含稅金額', meta: { width: 120, align: 'right' } }),
+  col.display({ id: 'attachments', header: '附件', meta: { width: 185 } }),
+  col.display({ id: 'ops', header: '操作', meta: { width: 110, align: 'right' } }),
 ]);
 
 const sectionTitle = computed(() => {
@@ -213,12 +180,14 @@ const vars = computed(() => ({
       <div class="sec-title-group">
         <span class="sec-icon"><FileTextOutlined /></span>
         <h4>{{ sectionTitle }}</h4>
-        <span class="count-pill">{{ invoices.data.value?.total ?? 0 }} 張</span>
+        <!-- 金額只算有效發票，所以張數也拆開寫：有效幾張、作廢幾張。 -->
+        <span class="count-pill">{{ invoices.data.value?.activeCount ?? 0 }} 張有效</span>
+        <span v-if="(invoices.data.value?.voidedCount ?? 0) > 0" class="count-pill void">{{ invoices.data.value?.voidedCount }} 張作廢</span>
         <span class="summary-text">
-          有效開立 {{ formatMoney(invoices.data.value?.totalAmount) }} · 已收款 {{ formatMoney(invoices.data.value?.paidAmount) }}
+          有效開立 {{ formatMoney(invoices.data.value?.totalAmount) }}
         </span>
         <a-tag v-if="overBilledAmount > 0" color="red" class="tag-tight">
-          已超開 {{ formatMoney(overBilledAmount) }}
+          多開 {{ formatMoney(overBilledAmount) }}
         </a-tag>
         <a-tag v-if="order?.status === 'cancelled' && (invoices.data.value?.totalAmount ?? 0) > 0" color="orange" class="tag-tight">
           訂單已取消，尚有有效發票
@@ -243,7 +212,7 @@ const vars = computed(() => ({
           ? { page: paging.page, pageSize: paging.pageSize, total: invoices.data.value?.total ?? 0, showSizeChanger: false, showTotal: (t: number) => `共 ${t} 張` }
           : false
       "
-      :scroll-x="960"
+      :scroll-x="800"
       @change="onTableChange"
     >
       <template #cell="{ columnId, record }">
@@ -251,6 +220,7 @@ const vars = computed(() => ({
           <span class="mono" :class="{ voided: record.status === 'void' }">{{ record.invoiceNo }}</span>
           <a-tag v-if="record.status === 'void'" color="red" class="ml-4">作廢</a-tag>
           <div v-if="record.buyerName" class="sub-meta">{{ record.buyerName }}</div>
+          <div v-if="record.status === 'void'" class="sub-meta">作廢原因：{{ record.voidReason || '—' }}</div>
         </template>
         <template v-else-if="columnId === 'invoiceType'">
           {{ typeLabels[record.invoiceType] }}
@@ -260,22 +230,6 @@ const vars = computed(() => ({
         </template>
         <template v-else-if="columnId === 'totalAmount'">
           <strong class="num" :class="{ voided: record.status === 'void' }">{{ formatMoney(record.totalAmount) }}</strong>
-        </template>
-        <template v-else-if="columnId === 'paymentStatus'">
-          <template v-if="record.status === 'issued'">
-            <div class="pay-cell">
-              <a-tag :color="paymentLabels[record.paymentStatus][1]" class="tag-tight">
-                {{ paymentLabels[record.paymentStatus][0] }}
-              </a-tag>
-              <span v-if="record.paymentStatus === 'partial'" class="small num">{{ formatMoney(record.paidAmount) }}</span>
-              <a-tag v-if="record.isOverdue" color="red" class="tag-tight">逾期</a-tag>
-            </div>
-            <div v-if="record.dueDate || record.paidAt" class="sub-meta num">
-              <template v-if="record.paymentStatus === 'paid' && record.paidAt">收訖 {{ record.paidAt }}</template>
-              <template v-else-if="record.dueDate">到期 {{ record.dueDate }}</template>
-            </div>
-          </template>
-          <span v-else class="sub-meta">作廢原因：{{ record.voidReason || '—' }}</span>
         </template>
         <template v-else-if="columnId === 'attachments'">
           <AttachmentCellPopover
@@ -290,33 +244,21 @@ const vars = computed(() => ({
         </template>
         <template v-else-if="columnId === 'ops'">
           <div v-if="record.status === 'issued'" class="ops">
-            <a-button
-              v-if="invoices.data.value?.canMarkPaid"
-              type="link"
-              size="small"
-              @click="Object.assign(payment, { invoice: record, amount: record.totalAmount, date: dayjs() })"
-            >
-              收款
-            </a-button>
             <a-tooltip v-if="invoices.data.value?.canUpdate" title="編輯發票">
               <a-button type="text" size="small" aria-label="編輯發票" @click="openEdit(record)"><EditOutlined /></a-button>
             </a-tooltip>
-            <a-tooltip
-              v-if="invoices.data.value?.canVoid"
-              :title="record.paidAmount > 0 ? '已有收款紀錄，請先將收款改回 0 再作廢' : '作廢發票'"
-            >
+            <a-tooltip v-if="invoices.data.value?.canVoid" title="作廢發票">
               <a-button
                 type="text"
                 size="small"
                 danger
-                :disabled="record.paidAmount > 0"
                 aria-label="作廢發票"
                 @click="Object.assign(voiding, { invoice: record, reason: '' })"
               >
                 <StopOutlined />
               </a-button>
             </a-tooltip>
-            <a-tooltip v-if="invoices.data.value?.canDelete && record.paidAmount === 0" title="刪除發票（僅限輸入錯誤重登）">
+            <a-tooltip v-if="invoices.data.value?.canDelete" title="刪除發票（僅限輸入錯誤重登）">
               <a-button type="text" size="small" danger aria-label="刪除發票" @click="remove(record)"><DeleteOutlined /></a-button>
             </a-tooltip>
           </div>
@@ -336,25 +278,6 @@ const vars = computed(() => ({
       @saved="emit('changed')"
       @changed="refreshAll"
     />
-
-    <a-modal
-      :open="!!payment.invoice"
-      :title="`登記收款：${payment.invoice?.invoiceNo ?? ''}`"
-      :confirm-loading="paymentSaving"
-      ok-text="儲存"
-      cancel-text="取消"
-      @ok="savePayment"
-      @cancel="payment.invoice = null"
-    >
-      <a-form layout="vertical">
-        <a-form-item :label="`累計已收金額（發票含稅總額 ${formatMoney(payment.invoice?.totalAmount)}；設為 0 可沖回未收款）`">
-          <a-input-number v-model:value="payment.amount" :min="0" :max="payment.invoice?.totalAmount" style="width: 100%" />
-        </a-form-item>
-        <a-form-item label="收款入帳日">
-          <a-date-picker v-model:value="payment.date" :allow-clear="false" style="width: 100%" />
-        </a-form-item>
-      </a-form>
-    </a-modal>
 
     <a-modal
       :open="!!voiding.invoice"
@@ -418,6 +341,11 @@ h4 {
   font-size: 12px;
   font-weight: 500;
 }
+.count-pill.void {
+  background: #fff1f0;
+  color: #cf1322;
+  border-color: #ffccc7;
+}
 .summary-text {
   color: var(--is-muted);
   font-size: 12px;
@@ -436,12 +364,6 @@ h4 {
 .voided {
   text-decoration: line-through;
   color: var(--is-muted);
-}
-.pay-cell {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex-wrap: wrap;
 }
 .sub-meta {
   color: var(--is-muted);

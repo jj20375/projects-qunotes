@@ -130,11 +130,11 @@ public sealed class ProjectOverviewService(QuoteDbContext db)
     }
 
     /// <summary>
-    /// 待開發票：依各有效訂單計算含稅已出貨與待補開發票後彙總，統一以含稅口徑比較。
+    /// 待開發票與多開發票：依各有效訂單計算含稅已出貨與已開票後彙總，統一以含稅口徑比較；開票應等於出貨。
     /// </summary>
     /// <param name="projectId">專案識別碼。</param>
     /// <param name="cancellationToken">非同步取消權杖。</param>
-    /// <returns>已出貨、已開票與待開發票（不小於 0）。</returns>
+    /// <returns>已出貨、已開票、待開發票與多開發票（皆不小於 0）。</returns>
     private async Task<object> BillingAsync(Guid projectId, CancellationToken cancellationToken)
     {
         var activeOrders = await db.ProjectOrders.AsNoTracking()
@@ -174,7 +174,7 @@ public sealed class ProjectOverviewService(QuoteDbContext db)
         }).ToList();
 
         var shipped = pairs.Sum(value => value.ShippedTotal);
-        var invoiced = invoiceGroups.Sum(value => value.Total);
-        return new { shipped, invoiced, pending = OrderRules.PendingInvoiceTotal(pairs, unlinkedInvoiced) };
+        var invoiced = pairs.Sum(value => value.InvoicedTotal) + unlinkedInvoiced;
+        return new { shipped, invoiced, pending = OrderRules.PendingInvoiceTotal(pairs, unlinkedInvoiced), overInvoiced = OrderRules.OverInvoicedTotal(pairs, unlinkedInvoiced) };
     }
 }

@@ -15,7 +15,6 @@ import {
   CarOutlined,
   ClockCircleOutlined,
   ContainerOutlined,
-  EyeOutlined,
   FileDoneOutlined,
   FileTextOutlined,
 } from '@ant-design/icons-vue';
@@ -121,16 +120,20 @@ const summary = computed(() => ordersQuery.data.value?.billingSummary);
 const orderTotal = computed(() => summary.value?.orderTotal ?? 0);
 const shippedTotal = computed(() => summary.value?.shippedTotal ?? 0);
 const invoicedTotal = computed(() => summary.value?.invoicedTotal ?? 0);
-const paidTotal = computed(() => summary.value?.paidTotal ?? 0);
+const shippedNet = computed(() => summary.value?.shippedNet ?? 0);
+const invoicedNet = computed(() => summary.value?.invoicedNet ?? 0);
 const pendingInvoiceTotal = computed(() => summary.value?.pendingInvoiceTotal ?? 0);
+const overInvoicedTotal = computed(() => summary.value?.overInvoicedTotal ?? 0);
 
 const shipPercent = computed(() =>
   orderTotal.value > 0 ? Math.min(Math.round((shippedTotal.value / orderTotal.value) * 100), 100) : 0,
 );
-const invoicePercent = computed(() => {
-  if (orderTotal.value > 0) return Math.min(Math.round((invoicedTotal.value / orderTotal.value) * 100), 100);
+// 開票應等於已出貨（不是訂單總額）：已開票 ÷ 已出貨。超過 100% 代表多開，百分比照實顯示，進度條滿格改用警示色。
+const invoiceRatio = computed(() => {
+  if (shippedTotal.value > 0) return Math.round((invoicedTotal.value / shippedTotal.value) * 100);
   return invoicedTotal.value > 0 ? 100 : 0;
 });
+const invoicePercent = computed(() => Math.min(invoiceRatio.value, 100));
 
 const orderStatusLabels: Record<OrderStatus, [string, string]> = {
   received: ['已接單', 'blue'],
@@ -208,7 +211,8 @@ const vars = computed(() => ({
           <div class="kpi-body">
             <div class="kpi-label">已出貨金額</div>
             <div class="kpi-val">NT$ {{ formatMoney(shippedTotal) }}</div>
-            <div class="kpi-sub">依未取消出貨單含稅換算</div>
+            <div class="kpi-sub">未稅 NT$ {{ formatMoney(shippedNet) }}</div>
+            <div class="kpi-sub">依未取消出貨單認列入帳（含稅）</div>
           </div>
         </div>
 
@@ -217,7 +221,8 @@ const vars = computed(() => ({
           <div class="kpi-body">
             <div class="kpi-label">已開票金額</div>
             <div class="kpi-val">NT$ {{ formatMoney(invoicedTotal) }}</div>
-            <div class="kpi-sub">累計已收款 NT$ {{ formatMoney(paidTotal) }}</div>
+            <div class="kpi-sub">未稅 NT$ {{ formatMoney(invoicedNet) }}</div>
+            <div class="kpi-sub">對應已出貨金額核對開票</div>
           </div>
         </div>
 
@@ -227,12 +232,11 @@ const vars = computed(() => ({
             <div class="kpi-label">待補開發票</div>
             <div class="kpi-val">NT$ {{ formatMoney(pendingInvoiceTotal) }}</div>
             <div class="kpi-sub">
-              <template v-if="invoicedTotal > shippedTotal">
-                預先開票領先出貨 NT$ {{ formatMoney(invoicedTotal - shippedTotal) }}
-              </template>
-              <template v-else-if="pendingInvoiceTotal > 0">已出貨尚未開立發票差額</template>
-              <template v-else>已出貨金額皆已開票</template>
+              <template v-if="pendingInvoiceTotal > 0">已出貨尚未開立發票差額</template>
+              <template v-else-if="overInvoicedTotal === 0">已出貨金額皆已開票</template>
+              <template v-else>沒有待補開</template>
             </div>
+            <div v-if="overInvoicedTotal > 0" class="kpi-sub over">多開發票 NT$ {{ formatMoney(overInvoicedTotal) }}（開票超過出貨）</div>
           </div>
         </div>
       </div>
@@ -255,17 +259,15 @@ const vars = computed(() => ({
         <div v-if="canReadInvoices" class="prog-card">
           <div class="prog-head">
             <span class="prog-title"><FileDoneOutlined class="blue-text" /> 開票進度</span>
-            <strong class="prog-pct blue-text">{{ invoicePercent }}%</strong>
+            <strong class="prog-pct" :class="overInvoicedTotal > 0 ? 'over-text' : 'blue-text'">{{ invoiceRatio }}%</strong>
           </div>
           <div class="prog-track">
-            <div class="prog-bar blue-bar" :style="{ width: `${invoicePercent}%` }" />
+            <div class="prog-bar" :class="overInvoicedTotal > 0 ? 'over-bar' : 'blue-bar'" :style="{ width: `${invoicePercent}%` }" />
           </div>
           <div class="prog-foot">
-            <span>已開票 NT$ {{ formatMoney(invoicedTotal) }} / 訂單總額 NT$ {{ formatMoney(orderTotal) }}</span>
-            <a-tag v-if="orderTotal > 0 && invoicedTotal > orderTotal" color="red" class="mini-tag">
-              超開 {{ formatMoney(invoicedTotal - orderTotal) }}
-            </a-tag>
-            <a-tag v-else-if="invoicedTotal > shippedTotal" color="processing" class="mini-tag">含預先開票</a-tag>
+            <span>已開票 NT$ {{ formatMoney(invoicedTotal) }} / 已出貨 NT$ {{ formatMoney(shippedTotal) }}</span>
+            <a-tag v-if="pendingInvoiceTotal > 0" color="orange" class="mini-tag">待補開 {{ formatMoney(pendingInvoiceTotal) }}</a-tag>
+            <a-tag v-if="overInvoicedTotal > 0" color="red" class="mini-tag">多開 {{ formatMoney(overInvoicedTotal) }}</a-tag>
           </div>
         </div>
       </div>
@@ -301,15 +303,12 @@ const vars = computed(() => ({
           <template #cell="{ columnId, record }">
             <template v-if="columnId === 'orderNo'">
               <div class="order-no-cell">
-                <span class="order-no-text" :class="{ cancelled: record.status === 'cancelled' }">{{ record.orderNo }}</span>
-                <span v-if="!viewingUnlinked && selectedOrderId === record.id" class="active-badge">檢視中</span>
                 <a-tooltip title="開啟訂單完整內容與品項明細">
-                  <button type="button" class="detail-btn" aria-label="查看訂單明細" @click.stop="previewOrderId = record.id">
-                    <EyeOutlined />
-                  </button>
+                  <button type="button" class="order-no-text" :class="{ cancelled: record.status === 'cancelled' }" @click.stop="previewOrderId = record.id">{{ record.orderNo }}</button>
                 </a-tooltip>
+                <span v-if="!viewingUnlinked && selectedOrderId === record.id" class="active-badge">檢視中</span>
               </div>
-              <div v-if="record.customerPoNo" class="sub-meta">PO：{{ record.customerPoNo }}</div>
+              <div v-if="record.customerPoNo" class="sub-meta">自訂單號：{{ record.customerPoNo }}</div>
             </template>
 
             <template v-else-if="columnId === 'status'">
@@ -330,18 +329,15 @@ const vars = computed(() => ({
               <span class="num" :class="{ 'green-text strong': record.shippedTotal > 0 }">
                 NT$ {{ formatMoney(record.shippedTotal) }}
               </span>
+              <div class="sub-meta">未稅 {{ formatMoney(record.shippedNet) }}</div>
             </template>
 
             <template v-else-if="columnId === 'invoicedAmount'">
               <span class="num" :class="{ 'blue-text strong': (record.invoicedAmount ?? 0) > 0 }">
                 NT$ {{ formatMoney(record.invoicedAmount ?? 0) }}
               </span>
-              <div v-if="record.status !== 'cancelled' && (record.invoicedAmount ?? 0) > record.total" class="err-sub">
-                已超開 {{ formatMoney((record.invoicedAmount ?? 0) - record.total) }}
-              </div>
-              <div v-else-if="record.status !== 'cancelled' && (record.invoicedAmount ?? 0) > record.shippedTotal" class="sub-meta">
-                預開領先出貨
-              </div>
+              <div class="sub-meta">未稅 {{ formatMoney(record.invoicedNet ?? 0) }}</div>
+              <div v-if="(record.overInvoicedAmount ?? 0) > 0" class="err-sub">多開 {{ formatMoney(record.overInvoicedAmount ?? 0) }}</div>
             </template>
 
             <template v-else-if="columnId === 'pendingInvoiceAmount'">
@@ -382,7 +378,7 @@ const vars = computed(() => ({
             <strong>{{ selectedOrder.orderNo }}</strong>
             <a-tag :color="orderStatusLabels[selectedOrder.status][1]">{{ orderStatusLabels[selectedOrder.status][0] }}</a-tag>
             <span class="ws-meta">訂單日期 {{ selectedOrder.orderDate }}</span>
-            <span v-if="selectedOrder.customerPoNo" class="ws-meta">· 客戶 PO：{{ selectedOrder.customerPoNo }}</span>
+            <span v-if="selectedOrder.customerPoNo" class="ws-meta">· 自訂單號：{{ selectedOrder.customerPoNo }}</span>
             <span class="ws-meta">· 含稅總額 NT$ {{ formatMoney(selectedOrder.total) }}</span>
           </div>
           <a-button size="small" @click="previewOrderId = selectedOrder.id">查看完整訂單內容</a-button>
@@ -392,8 +388,16 @@ const vars = computed(() => ({
           v-if="selectedOrder.status === 'cancelled' && (selectedOrder.activeInvoiceCount ?? 0) > 0"
           type="warning"
           show-icon
-          message="此訂單已取消，但底下尚有未作廢的有效發票，請於下方發票紀錄確認是否作廢或登記沖帳。"
+          message="此訂單已取消，但底下尚有未作廢的有效發票，請於下方發票紀錄確認是否作廢。"
           class="ws-alert"
+        />
+        <a-alert
+          v-else-if="(selectedOrder.overInvoicedAmount ?? 0) > 0"
+          type="error"
+          show-icon
+          class="ws-alert"
+          :message="`此訂單已開票比已出貨多 NT$ ${formatMoney(selectedOrder.overInvoicedAmount ?? 0)}`"
+          description="開票應等於出貨金額。若是預開發票，後續出貨會自動沖抵；若是重複或金額開錯，請在下方發票紀錄作廢後重開。"
         />
 
         <!-- 上層：左 1/3 訂單付款條件 ➔ 右 2/3 付款條件對應出貨單 -->
@@ -580,6 +584,10 @@ const vars = computed(() => ({
   color: #737373;
   font-variant-numeric: tabular-nums;
 }
+.kpi-sub.over {
+  color: #cf1322;
+  font-weight: 500;
+}
 
 .progress-grid {
   display: grid;
@@ -628,6 +636,13 @@ const vars = computed(() => ({
 }
 .blue-bar {
   background: #1d63dc;
+}
+/* 開票超過出貨（多開）時進度條與百分比改用錯誤色，提醒要追蹤。 */
+.over-bar {
+  background: #cf1322;
+}
+.over-text {
+  color: #cf1322;
 }
 .prog-foot {
   display: flex;
@@ -678,10 +693,19 @@ const vars = computed(() => ({
   align-items: center;
   gap: 6px;
 }
+/* 訂單編號是按鈕：點擊開啟訂單 Drawer，點列其他位置才是切換下方明細（click.stop 避免兩者同時觸發）。 */
 .order-no-text {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font: inherit;
   font-weight: 600;
   color: var(--bt-primary);
   font-variant-numeric: tabular-nums;
+}
+.order-no-text:hover {
+  text-decoration: underline;
 }
 .order-no-text.cancelled {
   color: var(--bt-muted);
@@ -695,23 +719,6 @@ const vars = computed(() => ({
   font-size: 11px;
   font-weight: 500;
   line-height: 18px;
-}
-.detail-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 1px solid var(--bt-border);
-  border-radius: 4px;
-  background: var(--bt-bg);
-  color: var(--bt-muted);
-  cursor: pointer;
-}
-.detail-btn:hover {
-  border-color: var(--bt-primary);
-  color: var(--bt-primary);
 }
 .unlinked-bar {
   margin-top: 10px;

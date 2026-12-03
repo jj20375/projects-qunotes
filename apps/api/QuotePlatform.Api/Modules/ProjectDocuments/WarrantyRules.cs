@@ -42,7 +42,7 @@ public static class WarrantyRules
     /// </summary>
     /// <param name="startDate">保固開始日。</param>
     /// <param name="endDate">保固到期日。</param>
-    /// <param name="hasNote">是否附銀行本票。</param>
+    /// <param name="hasNote">是否附保固本票。</param>
     /// <param name="returnedOn">本票取回日期。</param>
     /// <param name="today">今天（台灣日期）。</param>
     /// <returns><see cref="WarrantyStates"/> 其中之一。</returns>

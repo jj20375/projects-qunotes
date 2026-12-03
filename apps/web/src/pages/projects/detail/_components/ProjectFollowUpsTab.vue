@@ -2,6 +2,7 @@
 /**
  * @component ProjectFollowUpsTab
  * 專案的跟進紀錄：上方列出這個專案全部的待處理事項（可一鍵標為完成），下方時間軸。
+ * 時間軸每筆左側顯示約定日期與時間（不是記錄時間），右側只顯示對象，不顯示撰寫人。
  * 有約定日期的紀錄是待辦（待處理／已完成），沒有日期的只是單純記錄。
  * 搜尋、類型與狀態篩選、分頁都由後端處理；「載入更多」向 API 取下一頁。
  * 寫入後以後端回傳的專案跟進狀態更新專案明細快取，頂部資訊與卡片一起更新。
@@ -32,6 +33,7 @@ import {
   FOLLOW_UP_TYPES,
   followUpDue,
   followUpTypeLabel,
+  followUpWhen,
   listProjectFollowUpsApi,
   reopenFollowUpApi,
   type FollowUp,
@@ -141,13 +143,8 @@ function planText(row: FollowUp) {
   const by = row.completedBy ? (row.completedBy.displayName ?? '—') : '';
   const at = row.completedAt ? dayjs(row.completedAt).format('YYYY-MM-DD HH:mm') : '';
   if (!by && !at) return '已完成';
-  // 刻意不寫「於…完成」：約定橫條只有一行寬，文字太長會斷行，分隔線就掛在行尾。
+  // 刻意不寫「於…完成」：狀態標籤跟在主旨後面，文字太長會被擠到下一行。
   return `已完成｜${[by, at].filter(Boolean).join(' ')}`;
-}
-
-// 對象與撰寫人合成一段，只在兩者都有時放「·」。
-function whoText(row: FollowUp) {
-  return [row.contactName, row.createdBy.displayName ?? '—'].filter(Boolean).join(' · ');
 }
 
 // 配色取自 AdminShell 設定的主題 token，主色改了這裡會跟著變；底色用 color-mix 混容器底色，避免深色主色推算出灰灰的淺色。
@@ -179,7 +176,7 @@ function search() {
         </div>
         <ul class="pending">
           <li v-for="row in pending" :key="row.id">
-            <span class="when">{{ row.nextFollowUpOn }}</span>
+            <span class="when">{{ followUpWhen(row.nextFollowUpOn, row.nextFollowUpTime) }}</span>
             <a-tag v-if="dueOf(row).state === 'overdue'" color="red">逾期 {{ -dueOf(row).days }} 天</a-tag>
             <a-tag v-else-if="dueOf(row).state === 'today'" color="orange">今天</a-tag>
             <span class="what">{{ row.summary }}</span>
@@ -211,21 +208,24 @@ function search() {
       <li v-for="row in items" :key="row.id" :class="['entry', stateOf(row)]">
         <span class="rail"><span class="node"><component :is="typeIcons[row.type] ?? FileTextOutlined" /></span></span>
         <div class="when">
-          <div class="time">{{ dayjs(row.createdAt).format('YYYY-MM-DD HH:mm') }}</div>
+          <div v-if="row.nextFollowUpOn" class="time">{{ followUpWhen(row.nextFollowUpOn, row.nextFollowUpTime) }}</div>
+          <div v-else class="time none">未約定</div>
           <span class="type-tag">{{ followUpTypeLabel(row.type) }}</span>
         </div>
         <div class="main">
-          <div class="summary">{{ row.summary }}</div>
-          <div v-if="row.content" class="content">{{ row.content }}</div>
-          <div v-if="row.nextFollowUpOn" class="plan">
-            <CalendarOutlined class="plan-icon" />
-            <span>約定：{{ row.nextFollowUpOn }}</span>
-            <span class="plan-sep" />
-            <span class="plan-state">{{ planText(row) }}</span>
+          <div class="summary">
+            <span class="summary-text">{{ row.summary }}</span>
+            <span v-if="row.nextFollowUpOn" class="plan"><CalendarOutlined />{{ planText(row) }}</span>
           </div>
+          <div v-if="row.content" class="content">{{ row.content }}</div>
           <div v-if="row.updatedBy" class="edited">由 {{ row.updatedBy.displayName ?? '—' }} 修改於 {{ dayjs(row.updatedAt).format('YYYY-MM-DD HH:mm') }}</div>
         </div>
-        <div class="who"><UserOutlined /><span>{{ whoText(row) }}</span></div>
+        <div class="who">
+          <template v-if="row.contactName">
+            <span class="who-label">聯絡對象</span>
+            <span class="who-name"><UserOutlined /><span>{{ row.contactName }}</span></span>
+          </template>
+        </div>
         <div class="ops">
           <a-button v-if="first?.canUpdate && row.nextFollowUpOn && row.status === 'pending'" type="link" size="small" class="done-btn" :loading="busyId === row.id" @click="toggleDone(row)">
             <template #icon><CheckOutlined /></template>完成
@@ -297,7 +297,7 @@ function search() {
   gap: 12px;
   flex-wrap: wrap;
 }
-/* 時間軸：左側節點與連續的線，右邊分四欄（日期與類型、主旨與內容、對象與撰寫人、操作）。 */
+/* 時間軸：左側節點與連續的線，右邊分四欄（約定日期與類型、主旨與內容、對象、操作）。 */
 .feed {
   list-style: none;
   margin: 0;
@@ -388,6 +388,10 @@ function search() {
   white-space: nowrap;
   color: var(--f-text);
 }
+.time.none {
+  font-weight: 400;
+  color: var(--f-faint);
+}
 .type-tag {
   display: inline-block;
   padding: 1px 12px;
@@ -401,10 +405,17 @@ function search() {
   grid-area: main;
   min-width: 0;
 }
+/* 狀態標籤緊跟在主旨後面，只佔文字寬度；主旨太長時標籤換到下一行。 */
 .summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-bottom: 2px;
+}
+.summary-text {
   font-size: 15px;
   font-weight: 600;
-  margin-bottom: 2px;
   color: var(--f-text);
 }
 .content {
@@ -412,27 +423,17 @@ function search() {
   color: var(--f-muted);
 }
 .plan {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-top: 8px;
-  padding: 6px 12px;
-  border-radius: 6px;
-  color: var(--f-text);
-  background: color-mix(in srgb, var(--accent) 9%, var(--f-bg));
-}
-.plan-icon {
-  color: var(--accent);
-}
-.plan-sep {
-  width: 1px;
-  height: 14px;
-  background: color-mix(in srgb, var(--accent) 40%, var(--f-bg));
-}
-.plan-state {
+  gap: 4px;
+  padding: 0 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 22px;
   font-weight: 500;
+  white-space: nowrap;
   color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--f-bg));
 }
 .edited {
   margin-top: 6px;
@@ -442,10 +443,21 @@ function search() {
 .who {
   grid-area: who;
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  color: var(--f-muted);
+}
+.who-label {
+  font-size: 12px;
+  color: var(--f-faint);
+}
+.who-name {
+  display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  color: var(--f-muted);
 }
 .who :deep(.anticon) {
   color: var(--f-primary);
@@ -491,6 +503,12 @@ function search() {
   .ops {
     justify-content: flex-start;
     margin-left: -8px;
+  }
+  /* 窄版上下堆疊，標題與姓名排成同一行，不多佔一行高度。 */
+  .who {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
   }
 }
 .muted {

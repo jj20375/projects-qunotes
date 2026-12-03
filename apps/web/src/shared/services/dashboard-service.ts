@@ -7,31 +7,17 @@
 import { apiRequest } from '@/shared/api/http-client';
 import { putToFileServer, type UploadSession } from '@/shared/services/document-service';
 
-/** 營運指標衡量口徑：accepted（報價成交）、orders（訂單）、invoiced（已開發票） */
-export type DashboardMetric = 'accepted' | 'orders' | 'invoiced';
+/** 營運指標衡量口徑：shipped（出貨，業績認列的預設口徑）、accepted（報價成交）、orders（訂單）、invoiced（已開發票） */
+export type DashboardMetric = 'shipped' | 'accepted' | 'orders' | 'invoiced';
+
+/** 業績口徑的選項與顯示名稱；第一個是預設口徑（業績以出貨認列）。首頁與業績目標設定共用。 */
+export const DASHBOARD_METRICS: { value: DashboardMetric; label: string }[] = [
+  { value: 'shipped', label: '出貨' },
+  { value: 'accepted', label: '報價接受' },
+  { value: 'orders', label: '接單' },
+  { value: 'invoiced', label: '開票' },
+];
 type Money = number | null;
-
-/** 應收帳款帳齡區間代碼（5 區間加總逾期篩選）。 */
-export type AgingBucketKey = 'current' | 'd1_30' | 'd31_60' | 'd61_90' | 'd90_plus';
-/** 應收帳款帳齡篩選條件。 */
-export type AgingFilterKey = AgingBucketKey | 'overdue';
-
-/** 單一帳齡區間統計。 */
-export interface DashboardAgingBucket {
-  key: AgingBucketKey;
-  label: string;
-  count: number;
-  amount: Money;
-}
-
-/** 逾期應收高風險客戶摘要。 */
-export interface DashboardOverdueClient {
-  clientId: string;
-  clientName: string;
-  overdueCount: number;
-  overdueAmount: Money;
-  maxOverdueDays: number;
-}
 
 /** 業績目標達成進度摘要。 */
 export interface DashboardTargetSummary {
@@ -82,15 +68,8 @@ export interface DashboardSummary {
   ranking: { ownerUserId: string; name: string; amount: Money; count: number }[] | null;
   /** 即將到期保固提醒 */
   expiringWarranties: { count: number } | null;
-  /** 應收未收、帳齡分布與逾期高風險客戶 */
-  receivables: {
-    count: number;
-    overdueCount: number;
-    outstanding: Money;
-    overdue: Money;
-    aging: DashboardAgingBucket[];
-    topOverdueClients: DashboardOverdueClient[];
-  } | null;
+  /** 帳務提醒（含稅）：已出貨未開票的待補開、開票超過出貨的多開，各自的金額與專案數；沒有金額、訂單或發票讀取權限時為 null */
+  billingAlerts: { pendingTotal: number; pendingProjects: number; overTotal: number; overProjects: number } | null;
 }
 
 /**
@@ -101,21 +80,6 @@ export interface DashboardSummary {
  */
 export function getDashboardApi(query: { year?: number; metric: DashboardMetric; departmentId?: string; ownerUserId?: string }): Promise<DashboardSummary> {
   return apiRequest<DashboardSummary>('/api/dashboard/summary', { query });
-}
-
-/** 應收帳款清單的一列 */
-export interface DashboardReceivable {
-  id: string;
-  invoiceNo: string;
-  dueDate: string | null;
-  outstanding: Money;
-  isOverdue: boolean;
-  overdueDays: number;
-  agingBucket: AgingBucketKey;
-  projectId: string;
-  projectNo: string;
-  projectName: string;
-  clientName: string;
 }
 
 /** 待核准報價清單的一列 */
@@ -170,16 +134,6 @@ interface DashboardPage<T> {
 /** 待核准報價分頁回應（含操作者是否具成本檢視權）。 */
 export interface DashboardPendingApprovalsPage extends DashboardPage<DashboardPendingApproval> {
   canViewCost: boolean;
-}
-
-/**
- * 取得應收帳款（已開立且未收齊的發票）分頁清單
- *
- * @param query 部門、負責業務篩選、帳齡區間與分頁
- * @returns 傳回 { total, page, pageSize, items }
- */
-export function listDashboardReceivablesApi(query: DashboardListQuery & { agingBucket?: AgingFilterKey }): Promise<DashboardPage<DashboardReceivable>> {
-  return apiRequest<DashboardPage<DashboardReceivable>>('/api/dashboard/receivables', { query });
 }
 
 /**
@@ -467,4 +421,34 @@ export function previewNumberPattern(pattern: string, date = new Date(), sequenc
     if (token === 'dd') return pad(date.getDate(), 2);
     return pad(sequence, digits ? Number(digits) : 1);
   });
+}
+
+/** 帳務提醒清單的一列（金額皆為含稅）。 */
+export interface DashboardBillingAlert {
+  /** 專案識別碼 */
+  projectId: string;
+  /** 專案編號 */
+  projectNo: string;
+  /** 專案名稱 */
+  projectName: string;
+  /** 客戶簡稱（沒有時為全名） */
+  clientName: string;
+  /** 專案負責人 */
+  ownerName: string | null;
+  /** 已出貨（未取消訂單與出貨單） */
+  shipped: number;
+  /** 已開票（有效發票） */
+  invoiced: number;
+  /** 待補開或多開的金額，依查詢的清單種類 */
+  amount: number;
+}
+
+/**
+ * 取得帳務提醒的專案清單：已出貨尚未開票（pending）或開票超過出貨（over），依金額由大到小。
+ *
+ * @param query 清單種類、部門與負責業務篩選、關鍵字與分頁
+ * @returns 傳回 { total, page, pageSize, items }
+ */
+export function listDashboardBillingAlertsApi(query: DashboardListQuery & { kind: 'pending' | 'over' }): Promise<DashboardPage<DashboardBillingAlert>> {
+  return apiRequest<DashboardPage<DashboardBillingAlert>>('/api/dashboard/billing-alerts', { query });
 }

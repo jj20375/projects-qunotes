@@ -78,7 +78,7 @@ await step('準備：新公司、部門、兩位業務、一位唯讀成員', as
 
 let p1;
 let p2;
-await step('準備：定案報價、訂單（含去年同月與已取消）、發票（逾期未收與已收）、未得標、保固', async () => {
+await step('準備：定案報價、訂單（含去年同月與已取消）、發票（含已取消訂單的發票）、出貨、未得標、保固', async () => {
   // 客戶歸在業務部：兩位業務才選得到（客戶依所屬部門隔離）。
   const client = (await ok(call('POST', '/api/clients', { token: admin, body: { name: '戰情客戶', departmentId: salesDept } }))).id;
   p1 = (await ok(call('POST', '/api/projects', { token: salesA, body: { name: 'P1', clientId: client } }))).id;
@@ -97,21 +97,29 @@ await step('準備：定案報價、訂單（含去年同月與已取消）、�
     return quote.id;
   };
   const order = async (quoteId, date) => (await ok(call('POST', `/api/quotes/${quoteId}/order`, { token: admin, body: { orderDate: date } }))).id;
+  const invoice = (project, orderId, no, amount) =>
+    ok(call('POST', `/api/projects/${project}/invoices`, { token: admin, body: { orderId, invoiceNo: no, invoiceDate: today, salesAmount: amount, taxAmount: amount * 0.05 } }));
+  const n = String(Date.now()).slice(-8);
   const p1Order = await order(await accept(p1, salesA, 100000), today);
   await order(await accept(p1, salesA, 50000), taipei(0, -1));
-  // P2：先產生一張再取消（不列入接單口徑），再從同一份報價重新產生有效訂單。
+  // P2：先產生一張、開一張發票後再取消（訂單與發票都不列入接單、開票口徑），再從同一份報價重新產生有效訂單。
   const p2Quote = await accept(p2, salesB, 30000);
   const cancelled = await order(p2Quote, today);
+  await invoice(p2, cancelled, `DC-${n}`, 5000);
   await ok(call('PUT', `/api/orders/${cancelled}`, { token: admin, body: { orderDate: today, status: 'cancelled' } }));
   const p2Order = await order(p2Quote, today);
   await order(await accept(p3, admin, 7000), today);
 
-  const invoice = (project, orderId, no, amount, dueDate) =>
-    ok(call('POST', `/api/projects/${project}/invoices`, { token: admin, body: { orderId, invoiceNo: no, invoiceDate: today, salesAmount: amount, taxAmount: amount * 0.05, dueDate } }));
-  const n = String(Date.now()).slice(-8);
-  await invoice(p1, p1Order, `DA-${n}`, 80000, taipei(-1));
-  const paid = await invoice(p2, p2Order, `DB-${n}`, 20000, taipei(30));
-  await ok(call('POST', `/api/invoices/${paid.id}/payment`, { token: admin, body: { paidAmount: 21000 } }));
+  await invoice(p1, p1Order, `DA-${n}`, 80000);
+  await invoice(p2, p2Order, `DB-${n}`, 20000);
+
+  // 出貨（業績預設口徑）：P1 全額出貨 100,000（開票 80,000 → 待補開含稅 21,000），P2 出貨 10,000（開票 20,000 → 多開含稅 10,500）。
+  const ship = async (project, orderId, amount, no) => {
+    const term = (await ok(call('GET', `/api/orders/${orderId}`, { token: admin }))).paymentSchedule[0].id;
+    await ok(call('POST', `/api/projects/${project}/shipments`, { token: admin, body: { orderId, shipmentNo: no, shipDate: today, allocations: [{ orderPaymentTermId: term, amount }] } }));
+  };
+  await ship(p1, p1Order, 100000, `SA-${n}`);
+  await ship(p2, p2Order, 10000, `SB-${n}`);
 
   await ok(call('POST', `/api/projects/${p4}/status`, { token: salesB, body: { status: 'lost', reason: '價格' } }));
   await ok(call('POST', `/api/projects/${p1}/warranties`, { token: admin, body: { subject: '主機', startDate: today, endDate: taipei(30) } }));
@@ -130,9 +138,12 @@ await step('公司管理員：接單口徑的本月、去年同月、年度累�
   assert.equal(data.monthLabels.length, 12);
 });
 
-await step('三種業績口徑的年度合計（未稅）', async () => {
+await step('四種業績口徑的年度合計（未稅）；預設口徑是出貨；開票不含已取消訂單的發票', async () => {
   const data = await summary(admin);
-  assert.deepEqual(data.totals, { accepted: 187000, orders: 137000, invoiced: 100000 });
+  assert.deepEqual(data.totals, { shipped: 110000, accepted: 187000, orders: 137000, invoiced: 100000 });
+  const byDefault = await ok(call('GET', '/api/dashboard/summary', { token: admin }));
+  assert.equal(byDefault.metric, 'shipped', '沒有指定口徑時以出貨計算業績');
+  assert.equal(byDefault.trend.thisYear[byDefault.currentMonthIndex], 110000);
   const accepted = await ok(call('GET', '/api/dashboard/summary?metric=accepted', { token: admin }));
   assert.equal(accepted.trend.thisYear[accepted.currentMonthIndex], 187000);
   assert.equal((await call('GET', '/api/dashboard/summary?metric=profit', { token: admin })).status, 400);
@@ -150,24 +161,12 @@ await step('案件數與成交率：成交 3、未成案 1 → 75%；有保固�
   assert.equal(projects.active, 2, '進行中案件＝評估中＋執行中');
 });
 
-await step('業務排行、到期保固、應收帳款（逾期）', async () => {
+await step('業務排行與到期保固（分頁與關鍵字）', async () => {
   const data = await summary(admin);
   assert.deepEqual(data.ranking.map((row) => [row.name, row.amount]), [['業務A', 100000], ['業務B', 30000], ['戰情管理員', 7000]]);
   assert.equal(data.expiringWarranties.count, 1);
-  assert.equal(data.receivables.count, 1);
-  assert.equal(data.receivables.overdueCount, 1);
-  assert.equal(data.receivables.outstanding, 84000);
 
   // 清單走分頁 API：total、頁碼、關鍵字都由後端處理。
-  const receivables = await ok(call('GET', '/api/dashboard/receivables?page=1&pageSize=10', { token: admin }));
-  assert.equal(receivables.total, 1);
-  assert.equal(receivables.items[0].isOverdue, true);
-  assert.equal(receivables.items[0].outstanding, 84000);
-  const receivablesPage2 = await ok(call('GET', '/api/dashboard/receivables?page=2&pageSize=1', { token: admin }));
-  assert.equal(receivablesPage2.total, 1, '超過最後一頁時 total 仍是全部筆數');
-  assert.equal(receivablesPage2.items.length, 0);
-  assert.equal((await ok(call('GET', `/api/dashboard/receivables?keyword=${encodeURIComponent(receivables.items[0].invoiceNo)}`, { token: admin }))).total, 1);
-  assert.equal((await ok(call('GET', '/api/dashboard/receivables?keyword=不存在的關鍵字', { token: admin }))).total, 0);
   const warranties = await ok(call('GET', '/api/dashboard/expiring-warranties?page=1&pageSize=10', { token: admin }));
   assert.equal(warranties.total, 1);
   assert.equal(warranties.items[0].subject, '主機');
@@ -177,6 +176,20 @@ await step('業務排行、到期保固、應收帳款（逾期）', async () =>
   assert.equal((await ok(call('GET', '/api/dashboard/expiring-warranties?page=2&pageSize=1', { token: admin }))).items.length, 0);
 });
 
+await step('帳務提醒：逐專案計算待補開與多開（含稅），清單依金額分頁、支援關鍵字；沒有金額權限看不到', async () => {
+  const data = await summary(admin);
+  assert.deepEqual(data.billingAlerts, { pendingTotal: 21000, pendingProjects: 1, overTotal: 10500, overProjects: 1 });
+  const pending = await ok(call('GET', '/api/dashboard/billing-alerts?kind=pending&page=1&pageSize=10', { token: admin }));
+  assert.deepEqual(pending.items.map((row) => [row.projectName, row.shipped, row.invoiced, row.amount]), [['P1', 105000, 84000, 21000]]);
+  const over = await ok(call('GET', '/api/dashboard/billing-alerts?kind=over', { token: admin }));
+  assert.deepEqual(over.items.map((row) => [row.projectName, row.amount]), [['P2', 10500]], '已取消訂單的發票不算多開');
+  assert.equal((await ok(call('GET', '/api/dashboard/billing-alerts?kind=pending&keyword=不存在', { token: admin }))).total, 0);
+  assert.equal((await call('GET', '/api/dashboard/billing-alerts?kind=wrong', { token: admin })).status, 400);
+  assert.deepEqual((await summary(salesA)).billingAlerts, { pendingTotal: 21000, pendingProjects: 1, overTotal: 0, overProjects: 0 }, '只算看得到的專案');
+  assert.equal((await summary(viewer)).billingAlerts, null);
+  assert.equal((await call('GET', '/api/dashboard/billing-alerts', { token: viewer })).status, 403);
+});
+
 await step('部門篩選：業務部不含財務部的專案', async () => {
   const data = await summary(admin, `&departmentId=${salesDept}`);
   assert.equal(data.totals.orders, 130000);
@@ -184,9 +197,8 @@ await step('部門篩選：業務部不含財務部的專案', async () => {
 
 await step('資料範圍：業務 A 只看到自己的業績，沒有全員排行', async () => {
   const data = await summary(salesA);
-  assert.deepEqual(data.totals, { accepted: 150000, orders: 100000, invoiced: 80000 });
+  assert.deepEqual(data.totals, { shipped: 100000, accepted: 150000, orders: 100000, invoiced: 80000 });
   assert.equal(data.ranking, null);
-  assert.equal(data.receivables.outstanding, 84000);
   const b = await summary(salesB);
   assert.equal(b.totals.orders, 30000);
   assert.equal(b.projects.lost, 1);
@@ -198,7 +210,7 @@ await step('沒有 view_amount：只有件數、金額全為 null', async () => 
   assert.equal(data.canViewAmount, false);
   assert.equal(data.kpi.yearToDate, null);
   assert.ok(data.trend.thisYear.every((value) => value === null));
-  assert.deepEqual(data.totals, { accepted: null, orders: null, invoiced: null });
+  assert.deepEqual(data.totals, { shipped: null, accepted: null, orders: null, invoiced: null });
   assert.equal(typeof data.projects.createdThisYear, 'number');
 });
 

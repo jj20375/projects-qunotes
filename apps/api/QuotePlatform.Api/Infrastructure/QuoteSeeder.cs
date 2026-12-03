@@ -10,7 +10,7 @@ namespace QuotePlatform.Api.Infrastructure;
 /// <remarks>
 /// 與美達特不同，admin 密碼只在帳號不存在時設定，之後重跑 Seeder 不會把密碼改回預設值。
 /// </remarks>
-public sealed class QuoteSeeder(QuoteDbContext db, CompanyProvisioner provisioner, CompanyContext companyContext, AuditService audit, ShowcaseSeeder showcase, IOptions<QuoteOptions> options, ILogger<QuoteSeeder> logger)
+public sealed class QuoteSeeder(QuoteDbContext db, CompanyProvisioner provisioner, CompanyContext companyContext, AuditService audit, ShowcaseSeeder showcase, ShowcaseComplexProject complexProject, IOptions<QuoteOptions> options, ILogger<QuoteSeeder> logger)
 {
     public async Task SeedAsync(CancellationToken cancellationToken)
     {
@@ -21,6 +21,8 @@ public sealed class QuoteSeeder(QuoteDbContext db, CompanyProvisioner provisione
         if (!options.Value.SeedDemoData) return;
         await SeedDemoCompanyAsync(cancellationToken);
         await showcase.SeedAsync(cancellationToken);
+        // 展示公司已存在時 SeedAsync 不會動它，複雜專案另外補，開發機不必整個重置。
+        await complexProject.EnsureAsync(cancellationToken);
     }
 
     private async Task SeedPermissionsAsync(CancellationToken cancellationToken)
@@ -47,6 +49,26 @@ public sealed class QuoteSeeder(QuoteDbContext db, CompanyProvisioner provisione
         foreach (var definition in PermissionCatalog.Definitions)
         {
             existing[definition.Code].ParentId = definition.Parent is null ? null : existing[definition.Parent].Id;
+        }
+        await db.SaveChangesAsync(cancellationToken);
+
+        // 移除已下架的子功能代碼（例如舊版 invoices:mark_paid），避免既有角色或個人特例在儲存時無法通過目錄驗證。
+        var validSubFeatures = PermissionCatalog.Definitions.ToDictionary(
+            value => existing[value.Code].Id,
+            value => value.SubFeatures.Select(sub => sub.Key).ToHashSet(StringComparer.Ordinal));
+        foreach (var rp in await db.RolePermissions.ToListAsync(cancellationToken))
+        {
+            if (!validSubFeatures.TryGetValue(rp.PermissionId, out var allowed)) continue;
+            var current = PermissionGrantService.ReadOptions(rp.OptionsJson);
+            var pruned = current.Where(allowed.Contains).ToArray();
+            if (pruned.Length != current.Count) rp.OptionsJson = JsonSerializer.Serialize(pruned);
+        }
+        foreach (var up in await db.UserPermissions.IgnoreQueryFilters().ToListAsync(cancellationToken))
+        {
+            if (!validSubFeatures.TryGetValue(up.PermissionId, out var allowed)) continue;
+            var current = PermissionGrantService.ReadOptions(up.OptionsJson);
+            var pruned = current.Where(allowed.Contains).ToArray();
+            if (pruned.Length != current.Count) up.OptionsJson = JsonSerializer.Serialize(pruned);
         }
         await db.SaveChangesAsync(cancellationToken);
     }

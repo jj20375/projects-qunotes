@@ -9,6 +9,7 @@ import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import DataTable from '@/app/components/DataTable.vue';
 import { dataColumns } from '@/shared/table/data-table';
 import {
+  DASHBOARD_METRICS,
   getSalesTargetsApi,
   saveSalesTargetsApi,
   type DashboardMetric,
@@ -21,15 +22,11 @@ const props = defineProps<{ editable: boolean }>();
 const queryClient = useQueryClient();
 const currentYear = new Date().getFullYear();
 const year = ref<number>(currentYear);
-const metric = ref<DashboardMetric>('accepted');
+const metric = ref<DashboardMetric>(DASHBOARD_METRICS[0].value);
 const saving = ref(false);
 
 const yearOptions = [-1, 0, 1, 2].map((offset) => ({ value: currentYear + offset, label: `${currentYear + offset} 年度` }));
-const metricOptions = [
-  { value: 'accepted', label: '報價接受' },
-  { value: 'orders', label: '接單' },
-  { value: 'invoiced', label: '開票' },
-];
+const metricOptions = DASHBOARD_METRICS;
 
 const query = useQuery({
   queryKey: ['sales-targets', year, metric],

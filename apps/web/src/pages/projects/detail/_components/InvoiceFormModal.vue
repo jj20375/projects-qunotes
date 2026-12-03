@@ -2,9 +2,8 @@
 /**
  * @component InvoiceFormModal
  * 新增／編輯發票彈窗：
- * - 新增時自動帶入當前選中訂單（含訂單稅率與客戶抬頭／統編提示），並提供「帶入待補開發票金額」與「帶入訂單未開餘額」快捷鈕。
+ * - 新增時自動帶入當前選中訂單（含訂單稅率與客戶抬頭／統編提示），並提供「帶入待補開金額」與「帶入訂單未開餘額」快捷鈕。
  * - 即時查重發票號碼（lookupInvoiceNoApi），重複時可開啟 InvoicePreviewDrawer 對照。
- * - 若編輯已有收款紀錄的發票，防呆限制修改後的含稅總額不可低於已收款金額。
  * - 底部整合 AttachmentDropzone 支援多檔拖曳與佇列上傳。
  */
 import { computed, reactive, ref, watch } from 'vue';
@@ -55,25 +54,21 @@ const form = reactive<{
   orderNo?: string | null;
   invoiceNo: string;
   date: Dayjs;
-  due: Dayjs | null;
   invoiceType: Invoice['invoiceType'];
   buyerName: string;
   buyerTaxId: string;
   salesAmount: number | undefined;
   taxAmount: number | undefined;
   note: string;
-  paidAmount: number;
 }>({
   invoiceNo: '',
   date: dayjs(),
-  due: dayjs().add(30, 'day'),
   invoiceType: 'triplicate',
   buyerName: '',
   buyerTaxId: '',
   salesAmount: undefined,
   taxAmount: 0,
   note: '',
-  paidAmount: 0,
 });
 
 const tax = useAutoTax(() => form.salesAmount, (value) => (form.taxAmount = value));
@@ -134,14 +129,12 @@ watch(
       form.orderNo = row.orderNo;
       form.invoiceNo = row.invoiceNo;
       form.date = dayjs(row.invoiceDate);
-      form.due = row.dueDate ? dayjs(row.dueDate) : null;
       form.invoiceType = row.invoiceType;
       form.buyerName = row.buyerName ?? '';
       form.buyerTaxId = row.buyerTaxId ?? '';
       form.salesAmount = row.salesAmount;
       form.taxAmount = row.taxAmount;
       form.note = row.note ?? '';
-      form.paidAmount = row.paidAmount;
       selectedOrderRaw.value = props.defaultOrder && props.defaultOrder.id === row.orderId ? props.defaultOrder : null;
       tax.reset(form.salesAmount, form.taxAmount);
     } else {
@@ -152,12 +145,10 @@ watch(
       form.orderNo = targetOrder?.orderNo ?? null;
       form.invoiceNo = '';
       form.date = dayjs();
-      form.due = dayjs().add(30, 'day');
       form.invoiceType = 'triplicate';
       form.buyerName = '';
       form.buyerTaxId = '';
       form.note = '';
-      form.paidAmount = 0;
 
       if (targetOrder) {
         tax.useRateOf(targetOrder.amount, targetOrder.taxAmount);
@@ -215,15 +206,10 @@ const remainingOrderGross = computed(() =>
   activeOrder.value ? Math.max(activeOrder.value.total - (activeOrder.value.invoicedAmount ?? 0), 0) : 0,
 );
 const totalInput = computed(() => (form.salesAmount ?? 0) + (form.taxAmount ?? 0));
-const belowPaid = computed(() => !!form.id && form.paidAmount > 0 && totalInput.value < form.paidAmount);
 
 async function save() {
   if (duplicate.value) {
     message.error(`發票號碼 ${duplicate.value.invoiceNo} 已登錄過，請確認號碼。`);
-    return;
-  }
-  if (belowPaid.value) {
-    message.error(`發票總額不可小於已收款金額（${formatMoney(form.paidAmount)}）。`);
     return;
   }
   saving.value = true;
@@ -238,7 +224,6 @@ async function save() {
       buyerTaxId: form.buyerTaxId.trim() || null,
       salesAmount: form.salesAmount,
       taxAmount: form.taxAmount ?? 0,
-      dueDate: form.due?.format('YYYY-MM-DD') ?? null,
       note: form.note.trim() || null,
     });
     const failed: string[] = [];
@@ -289,7 +274,7 @@ const vars = computed(() => ({
     ok-text="儲存"
     cancel-text="取消"
     :width="680"
-    :ok-button-props="{ disabled: !!duplicate || checking || belowPaid }"
+    :ok-button-props="{ disabled: !!duplicate || checking }"
     @ok="save"
     @cancel="emit('close')"
   >
@@ -297,7 +282,7 @@ const vars = computed(() => ({
       <div v-if="activeOrder" class="order-strip">
         <div class="strip-nums">
           <span>訂單總額 <strong>{{ formatMoney(activeOrder.total) }}</strong></span>
-          <span>已出貨 <strong>{{ formatMoney(activeOrder.shippedTotal) }}</strong></span>
+          <span>已出貨（入帳） <strong>{{ formatMoney(activeOrder.shippedTotal) }}</strong></span>
           <span v-if="activeOrder.invoicedAmount !== null">已開票 <strong>{{ formatMoney(activeOrder.invoicedAmount) }}</strong></span>
           <span v-if="(activeOrder.pendingInvoiceAmount ?? 0) > 0" class="pending">
             待補開 <strong>{{ formatMoney(activeOrder.pendingInvoiceAmount) }}</strong>
@@ -312,14 +297,6 @@ const vars = computed(() => ({
           </a>
         </div>
       </div>
-
-      <a-alert
-        v-if="form.id && form.paidAmount > 0"
-        type="info"
-        show-icon
-        :message="`此發票已累計收款 ${formatMoney(form.paidAmount)}，修改後的含稅總額不可低於已收款金額。`"
-        class="mb-12"
-      />
 
       <a-form layout="vertical">
         <a-row :gutter="12">
@@ -336,7 +313,7 @@ const vars = computed(() => ({
             </a-form-item>
           </a-col>
 
-          <a-col :span="12">
+          <a-col :span="10">
             <a-form-item
               label="發票號碼"
               required
@@ -353,29 +330,23 @@ const vars = computed(() => ({
               </template>
             </a-form-item>
           </a-col>
-          <a-col :span="12">
+          <a-col :span="7">
             <a-form-item label="發票日期" required>
               <a-date-picker v-model:value="form.date" :allow-clear="false" style="width: 100%" />
             </a-form-item>
           </a-col>
-
-          <a-col :span="12">
+          <a-col :span="7">
             <a-form-item label="發票類型">
               <a-select v-model:value="form.invoiceType" :options="Object.entries(typeLabels).map(([value, label]) => ({ value, label }))" />
             </a-form-item>
           </a-col>
-          <a-col :span="12">
-            <a-form-item label="預計收款到期日">
-              <a-date-picker v-model:value="form.due" style="width: 100%" />
-            </a-form-item>
-          </a-col>
 
-          <a-col :span="12">
+          <a-col :span="14">
             <a-form-item label="買受人抬頭" extra="留空自動帶專案客戶發票抬頭">
               <a-input v-model:value="form.buyerName" />
             </a-form-item>
           </a-col>
-          <a-col :span="12">
+          <a-col :span="10">
             <a-form-item label="買受人統一編號" extra="留空自動帶客戶統編">
               <a-input v-model:value="form.buyerTaxId" :maxlength="8" />
             </a-form-item>
@@ -392,7 +363,7 @@ const vars = computed(() => ({
             </a-form-item>
           </a-col>
           <a-col :span="8">
-            <a-form-item label="含稅總額" :validate-status="belowPaid ? 'error' : undefined" :help="belowPaid ? '不可低於已收款金額' : undefined">
+            <a-form-item label="含稅總額">
               <div class="total-box">{{ formatMoney(totalInput) }}</div>
             </a-form-item>
           </a-col>

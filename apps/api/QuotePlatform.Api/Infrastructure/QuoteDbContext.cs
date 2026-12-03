@@ -486,6 +486,7 @@ public sealed class QuoteDbContext(DbContextOptions<QuoteDbContext> options, Com
             entity.Property(value => value.Summary).HasMaxLength(200).IsRequired().HasComment("主旨：約好要做的事");
             entity.Property(value => value.Content).HasColumnType("text").HasComment("內容");
             entity.Property(value => value.NextFollowUpOn).HasComment("約定日期（台灣日期）；沒有日期的紀錄只是單純記錄");
+            entity.Property(value => value.NextFollowUpTime).HasColumnType("time").HasComment("約定時間（台灣時間，時分）；選填，只在有約定日期時才有值");
             entity.Property(value => value.Status).HasMaxLength(20).IsRequired().HasDefaultValue(FollowUpStatuses.Done).HasComment("處理狀態（pending 待處理 / done 已完成）；沒有約定日期時固定為 done");
             entity.Property(value => value.CompletedAt).HasComment("標示完成的時間戳記（UTC）；NULL 表示待處理、單純記錄或舊資料轉入");
             entity.Property(value => value.CompletedBy).HasComment("標示完成的使用者識別碼");
@@ -540,14 +541,14 @@ public sealed class QuoteDbContext(DbContextOptions<QuoteDbContext> options, Com
             entity.ToTable("sales_targets", table =>
             {
                 table.HasComment("公司、部門與業務之年度／季度業績目標檔");
-                table.HasCheckConstraint("CK_sales_targets_Metric", "Metric IN ('accepted', 'orders', 'invoiced')");
+                table.HasCheckConstraint("CK_sales_targets_Metric", "Metric IN ('shipped', 'accepted', 'orders', 'invoiced')");
                 table.HasCheckConstraint("CK_sales_targets_ScopeType", "ScopeType IN ('company', 'department', 'user')");
             });
             entity.HasKey(value => value.Id);
             entity.Property(value => value.Id).HasComment("業績目標唯一識別碼");
             entity.Property(value => value.CompanyId).HasComment("所屬公司識別碼");
             entity.Property(value => value.FiscalYear).HasComment("會計年度（起始月所在西元年）");
-            entity.Property(value => value.Metric).HasMaxLength(20).IsRequired().HasDefaultValue("accepted").HasComment("衡量口徑（accepted 報價接受 / orders 接單 / invoiced 開票）");
+            entity.Property(value => value.Metric).HasMaxLength(20).IsRequired().HasDefaultValue("accepted").HasComment("衡量口徑（shipped 出貨 / accepted 報價接受 / orders 接單 / invoiced 開票）");
             entity.Property(value => value.ScopeType).HasMaxLength(20).IsRequired().HasComment("目標層級（company 全公司 / department 部門 / user 個人）");
             entity.Property(value => value.TargetId).HasComment("目標對象識別碼；全公司層級固定為 00000000-0000-0000-0000-000000000000");
             entity.Property(value => value.Q1).HasPrecision(18, 2).HasComment("第 1 季目標金額（未稅）");

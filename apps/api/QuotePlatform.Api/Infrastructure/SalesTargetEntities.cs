@@ -15,7 +15,7 @@ public sealed class SalesTarget : ICompanyOwned
     /// <summary>會計年度（以起始月所在的西元年命名，例如 2026）。</summary>
     public int FiscalYear { get; set; }
 
-    /// <summary>衡量口徑：<c>accepted</c>（報價接受）、<c>orders</c>（接單）、<c>invoiced</c>（開票）。</summary>
+    /// <summary>衡量口徑：<c>shipped</c>（出貨，業績認列的預設口徑）、<c>accepted</c>（報價接受）、<c>orders</c>（接單）、<c>invoiced</c>（開票）。</summary>
     public string Metric { get; set; } = "accepted";
 
     /// <summary>目標層級：<c>company</c>（全公司）、<c>department</c>（部門）、<c>user</c>（業務個人）。</summary>

@@ -33,6 +33,9 @@ public sealed record OrderBillingPair(decimal ShippedTotal, decimal InvoicedTota
 {
     /// <summary>此訂單已出貨但尚未開立發票的含稅差額（預先開票高於已出貨時為 0）。</summary>
     public decimal PendingInvoice => Math.Max(ShippedTotal - InvoicedTotal, 0m);
+
+    /// <summary>此訂單開票超過已出貨的含稅差額（預開或多開，需追蹤後續出貨沖抵或作廢）；沒有超過時為 0。</summary>
+    public decimal OverInvoiced => Math.Max(InvoicedTotal - ShippedTotal, 0m);
 }
 
 /// <summary>
@@ -196,6 +199,16 @@ public static class OrderRules
     public static decimal PendingInvoiceTotal(IEnumerable<OrderBillingPair> activeOrders, decimal unlinkedInvoicedTotal = 0m) =>
         Math.Max(activeOrders.Sum(value => value.PendingInvoice) - Math.Max(unlinkedInvoicedTotal, 0m), 0m);
 
+    /// <summary>
+    /// 計算整個專案多開的發票含稅總額：逐張有效訂單計算開票超過已出貨的部分後加總，
+    /// 未綁定訂單的舊發票先扣抵待補開，扣不完的部分也算多開。
+    /// </summary>
+    /// <param name="activeOrders">各張未取消訂單的已出貨與已開票含稅金額。</param>
+    /// <param name="unlinkedInvoicedTotal">未指定對應訂單（舊資料）的有效發票含稅合計。</param>
+    /// <returns>多開發票含稅總額（不小於 0）；與 <see cref="PendingInvoiceTotal"/> 可同時大於 0（不同訂單各自多開與待補開）。</returns>
+    public static decimal OverInvoicedTotal(IReadOnlyCollection<OrderBillingPair> activeOrders, decimal unlinkedInvoicedTotal = 0m) =>
+        activeOrders.Sum(value => value.OverInvoiced) + Math.Max(Math.Max(unlinkedInvoicedTotal, 0m) - activeOrders.Sum(value => value.PendingInvoice), 0m);
+
     /// <summary>供 <c>--self-test</c> 驗證訂單複製與出貨分配規則。</summary>
     public static void AssertExamples()
     {
@@ -217,6 +230,10 @@ public static class OrderRules
         // A 單預先開訂金發票 50 萬（尚未出貨），不可沖銷 B 單已出貨未開票的 30 萬。
         Expect("多訂單待補開不跨單互抵", PendingInvoiceTotal([new(0m, 500000m), new(1800000m, 1500000m)]) == 300000m);
         Expect("未綁定訂單舊發票可扣抵待補開", PendingInvoiceTotal([new(300000m, 0m)], 100000m) == 200000m);
+        // 同一個專案：A 單預開 50 萬未出貨（多開）、B 單出貨 180 萬只開 150 萬（待補開 30 萬），兩者各自呈現。
+        Expect("多開與待補開各自計算", OverInvoicedTotal([new(0m, 500000m), new(1800000m, 1500000m)]) == 500000m);
+        Expect("開票等於出貨沒有多開", OverInvoicedTotal([new(300000m, 300000m)]) == 0m);
+        Expect("舊發票扣抵待補開後的餘額算多開", OverInvoicedTotal([new(300000m, 0m)], 450000m) == 150000m);
 
         var quote = new Quote { QuoteNo = "Q202611-0001", RevisionNo = 1, ClientName = "客戶", Currency = "TWD", TaxRate = 5, NetAmount = 1000m, TaxAmount = 50m, Total = 1050m };
         quote.Items.Add(new QuoteItem { SortOrder = 0, Name = "設備", Quantity = 1, UnitPrice = 1000m, Amount = 1000m });

@@ -122,7 +122,7 @@ function onCreated(id: string) {
         <a-col :xs="24" :md="8">
           <a-input-search
             v-model:value="keywordInput"
-            placeholder="專案名稱、編號、客戶名稱或簡稱"
+            placeholder="專案名稱、編號、客戶名稱或簡稱、訂單自訂單號"
             allow-clear
             @search="() => ((filters.keyword = keywordInput), onFilterChange())"
           />

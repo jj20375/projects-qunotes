@@ -19,7 +19,6 @@ const project = computed(() => props.lookup?.project);
 const previewQuoteId = ref<string | null>(null);
 
 const typeLabels: Record<string, string> = { duplicate: '二聯式', triplicate: '三聯式', e_invoice: '電子發票' };
-const paymentLabels: Record<string, string> = { unpaid: '未收款', partial: '部分收款', paid: '已收款' };
 const orderStatusLabels: Record<string, string> = { received: '已收單', in_progress: '執行中', delivered: '已交貨', cancelled: '已取消' };
 const sameProject = computed(() => !!project.value && project.value.id === props.currentProjectId);
 </script>
@@ -40,9 +39,7 @@ const sameProject = computed(() => !!project.value && project.value.id === props
         <a-descriptions-item label="買受人" :span="2">{{ invoice.buyerName || '—' }}<span v-if="invoice.buyerTaxId">（{{ invoice.buyerTaxId }}）</span></a-descriptions-item>
         <a-descriptions-item label="銷售額">{{ formatMoney(invoice.salesAmount) }}</a-descriptions-item>
         <a-descriptions-item label="稅額">{{ formatMoney(invoice.taxAmount) }}</a-descriptions-item>
-        <a-descriptions-item label="總計">{{ formatMoney(invoice.totalAmount) }}</a-descriptions-item>
-        <a-descriptions-item label="收款">{{ paymentLabels[invoice.paymentStatus] }}<span v-if="invoice.paidAmount">（{{ formatMoney(invoice.paidAmount) }}）</span></a-descriptions-item>
-        <a-descriptions-item label="收款到期日">{{ invoice.dueDate ?? '—' }}</a-descriptions-item>
+        <a-descriptions-item label="含稅總額" :span="2">{{ formatMoney(invoice.totalAmount) }}</a-descriptions-item>
         <a-descriptions-item v-if="invoice.note" label="備註" :span="2">{{ invoice.note }}</a-descriptions-item>
       </a-descriptions>
 

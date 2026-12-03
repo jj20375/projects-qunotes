@@ -1416,6 +1416,10 @@ namespace QuotePlatform.Api.Migrations
                         .HasColumnType("date")
                         .HasComment("約定日期（台灣日期）；沒有日期的紀錄只是單純記錄");
 
+                    b.Property<TimeOnly?>("NextFollowUpTime")
+                        .HasColumnType("time")
+                        .HasComment("約定時間（台灣時間，時分）；選填，只在有約定日期時才有值");
+
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("char(36)")
                         .HasComment("所屬專案識別碼");
@@ -2642,7 +2646,7 @@ namespace QuotePlatform.Api.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("varchar(20)")
                         .HasDefaultValue("accepted")
-                        .HasComment("衡量口徑（accepted 報價接受 / orders 接單 / invoiced 開票）");
+                        .HasComment("衡量口徑（shipped 出貨 / accepted 報價接受 / orders 接單 / invoiced 開票）");
 
                     b.Property<decimal>("Q1")
                         .HasPrecision(18, 2)
@@ -2693,7 +2697,7 @@ namespace QuotePlatform.Api.Migrations
                         {
                             t.HasComment("公司、部門與業務之年度／季度業績目標檔");
 
-                            t.HasCheckConstraint("CK_sales_targets_Metric", "Metric IN ('accepted', 'orders', 'invoiced')");
+                            t.HasCheckConstraint("CK_sales_targets_Metric", "Metric IN ('shipped', 'accepted', 'orders', 'invoiced')");
 
                             t.HasCheckConstraint("CK_sales_targets_ScopeType", "ScopeType IN ('company', 'department', 'user')");
                         });

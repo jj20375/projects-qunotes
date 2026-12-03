@@ -53,7 +53,7 @@ public sealed class FollowUpTodoService(QuoteDbContext db, ProjectAccessService 
         var page = Math.Max(query.Page ?? 1, 1);
         var total = range switch { FollowUpTodoRanges.Overdue => counts.overdue, FollowUpTodoRanges.Today => counts.today, _ => counts.upcoming };
         var items = await rows
-            .OrderBy(row => row.NextFollowUpOn).ThenBy(row => row.CreatedAt).ThenBy(row => row.Id)
+            .OrderBy(row => row.NextFollowUpOn).ThenBy(row => row.NextFollowUpTime).ThenBy(row => row.CreatedAt).ThenBy(row => row.Id)
             .Skip((page - 1) * pageSize).Take(pageSize)
             .Select(row => new
             {
@@ -68,6 +68,7 @@ public sealed class FollowUpTodoService(QuoteDbContext db, ProjectAccessService 
                     project.OwnerUserId,
                 }).First(),
                 row.NextFollowUpOn,
+                row.NextFollowUpTime,
                 NextAction = row.Summary,
                 row.Type,
                 row.ContactName,
@@ -92,6 +93,7 @@ public sealed class FollowUpTodoService(QuoteDbContext db, ProjectAccessService 
                 item.Project.Status,
                 item.Project.ClientName,
                 item.NextFollowUpOn,
+                item.NextFollowUpTime,
                 item.NextAction,
                 item.Type,
                 item.ContactName,

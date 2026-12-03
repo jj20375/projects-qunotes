@@ -69,6 +69,8 @@ export interface FollowUp {
   content: string | null;
   /** 約定日期（YYYY-MM-DD）：與客戶約好要做主旨這件事的日期；沒有日期的紀錄只是單純記錄 */
   nextFollowUpOn: string | null;
+  /** 約定時間（HH:mm:ss，台灣時間）；沒有指定時間為 null */
+  nextFollowUpTime: string | null;
   /** 處理狀態：有約定日期時為待處理或已完成，單純記錄固定為已完成 */
   status: FollowUpStatus;
   /** 標示完成的時間；待處理、單純記錄或舊資料轉入時為 null */
@@ -106,6 +108,8 @@ export type FollowUpInput = {
   content: string | null;
   /** 約定日期，選填：有日期是待辦（待處理），沒有日期只是單純記錄 */
   nextFollowUpOn: string | null;
+  /** 約定時間（HH:mm），選填；沒有約定日期時後端會忽略 */
+  nextFollowUpTime: string | null;
   /** 新增時順便標為已完成的同專案待處理紀錄 */
   completeIds?: string[];
 };
@@ -182,6 +186,18 @@ export interface FollowUpDue {
  */
 export function followUpTypeLabel(type: string): string {
   return FOLLOW_UP_TYPES.find((option) => option.value === type)?.label ?? type;
+}
+
+/**
+ * 組出約定日期的顯示文字；有約定時間時接在日期後面（只顯示到分）
+ *
+ * @param date 約定日期（YYYY-MM-DD）
+ * @param time 約定時間（HH:mm 或 HH:mm:ss）
+ * @returns 例如「2026-12-04 14:30」；沒有日期時為空字串
+ */
+export function followUpWhen(date: string | null | undefined, time: string | null | undefined): string {
+  if (!date) return '';
+  return time ? `${date} ${time.slice(0, 5)}` : date;
 }
 
 /**
@@ -320,6 +336,8 @@ export interface FollowUpTodoRow {
   clientName: string;
   /** 約定日期（YYYY-MM-DD） */
   nextFollowUpOn: string;
+  /** 約定時間（HH:mm:ss）；沒有指定時間為 null */
+  nextFollowUpTime: string | null;
   /** 要做的事：這筆跟進紀錄的主旨 */
   nextAction: string;
   /** 跟進類型 */

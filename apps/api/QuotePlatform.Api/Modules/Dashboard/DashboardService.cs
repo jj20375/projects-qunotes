@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using QuotePlatform.Api.Infrastructure;
 using QuotePlatform.Api.Modules.Common;
+using QuotePlatform.Api.Modules.ProjectDocuments;
 
 namespace QuotePlatform.Api.Modules.Dashboard;
 
@@ -8,7 +9,7 @@ namespace QuotePlatform.Api.Modules.Dashboard;
 /// Dashboard 戰情查詢條件契約；Year 為會計年度（以起始月所在的西元年命名）。
 /// </summary>
 /// <param name="Year">會計年度（西元年）。</param>
-/// <param name="Metric">衡量口徑（accepted 成交報價、orders 訂單、invoiced 已開發票）。</param>
+/// <param name="Metric">衡量口徑（shipped 出貨，預設；accepted 成交報價、orders 訂單、invoiced 已開發票）。</param>
 /// <param name="DepartmentId">鎖定部門 ID。</param>
 /// <param name="OwnerUserId">鎖定特定負責業務 ID。</param>
 public sealed record DashboardQuery(int? Year, string? Metric, Guid? DepartmentId, Guid? OwnerUserId);
@@ -52,21 +53,29 @@ public sealed record TargetPerformanceQuery(
 /// </summary>
 /// <remarks>
 /// 業績口徑（皆為未稅金額）：
+/// - shipped（預設，業績以出貨認列）：未取消訂單底下、未取消出貨單分配的金額，依出貨日期；含稅基準的訂單換算回未稅。
 /// - accepted：客戶接受的報價，依接受時間（台灣時間）歸月。
 /// - orders：訂單（排除已取消），依訂單日期。
-/// - invoiced：開立中的發票（排除作廢），依發票日期。
+/// - invoiced：開立中的發票（排除作廢與已取消訂單的發票，和請款頁籤同一口徑），依發票日期。
 /// 會計年度依 company_settings.FiscalYearStartMonth；季度為會計年度的第 1～4 季。
 /// 目前在記憶體彙總一年＋去年的資料列；資料量變大時改用 monthly_sales_snapshots（見 docs/database-planning.md）。
 /// 沒有 dashboard:view_amount 時金額一律為 null，只回傳件數；業務排行另需 dashboard:view_all_staff。
 /// </remarks>
-public sealed class DashboardService(QuoteDbContext db, ProjectAccessService access)
+public sealed partial class DashboardService(QuoteDbContext db, ProjectAccessService access)
 {
-    public static readonly string[] Metrics = ["accepted", "orders", "invoiced"];
+    /// <summary>合法的業績口徑；第一個是預設值。</summary>
+    public static readonly string[] Metrics = ["shipped", "accepted", "orders", "invoiced"];
+
+    /// <summary>沒有指定口徑時使用的預設口徑：業績以出貨認列。</summary>
+    public const string DefaultMetric = "shipped";
+
+    /// <summary>口徑不合法時的錯誤訊息。</summary>
+    public const string MetricError = "業績口徑只能是 shipped、accepted、orders 或 invoiced。";
 
     public async Task<ServiceResult<object>> SummaryAsync(RequestScope scope, DashboardQuery query, CancellationToken cancellationToken)
     {
-        var metric = query.Metric ?? "accepted";
-        if (!Metrics.Contains(metric)) return ServiceResult<object>.BadRequest("業績口徑只能是 accepted、orders 或 invoiced。");
+        var metric = query.Metric ?? DefaultMetric;
+        if (!Metrics.Contains(metric)) return ServiceResult<object>.BadRequest(MetricError);
         var startMonth = await db.CompanySettings.AsNoTracking().Select(value => (int?)value.FiscalYearStartMonth).SingleOrDefaultAsync(cancellationToken) ?? 1;
         var today = BusinessTime.Today;
         var currentFiscalYear = today.Month >= startMonth ? today.Year : today.Year - 1;
@@ -80,12 +89,8 @@ public sealed class DashboardService(QuoteDbContext db, ProjectAccessService acc
         var projects = await FilteredProjectsAsync(scope, query, cancellationToken);
         if (projects is null) return ServiceResult<object>.BadRequest("部門不在您的資料範圍內。");
 
-        var rows = new Dictionary<string, List<MetricRow>>
-        {
-            ["accepted"] = await AcceptedRowsAsync(projects, previousStart, end, cancellationToken),
-            ["orders"] = await OrderRowsAsync(projects, previousStart, end, cancellationToken),
-            ["invoiced"] = await InvoiceRowsAsync(projects, previousStart, end, cancellationToken),
-        };
+        var rows = new Dictionary<string, List<MetricRow>>();
+        foreach (var key in Metrics) rows[key] = await RowsAsync(key, projects, previousStart, end, cancellationToken);
         // 會計月序：第 0 個月＝起始月。
         int FiscalIndex(DateOnly date) => (date.Year - start.Year) * 12 + date.Month - start.Month;
         decimal[] Monthly(IEnumerable<MetricRow> source, DateOnly from)
@@ -143,7 +148,7 @@ public sealed class DashboardService(QuoteDbContext db, ProjectAccessService acc
             projects = projectStats,
             ranking = scope.HasOption("dashboard", "view_all_staff") ? await RankingAsync(selected, start, end, canAmount, cancellationToken) : null,
             expiringWarranties = scope.Has("warranties", "read") ? await ExpiringWarrantiesAsync(projects, today, cancellationToken) : null,
-            receivables = scope.Has("invoices", "read") ? await ReceivablesAsync(projects, today, canAmount, cancellationToken) : null,
+            billingAlerts = canAmount && CanSeeBilling(scope) ? await BillingAlertTotalsAsync(projects, cancellationToken) : null,
         });
     }
 
@@ -158,6 +163,41 @@ public sealed class DashboardService(QuoteDbContext db, ProjectAccessService acc
         }
         if (query.OwnerUserId is Guid ownerUserId) projects = projects.Where(value => value.OwnerUserId == ownerUserId);
         return projects;
+    }
+
+    private Task<List<MetricRow>> RowsAsync(string metric, IQueryable<Project> projects, DateOnly from, DateOnly to, CancellationToken cancellationToken) => metric switch
+    {
+        "shipped" => ShippedRowsAsync(projects, from, to, cancellationToken),
+        "orders" => OrderRowsAsync(projects, from, to, cancellationToken),
+        "invoiced" => InvoiceRowsAsync(projects, from, to, cancellationToken),
+        _ => AcceptedRowsAsync(projects, from, to, cancellationToken),
+    };
+
+    // 每張出貨單各自換算未稅後再歸到出貨月份；與請款頁籤（整張訂單合計後換算）可能有 1 元的四捨五入差。
+    private async Task<List<MetricRow>> ShippedRowsAsync(IQueryable<Project> projects, DateOnly from, DateOnly to, CancellationToken cancellationToken)
+    {
+        var rows = await db.ProjectShipments.AsNoTracking()
+            .Where(value => value.Status != "cancelled" && value.ShipDate >= from && value.ShipDate < to)
+            .Join(db.ProjectOrders.Where(order => order.Status != "cancelled"), shipment => shipment.OrderId, order => order.Id, (shipment, order) => new { shipment, order })
+            .Join(projects, pair => pair.shipment.ProjectId, project => project.Id, (pair, project) => new
+            {
+                pair.shipment.ShipDate,
+                Allocated = pair.shipment.Allocations.Sum(allocation => allocation.Amount),
+                pair.order.TaxIncluded,
+                pair.order.TaxType,
+                pair.order.TaxRate,
+                pair.order.Amount,
+                pair.order.Total,
+                pair.order.Currency,
+                project.OwnerUserId,
+                project.DepartmentId,
+            })
+            .ToListAsync(cancellationToken);
+        return rows.Select(value => new MetricRow(
+            value.ShipDate,
+            OrderRules.ShipmentAmounts(value.Allocated, value.TaxIncluded, value.TaxType, value.TaxRate, value.Amount, value.Total, value.Currency).NetAmount,
+            value.OwnerUserId,
+            value.DepartmentId)).ToList();
     }
 
     private async Task<List<MetricRow>> AcceptedRowsAsync(IQueryable<Project> projects, DateOnly from, DateOnly to, CancellationToken cancellationToken)
@@ -179,7 +219,8 @@ public sealed class DashboardService(QuoteDbContext db, ProjectAccessService acc
 
     private Task<List<MetricRow>> InvoiceRowsAsync(IQueryable<Project> projects, DateOnly from, DateOnly to, CancellationToken cancellationToken) =>
         db.ProjectInvoices.AsNoTracking()
-            .Where(value => value.Status == "issued" && value.InvoiceDate >= from && value.InvoiceDate < to)
+            .Where(value => value.Status == "issued" && value.InvoiceDate >= from && value.InvoiceDate < to
+                && (value.OrderId == null || db.ProjectOrders.Any(order => order.Id == value.OrderId && order.Status != "cancelled")))
             .Join(projects, invoice => invoice.ProjectId, project => project.Id, (invoice, project) => new MetricRow(invoice.InvoiceDate, invoice.SalesAmount, project.OwnerUserId, project.DepartmentId))
             .ToListAsync(cancellationToken);
 
@@ -236,12 +277,6 @@ public sealed class DashboardService(QuoteDbContext db, ProjectAccessService acc
             .Where(value => value.EndDate >= today && value.EndDate <= until && !(value.HasPromissoryNote && value.PromissoryNoteReturnedOn != null))
             .Join(projects, warranty => warranty.ProjectId, project => project.Id, (warranty, project) => new WarrantyProject { Warranty = warranty, Project = project });
     }
-
-    /// <summary>已開立且尚未收齊的發票，與可見專案相接；Summary 的彙總和分頁清單共用同一個條件。</summary>
-    private IQueryable<InvoiceProject> ReceivableQuery(IQueryable<Project> projects) =>
-        db.ProjectInvoices.AsNoTracking()
-            .Where(value => value.Status == "issued" && value.PaymentStatus != "paid")
-            .Join(projects, invoice => invoice.ProjectId, project => project.Id, (invoice, project) => new InvoiceProject { Invoice = invoice, Project = project });
 
     /// <summary>待核准的最新版報價單，與可見專案相接；Summary 件數與工作台分頁共用同一個條件。</summary>
     private IQueryable<QuoteProject> PendingApprovalQuery(IQueryable<Project> projects) =>
@@ -322,125 +357,6 @@ public sealed class DashboardService(QuoteDbContext db, ProjectAccessService acc
 
     private async Task<object> ExpiringWarrantiesAsync(IQueryable<Project> projects, DateOnly today, CancellationToken cancellationToken) =>
         new { count = await ExpiringWarrantyQuery(projects, today).CountAsync(cancellationToken) };
-
-    private async Task<object> ReceivablesAsync(IQueryable<Project> projects, DateOnly today, bool canAmount, CancellationToken cancellationToken)
-    {
-        var all = await ReceivableQuery(projects)
-            .Select(value => new
-            {
-                Outstanding = value.Invoice.TotalAmount - value.Invoice.PaidAmount,
-                value.Invoice.DueDate,
-                ClientId = value.Project.ClientId,
-                ClientName = value.Project.Client.Name,
-            })
-            .ToListAsync(cancellationToken);
-
-        var agingMap = DashboardRules.AgingBuckets.ToDictionary(value => value.Key, _ => (Count: 0, Amount: 0m));
-        foreach (var row in all)
-        {
-            var bucket = DashboardRules.ClassifyAgingBucket(row.DueDate, today);
-            var current = agingMap[bucket];
-            agingMap[bucket] = (current.Count + 1, current.Amount + row.Outstanding);
-        }
-
-        var aging = DashboardRules.AgingBuckets.Select(bucket => new
-        {
-            key = bucket.Key,
-            label = bucket.Label,
-            count = agingMap[bucket.Key].Count,
-            amount = canAmount ? agingMap[bucket.Key].Amount : (decimal?)null,
-        }).ToArray();
-
-        var overdueClients = all
-            .Where(value => value.DueDate < today)
-            .GroupBy(value => new { value.ClientId, value.ClientName })
-            .Select(group => new
-            {
-                clientId = group.Key.ClientId,
-                clientName = group.Key.ClientName,
-                overdueCount = group.Count(),
-                overdueAmountRaw = group.Sum(item => item.Outstanding),
-                maxOverdueDays = group.Max(item => DashboardRules.OverdueDays(item.DueDate, today)),
-            });
-        var topOverdueClients = (canAmount
-                ? overdueClients.OrderByDescending(value => value.overdueAmountRaw).ThenByDescending(value => value.maxOverdueDays)
-                : overdueClients.OrderByDescending(value => value.overdueCount).ThenByDescending(value => value.maxOverdueDays))
-            .Take(5)
-            .Select(value => new
-            {
-                value.clientId,
-                value.clientName,
-                value.overdueCount,
-                overdueAmount = canAmount ? value.overdueAmountRaw : (decimal?)null,
-                value.maxOverdueDays,
-            })
-            .ToArray();
-
-        return new
-        {
-            count = all.Count,
-            overdueCount = all.Count(value => value.DueDate < today),
-            outstanding = canAmount ? all.Sum(value => value.Outstanding) : (decimal?)null,
-            overdue = canAmount ? all.Where(value => value.DueDate < today).Sum(value => value.Outstanding) : (decimal?)null,
-            aging,
-            topOverdueClients,
-        };
-    }
-
-    /// <summary>應收帳款清單（分頁）：依到期日由近到遠，沒有到期日的排最後；支援依帳齡區間篩選。</summary>
-    public async Task<ServiceResult<object>> ReceivablesPageAsync(RequestScope scope, DashboardQuery filter, ListQuery list, string? agingBucket, CancellationToken cancellationToken)
-    {
-        if (!string.IsNullOrWhiteSpace(agingBucket) && !DashboardRules.ValidAgingFilters.Contains(agingBucket))
-        {
-            return ServiceResult<object>.BadRequest("帳齡區間參數不正確。");
-        }
-        var projects = await FilteredProjectsAsync(scope, filter, cancellationToken);
-        if (projects is null) return ServiceResult<object>.BadRequest("部門不在您的資料範圍內。");
-        var canAmount = scope.HasOption("dashboard", "view_amount");
-        var today = BusinessTime.Today;
-        var query = ReceivableQuery(projects);
-        if (!string.IsNullOrWhiteSpace(agingBucket))
-        {
-            var d30 = today.AddDays(-30);
-            var d60 = today.AddDays(-60);
-            var d90 = today.AddDays(-90);
-            query = agingBucket switch
-            {
-                "current" => query.Where(value => value.Invoice.DueDate == null || value.Invoice.DueDate >= today),
-                "overdue" => query.Where(value => value.Invoice.DueDate != null && value.Invoice.DueDate < today),
-                "d1_30" => query.Where(value => value.Invoice.DueDate != null && value.Invoice.DueDate < today && value.Invoice.DueDate >= d30),
-                "d31_60" => query.Where(value => value.Invoice.DueDate != null && value.Invoice.DueDate < d30 && value.Invoice.DueDate >= d60),
-                "d61_90" => query.Where(value => value.Invoice.DueDate != null && value.Invoice.DueDate < d60 && value.Invoice.DueDate >= d90),
-                "d90_plus" => query.Where(value => value.Invoice.DueDate != null && value.Invoice.DueDate < d90),
-                _ => query,
-            };
-        }
-        if (list.KeywordText is string keyword)
-        {
-            query = query.Where(value => value.Invoice.InvoiceNo.Contains(keyword) || value.Project.Name.Contains(keyword) || value.Project.Client.Name.Contains(keyword));
-        }
-        var total = await query.CountAsync(cancellationToken);
-        var rows = await query
-            .OrderBy(value => value.Invoice.DueDate == null).ThenBy(value => value.Invoice.DueDate).ThenBy(value => value.Invoice.InvoiceNo)
-            .Skip(list.Skip).Take(list.PageSizeValue)
-            .Select(value => new { value.Invoice.Id, value.Invoice.InvoiceNo, value.Invoice.DueDate, value.Invoice.TotalAmount, value.Invoice.PaidAmount, projectId = value.Project.Id, value.Project.ProjectNo, projectName = value.Project.Name, clientName = value.Project.Client.Name })
-            .ToListAsync(cancellationToken);
-        var items = rows.Select(value => new
-        {
-            value.Id,
-            value.InvoiceNo,
-            value.DueDate,
-            outstanding = canAmount ? value.TotalAmount - value.PaidAmount : (decimal?)null,
-            isOverdue = value.DueDate < today,
-            overdueDays = DashboardRules.OverdueDays(value.DueDate, today),
-            agingBucket = DashboardRules.ClassifyAgingBucket(value.DueDate, today),
-            value.projectId,
-            value.ProjectNo,
-            value.projectName,
-            value.clientName,
-        });
-        return ServiceResult<object>.Ok(new { total, page = list.PageValue, pageSize = list.PageSizeValue, items });
-    }
 
     /// <summary>待核准報價單清單（分頁）：依送審時間由舊到新排序，讓最久待簽核的案件排在最前面。</summary>
     public async Task<ServiceResult<object>> PendingApprovalsPageAsync(RequestScope scope, DashboardQuery filter, ListQuery list, CancellationToken cancellationToken)
@@ -558,8 +474,8 @@ public sealed class DashboardService(QuoteDbContext db, ProjectAccessService acc
         if (dimension is not ("department" or "user"))
             return ServiceResult<object>.BadRequest("檢視維度只能是 department 或 user。");
 
-        var metric = filter.Metric ?? "accepted";
-        if (!Metrics.Contains(metric)) return ServiceResult<object>.BadRequest("業績口徑只能是 accepted、orders 或 invoiced。");
+        var metric = filter.Metric ?? DefaultMetric;
+        if (!Metrics.Contains(metric)) return ServiceResult<object>.BadRequest(MetricError);
 
         var startMonth = await db.CompanySettings.AsNoTracking().Select(value => (int?)value.FiscalYearStartMonth).SingleOrDefaultAsync(cancellationToken) ?? 1;
         var today = BusinessTime.Today;
@@ -579,12 +495,7 @@ public sealed class DashboardService(QuoteDbContext db, ProjectAccessService acc
         var projects = await FilteredProjectsAsync(scope, filter, cancellationToken);
         if (projects is null) return ServiceResult<object>.BadRequest("部門不在您的資料範圍內。");
 
-        var metricRows = metric switch
-        {
-            "orders" => await OrderRowsAsync(projects, start, end, cancellationToken),
-            "invoiced" => await InvoiceRowsAsync(projects, start, end, cancellationToken),
-            _ => await AcceptedRowsAsync(projects, start, end, cancellationToken),
-        };
+        var metricRows = await RowsAsync(metric, projects, start, end, cancellationToken);
 
         var targetMap = (await db.SalesTargets.AsNoTracking()
             .Where(value => value.FiscalYear == year && value.Metric == metric && value.ScopeType == dimension)
@@ -813,8 +724,8 @@ public sealed class DashboardService(QuoteDbContext db, ProjectAccessService acc
     /// <returns>依實績排序之業務排行清單。</returns>
     public async Task<ServiceResult<object>> RankingOnlyAsync(RequestScope scope, DashboardQuery filter, CancellationToken cancellationToken)
     {
-        var metric = filter.Metric ?? "accepted";
-        if (!Metrics.Contains(metric)) return ServiceResult<object>.BadRequest("業績口徑只能是 accepted、orders 或 invoiced。");
+        var metric = filter.Metric ?? DefaultMetric;
+        if (!Metrics.Contains(metric)) return ServiceResult<object>.BadRequest(MetricError);
         var startMonth = await db.CompanySettings.AsNoTracking().Select(value => (int?)value.FiscalYearStartMonth).SingleOrDefaultAsync(cancellationToken) ?? 1;
         var today = BusinessTime.Today;
         var currentFiscalYear = today.Month >= startMonth ? today.Year : today.Year - 1;
@@ -827,12 +738,7 @@ public sealed class DashboardService(QuoteDbContext db, ProjectAccessService acc
         var projects = await FilteredProjectsAsync(scope, filter, cancellationToken);
         if (projects is null) return ServiceResult<object>.BadRequest("部門不在您的資料範圍內。");
 
-        var rows = metric switch
-        {
-            "orders" => await OrderRowsAsync(projects, start, end, cancellationToken),
-            "invoiced" => await InvoiceRowsAsync(projects, start, end, cancellationToken),
-            _ => await AcceptedRowsAsync(projects, start, end, cancellationToken),
-        };
+        var rows = await RowsAsync(metric, projects, start, end, cancellationToken);
         var items = await RankingAsync(rows, start, end, canAmount, cancellationToken);
         return ServiceResult<object>.Ok(new { items });
     }
@@ -859,13 +765,6 @@ internal sealed record TargetPerformanceItem(
 internal sealed class WarrantyProject
 {
     public required ProjectWarranty Warranty { get; init; }
-    public required Project Project { get; init; }
-}
-
-/// <summary>發票與其所屬專案的相接結果。</summary>
-internal sealed class InvoiceProject
-{
-    public required ProjectInvoice Invoice { get; init; }
     public required Project Project { get; init; }
 }
 

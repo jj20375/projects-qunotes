@@ -22,18 +22,6 @@ public sealed class DashboardController(DashboardService service) : ScopedContro
         TryCompany("dashboard", "read", out var scope) ? ToResult(await service.SummaryAsync(scope, query, cancellationToken)) : Forbidden();
 
     /// <summary>
-    /// 取得應收帳款（已開立且未收齊的發票）分頁清單；需另具備 invoices:read。
-    /// </summary>
-    /// <param name="filter">與 Summary 相同的部門、負責業務篩選。</param>
-    /// <param name="list">關鍵字（發票號碼、專案、客戶）與分頁。</param>
-    /// <param name="agingBucket">帳齡區間篩選（current / d1_30 / d31_60 / d61_90 / d90_plus / overdue）。</param>
-    /// <param name="cancellationToken">非同步取消權杖。</param>
-    /// <returns>傳回 { total, page, pageSize, items }。</returns>
-    [HttpGet("receivables")]
-    public async Task<ActionResult> Receivables([FromQuery] DashboardQuery filter, [FromQuery] ListQuery list, [FromQuery] string? agingBucket, CancellationToken cancellationToken) =>
-        TryCompany("dashboard", "read", out var scope) && scope.Has("invoices", "read") ? ToResult(await service.ReceivablesPageAsync(scope, filter, list, agingBucket, cancellationToken)) : Forbidden();
-
-    /// <summary>
     /// 取得 90 天內到期保固的分頁清單；需另具備 warranties:read。
     /// </summary>
     /// <param name="filter">與 Summary 相同的部門、負責業務篩選。</param>
@@ -43,6 +31,21 @@ public sealed class DashboardController(DashboardService service) : ScopedContro
     [HttpGet("expiring-warranties")]
     public async Task<ActionResult> ExpiringWarranties([FromQuery] DashboardQuery filter, [FromQuery] ListQuery list, CancellationToken cancellationToken) =>
         TryCompany("dashboard", "read", out var scope) && scope.Has("warranties", "read") ? ToResult(await service.ExpiringWarrantiesPageAsync(scope, filter, list, cancellationToken)) : Forbidden();
+
+    /// <summary>
+    /// 取得帳務提醒的專案清單：已出貨尚未開票（pending）或開票超過出貨（over）的專案，依金額由大到小分頁；
+    /// 需另具備 dashboard:view_amount、orders:read 與 invoices:read。
+    /// </summary>
+    /// <param name="filter">與 Summary 相同的部門、負責業務篩選。</param>
+    /// <param name="query">清單種類（pending 待補開、over 多開）。</param>
+    /// <param name="list">關鍵字（專案編號、名稱、客戶）與分頁。</param>
+    /// <param name="cancellationToken">非同步取消權杖。</param>
+    /// <returns>傳回 { total, page, pageSize, items }。</returns>
+    [HttpGet("billing-alerts")]
+    public async Task<ActionResult> BillingAlerts([FromQuery] DashboardQuery filter, [FromQuery] BillingAlertQuery query, [FromQuery] ListQuery list, CancellationToken cancellationToken) =>
+        TryCompany("dashboard", "read", out var scope) && scope.HasOption("dashboard", "view_amount") && scope.Has("orders", "read") && scope.Has("invoices", "read")
+            ? ToResult(await service.BillingAlertsPageAsync(scope, filter, query, list, cancellationToken))
+            : Forbidden();
 
     /// <summary>
     /// 取得待核准報價單分頁清單（老闆首頁快捷工作台）；需另具備 quotes:update 與 quotes:approve。

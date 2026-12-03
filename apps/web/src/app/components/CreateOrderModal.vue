@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * @component CreateOrderModal
- * 從定案報價產生訂單：客戶資料、明細、金額、付款條件一律由報價複製，這裡只填訂單日期、客戶 PO 號與備註。
+ * 從定案報價產生訂單：客戶資料、明細、金額、付款條件一律由報價複製，這裡只填訂單日期、自訂單號與備註。
  *
  * - 傳入 `quoteId`（報價頁）時直接針對該報價；只傳 `projectId`（專案訂單分頁）時，先選一份還沒有訂單的定案報價，
  *   選項與關鍵字搜尋由後端處理（`withoutOrder`）。
@@ -59,7 +59,7 @@ async function submit() {
 
 <template>
   <a-modal :open="open" title="從報價產生訂單" ok-text="產生訂單" :confirm-loading="saving" @ok="submit" @cancel="emit('close')">
-    <p class="muted">客戶資料、明細、金額與付款條件會完整複製報價；產生後內容鎖定，只能改訂單日期、客戶 PO 號、狀態與備註。</p>
+    <p class="muted">客戶資料、明細、金額與付款條件會完整複製報價；產生後內容鎖定，只能改訂單日期、自訂單號、狀態與備註。</p>
     <a-form layout="vertical">
       <a-form-item label="定案報價" required>
         <span v-if="quoteId">{{ quoteLabel }}</span>
@@ -70,7 +70,7 @@ async function submit() {
           <a-form-item label="訂單日期" required><a-date-picker v-model:value="form.date" :allow-clear="false" style="width: 100%" /></a-form-item>
         </a-col>
         <a-col :span="12">
-          <a-form-item label="客戶 PO 號"><a-input v-model:value="form.customerPoNo" :maxlength="100" placeholder="選填" /></a-form-item>
+          <a-form-item label="自訂單號"><a-input v-model:value="form.customerPoNo" :maxlength="100" placeholder="選填" /></a-form-item>
         </a-col>
       </a-row>
       <a-form-item label="備註"><a-textarea v-model:value="form.note" :rows="2" /></a-form-item>

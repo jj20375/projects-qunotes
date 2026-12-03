@@ -6,14 +6,14 @@ namespace QuotePlatform.Api.Modules.ProjectDocuments;
 
 /// <summary>
 /// 訂單：一律由定案報價產生（完整複製報價），一份報價同時只能有一張有效訂單。
-/// 建立後明細與付款條件鎖定，只能改訂單日期、客戶 PO 號、狀態、備註；可見性與寫入權跟著所屬專案。
+/// 建立後明細與付款條件鎖定，只能改訂單日期、自訂單號、狀態、備註；可見性與寫入權跟著所屬專案。
 /// </summary>
 public sealed class OrderService(QuoteDbContext db, ProjectAccessService access, ProjectDocumentService documents, NumberSequenceService numbers, AuditService audit)
 {
     /// <summary>合法的訂單狀態。</summary>
     public static readonly string[] Statuses = ["received", "in_progress", "delivered", "cancelled"];
 
-    private sealed record OrderInvoiceRollup(decimal Total, decimal Paid, int Count);
+    private sealed record OrderInvoiceRollup(decimal Total, int Count, decimal Net);
 
     /// <summary>
     /// 專案底下的訂單（後端分頁與關鍵字），含專案級請款進度彙總與單張訂單的已出貨／已開票／待補開發票統計。
@@ -42,30 +42,29 @@ public sealed class OrderService(QuoteDbContext db, ProjectAccessService access,
 
         var canReadInvoices = scope.Has("invoices", "read");
         Dictionary<Guid, OrderInvoiceRollup> invoiceByOrder = [];
-        decimal issuedAllTotal = 0m;
-        decimal issuedAllPaid = 0m;
         decimal unlinkedIssuedTotal = 0m;
+        decimal unlinkedIssuedNet = 0m;
         var unlinkedInvoiceCount = 0;
         if (canReadInvoices)
         {
             var invoiceGroups = await db.ProjectInvoices.AsNoTracking()
                 .Where(value => value.ProjectId == projectId && value.Status == "issued")
                 .GroupBy(value => value.OrderId)
-                .Select(group => new { OrderId = group.Key, Total = group.Sum(value => value.TotalAmount), Paid = group.Sum(value => value.PaidAmount), Count = group.Count() })
+                .Select(group => new { OrderId = group.Key, Total = group.Sum(value => value.TotalAmount), Net = group.Sum(value => value.SalesAmount), Count = group.Count() })
                 .ToListAsync(cancellationToken);
             invoiceByOrder = invoiceGroups.Where(value => value.OrderId is not null)
-                .ToDictionary(value => value.OrderId!.Value, value => new OrderInvoiceRollup(value.Total, value.Paid, value.Count));
-            issuedAllTotal = invoiceGroups.Sum(value => value.Total);
-            issuedAllPaid = invoiceGroups.Sum(value => value.Paid);
+                .ToDictionary(value => value.OrderId!.Value, value => new OrderInvoiceRollup(value.Total, value.Count, value.Net));
             unlinkedIssuedTotal = invoiceGroups.Where(value => value.OrderId is null).Sum(value => value.Total);
-            unlinkedInvoiceCount = await db.ProjectInvoices.AsNoTracking().CountAsync(value => value.ProjectId == projectId && value.OrderId == null, cancellationToken);
+            unlinkedIssuedNet = invoiceGroups.Where(value => value.OrderId is null).Sum(value => value.Net);
+            unlinkedInvoiceCount = invoiceGroups.Where(value => value.OrderId is null).Sum(value => value.Count);
         }
 
         var activeTotal = activeMeta.Sum(value => value.Total);
         var activeAmount = activeMeta.Sum(value => value.Amount);
+        var shippedNetByOrder = new Dictionary<Guid, decimal>();
         var pairs = activeMeta.Select(order =>
         {
-            var (_, shippedGross) = OrderRules.ShipmentAmounts(
+            var (shippedNet, shippedGross) = OrderRules.ShipmentAmounts(
                 shippedByOrder.GetValueOrDefault(order.Id),
                 order.TaxIncluded,
                 order.TaxType,
@@ -73,6 +72,7 @@ public sealed class OrderService(QuoteDbContext db, ProjectAccessService access,
                 order.Amount,
                 order.Total,
                 order.Currency);
+            shippedNetByOrder[order.Id] = shippedNet;
             return new OrderBillingPair(shippedGross, invoiceByOrder.GetValueOrDefault(order.Id)?.Total ?? 0m);
         }).ToList();
 
@@ -99,9 +99,14 @@ public sealed class OrderService(QuoteDbContext db, ProjectAccessService access,
                 orderAmount = activeAmount,
                 orderTotal = activeTotal,
                 shippedTotal = pairs.Sum(value => value.ShippedTotal),
-                invoicedTotal = canReadInvoices ? (decimal?)issuedAllTotal : null,
-                paidTotal = canReadInvoices ? (decimal?)issuedAllPaid : null,
+                // 未稅金額只供對照顯示；開票與出貨的比較一律用含稅金額，避免稅額四捨五入造成誤差。
+                shippedNet = shippedNetByOrder.Values.Sum(),
+                // 已取消訂單的發票不計入，和已出貨、待補開同一口徑，「已出貨 − 已開票」才對得上待補開。
+                invoicedTotal = canReadInvoices ? (decimal?)(pairs.Sum(value => value.InvoicedTotal) + unlinkedIssuedTotal) : null,
+                invoicedNet = canReadInvoices ? (decimal?)(activeMeta.Sum(order => invoiceByOrder.GetValueOrDefault(order.Id)?.Net ?? 0m) + unlinkedIssuedNet) : null,
                 pendingInvoiceTotal = canReadInvoices ? (decimal?)OrderRules.PendingInvoiceTotal(pairs, unlinkedIssuedTotal) : null,
+                // 開票應等於出貨：超過的部分是預開或多開，要追蹤後續出貨沖抵或作廢重開。
+                overInvoicedTotal = canReadInvoices ? (decimal?)OrderRules.OverInvoicedTotal(pairs, unlinkedIssuedTotal) : null,
                 unlinkedInvoiceCount = canReadInvoices ? unlinkedInvoiceCount : 0,
             },
             total,
@@ -110,7 +115,7 @@ public sealed class OrderService(QuoteDbContext db, ProjectAccessService access,
             items = rows.Select(value =>
             {
                 var alloc = value.Status == "cancelled" ? 0m : shippedByOrder.GetValueOrDefault(value.Id);
-                var (_, rowShippedTotal) = OrderRules.ShipmentAmounts(alloc, value.TaxIncluded, value.TaxType, value.TaxRate, value.Amount, value.Total, value.Currency);
+                var (rowShippedNet, rowShippedTotal) = OrderRules.ShipmentAmounts(alloc, value.TaxIncluded, value.TaxType, value.TaxRate, value.Amount, value.Total, value.Currency);
                 var inv = invoiceByOrder.GetValueOrDefault(value.Id);
                 return new
                 {
@@ -129,9 +134,11 @@ public sealed class OrderService(QuoteDbContext db, ProjectAccessService access,
                     value.PaymentBase,
                     shippedAmount = alloc,
                     shippedTotal = rowShippedTotal,
+                    shippedNet = rowShippedNet,
+                    invoicedNet = canReadInvoices ? (decimal?)(inv?.Net ?? 0m) : null,
                     invoicedAmount = canReadInvoices ? (decimal?)(inv?.Total ?? 0m) : null,
-                    paidAmount = canReadInvoices ? (decimal?)(inv?.Paid ?? 0m) : null,
                     pendingInvoiceAmount = canReadInvoices ? (decimal?)(value.Status == "cancelled" ? 0m : Math.Max(rowShippedTotal - (inv?.Total ?? 0m), 0m)) : null,
+                    overInvoicedAmount = canReadInvoices ? (decimal?)(value.Status == "cancelled" ? 0m : Math.Max((inv?.Total ?? 0m) - rowShippedTotal, 0m)) : null,
                     activeInvoiceCount = canReadInvoices ? (int?)(inv?.Count ?? 0) : null,
                     value.Status,
                     value.Note,
@@ -251,7 +258,7 @@ public sealed class OrderService(QuoteDbContext db, ProjectAccessService access,
     /// </summary>
     /// <param name="scope">目前請求的權限範圍。</param>
     /// <param name="quoteId">來源報價識別碼。</param>
-    /// <param name="input">訂單日期、客戶 PO 號與備註。</param>
+    /// <param name="input">訂單日期、自訂單號與備註。</param>
     /// <param name="cancellationToken">非同步取消權杖。</param>
     /// <returns>新訂單的識別碼與系統編號。</returns>
     public async Task<ServiceResult<object>> CreateFromQuoteAsync(RequestScope scope, Guid quoteId, CreateOrderInput input, CancellationToken cancellationToken)
@@ -267,7 +274,7 @@ public sealed class OrderService(QuoteDbContext db, ProjectAccessService access,
         if (!project.CanWriteChild(scope, "orders", "create")) return ServiceResult<object>.Forbidden("您對此專案的訂單只有檢視權限。");
         if (quote.Status != QuoteStatuses.Accepted) return ServiceResult<object>.BadRequest("只有客戶已接受（定案）的報價可以產生訂單。");
         if (input.OrderDate is null) return ServiceResult<object>.BadRequest("請輸入訂單日期。");
-        if (input.CustomerPoNo?.Trim().Length > 100) return ServiceResult<object>.BadRequest("客戶 PO 號不可超過 100 字。");
+        if (input.CustomerPoNo?.Trim().Length > 100) return ServiceResult<object>.BadRequest("自訂單號不可超過 100 字。");
         var existing = await db.ProjectOrders.AsNoTracking().Where(value => value.ActiveQuoteId == quoteId).Select(value => value.OrderNo).FirstOrDefaultAsync(cancellationToken);
         if (existing is not null) return ServiceResult<object>.Conflict($"這份報價已有有效訂單 {existing}；要重新產生請先取消原訂單。");
 
@@ -292,7 +299,7 @@ public sealed class OrderService(QuoteDbContext db, ProjectAccessService access,
     }
 
     /// <summary>
-    /// 修改訂單表頭：只接受訂單日期、客戶 PO 號、狀態與備註（明細與付款條件鎖定）。
+    /// 修改訂單表頭：只接受訂單日期、自訂單號、狀態與備註（明細與付款條件鎖定）。
     /// </summary>
     /// <param name="scope">目前請求的權限範圍。</param>
     /// <param name="orderId">訂單識別碼。</param>
@@ -308,7 +315,7 @@ public sealed class OrderService(QuoteDbContext db, ProjectAccessService access,
         if (!project.CanWriteChild(scope, "orders")) return ServiceResult<object>.Forbidden("您對此專案的訂單只有檢視權限。");
         if (input.OrderDate is null) return ServiceResult<object>.BadRequest("請輸入訂單日期。");
         if (input.Status is not null && !Statuses.Contains(input.Status)) return ServiceResult<object>.BadRequest("訂單狀態不正確。");
-        if (input.CustomerPoNo?.Trim().Length > 100) return ServiceResult<object>.BadRequest("客戶 PO 號不可超過 100 字。");
+        if (input.CustomerPoNo?.Trim().Length > 100) return ServiceResult<object>.BadRequest("自訂單號不可超過 100 字。");
 
         var status = input.Status ?? order.Status;
         if (status == "cancelled" && order.Status != "cancelled"

@@ -320,7 +320,7 @@ public static class ProjectStatuses
     /// <summary>保固中：有保固書且已到保固開始日；由系統依保固書自動設定。</summary>
     public const string UnderWarranty = "under_warranty";
 
-    /// <summary>已過保：保固已到期但銀行本票尚未取回；由系統依保固書自動設定。</summary>
+    /// <summary>已過保：保固已到期但保固本票尚未取回；由系統依保固書自動設定。</summary>
     public const string WarrantyExpired = "warranty_expired";
 
     /// <summary>已結案：保固書全部完成（本票已取回或沒附本票且已到期）時由系統自動結案，或由具結案權限者手動結案。</summary>

@@ -56,12 +56,12 @@ export interface ProjectProfitSummary {
   estimatedProfit: number;
   /** 預估毛利率（%） */
   estimatedMarginRate: number | null;
-  /** 合約收入基準（所有定案報價未稅額合計；未定案時為已開票未稅收入） */
+  /** 合約收入基準（所有定案報價未稅額合計；未定案時為已出貨未稅收入） */
   contractRevenue: number;
-  /** 已開票未稅收入 */
+  /** 未取消出貨單認列之未稅收入合計 */
+  shippedRevenue: number;
+  /** 已開票未稅收入（供與已出貨收入核對） */
   invoicedRevenue: number;
-  /** 累計已收款金額 */
-  collectedAmount: number;
   /** 實際未稅成本支出合計 */
   actualCost: number;
   /** 實際含稅成本支出合計 */
@@ -70,8 +70,8 @@ export interface ProjectProfitSummary {
   actualProfit: number;
   /** 實際毛利率（%） */
   actualMarginRate: number | null;
-  /** 已開票實質損益（已開票收入 − 實際成本） */
-  invoicedProfit: number;
+  /** 已出貨實質損益（已出貨未稅收入 − 實際成本） */
+  shippedProfit: number;
   /** 成本執行率（%） */
   costUtilizationRate: number | null;
   /** 是否超過預估成本 */

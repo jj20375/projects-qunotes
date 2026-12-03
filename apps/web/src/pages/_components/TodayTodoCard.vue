@@ -9,7 +9,7 @@ import { computed, reactive, ref, watch } from 'vue';
 import { message } from 'ant-design-vue';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/vue-query';
 import DataTable, { type TableChange } from '@/app/components/DataTable.vue';
-import { completeFollowUpApi, FOLLOW_UP_TODO_RANGES, followUpDue, listFollowUpTodoApi, type FollowUpTodoRow } from '@/shared/services/followup-service';
+import { completeFollowUpApi, FOLLOW_UP_TODO_RANGES, followUpDue, followUpWhen, listFollowUpTodoApi, type FollowUpTodoRow } from '@/shared/services/followup-service';
 import { useMe } from '@/app/composables/use-me';
 import { dataColumns } from '@/shared/table/data-table';
 import { projectStatusColor, projectStatusLabel } from '@/shared/types/business';
@@ -70,9 +70,9 @@ async function complete(row: FollowUpTodoRow) {
 const col = dataColumns<FollowUpTodoRow>();
 const columns = [
   col.accessor('nextFollowUpOn', { header: '約定日期', meta: { width: 150 } }),
+  col.accessor('nextAction', { header: '要做的事' }),
   col.accessor('name', { header: '專案' }),
   col.accessor('clientName', { header: '客戶', meta: { width: 140 } }),
-  col.accessor('nextAction', { header: '要做的事' }),
   col.accessor((row) => row.owner.displayName ?? '', { id: 'owner', header: '負責人', meta: { width: 100 } }),
   col.display({ id: 'ops', header: '', meta: { width: 150 } }),
 ];
@@ -104,7 +104,7 @@ const columns = [
     >
       <template #cell="{ columnId, record }">
         <template v-if="columnId === 'nextFollowUpOn'">
-          <span :class="['due', followUpDue(record.nextFollowUpOn, record.status).state]">{{ record.nextFollowUpOn }}</span>
+          <span :class="['due', followUpDue(record.nextFollowUpOn, record.status).state]">{{ followUpWhen(record.nextFollowUpOn, record.nextFollowUpTime) }}</span>
           <div class="muted small">{{ dueText(record) }}</div>
         </template>
         <template v-else-if="columnId === 'name'">
@@ -135,6 +135,10 @@ const columns = [
 }
 .ranges {
   margin-bottom: 12px;
+}
+/* 約定日期帶時間時不換行，日期與時間才不會被拆成兩行。 */
+.due {
+  white-space: nowrap;
 }
 .due.overdue {
   color: #cf1322;

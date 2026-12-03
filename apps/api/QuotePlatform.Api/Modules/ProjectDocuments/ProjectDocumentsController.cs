@@ -7,7 +7,7 @@ namespace QuotePlatform.Api.Modules.ProjectDocuments;
 /// 從定案報價產生訂單之輸入契約；其餘內容（客戶、明細、金額、付款條件）一律由報價複製。
 /// </summary>
 /// <param name="OrderDate">訂單日期。</param>
-/// <param name="CustomerPoNo">客戶採購單（PO）號碼，選填。</param>
+/// <param name="CustomerPoNo">自訂單號（可填客戶 PO 或自行編列的號碼），選填。</param>
 /// <param name="Note">內部備註說明。</param>
 public sealed record CreateOrderInput(DateOnly? OrderDate, string? CustomerPoNo, string? Note);
 
@@ -15,7 +15,7 @@ public sealed record CreateOrderInput(DateOnly? OrderDate, string? CustomerPoNo,
 /// 訂單表頭修改之輸入契約；明細與付款條件鎖定，不能從這裡修改。
 /// </summary>
 /// <param name="OrderDate">訂單日期。</param>
-/// <param name="CustomerPoNo">客戶採購單（PO）號碼，選填。</param>
+/// <param name="CustomerPoNo">自訂單號（可填客戶 PO 或自行編列的號碼），選填。</param>
 /// <param name="Status">訂單狀態（received 已接單、in_progress 處理中、delivered 已交貨、cancelled 已取消）。</param>
 /// <param name="Note">內部備註說明。</param>
 public sealed record OrderInput(DateOnly? OrderDate, string? CustomerPoNo, string? Status, string? Note);
@@ -58,7 +58,7 @@ public sealed record ShipmentInput(
 /// <param name="EndDate">保固截止日期。</param>
 /// <param name="Terms">保固服務約定條款。</param>
 /// <param name="Note">備註說明。</param>
-/// <param name="HasPromissoryNote">是否附銀行本票。</param>
+/// <param name="HasPromissoryNote">是否附保固本票。</param>
 /// <param name="PromissoryNoteAmount">本票金額（選填，須附本票）。</param>
 /// <param name="PromissoryNoteReturnedOn">本票取回日期；null 表示尚未取回，可由有值改回 null（回溯為未取回）。</param>
 public sealed record WarrantyInput(
@@ -82,16 +82,8 @@ public sealed record WarrantyInput(
 /// <param name="BuyerTaxId">買受人統一編號。</param>
 /// <param name="SalesAmount">銷售額（未稅）。</param>
 /// <param name="TaxAmount">營業稅額。</param>
-/// <param name="DueDate">預計應收日期。</param>
 /// <param name="Note">備註說明。</param>
-public sealed record InvoiceInput(Guid? OrderId, string? InvoiceNo, DateOnly? InvoiceDate, string? InvoiceType, string? BuyerName, string? BuyerTaxId, decimal? SalesAmount, decimal? TaxAmount, DateOnly? DueDate, string? Note);
-
-/// <summary>
-/// 發票收款登記資料輸入契約。
-/// </summary>
-/// <param name="PaidAmount">本次實收金額。</param>
-/// <param name="PaidAt">收款入帳日期。</param>
-public sealed record PaymentInput(decimal PaidAmount, DateOnly? PaidAt);
+public sealed record InvoiceInput(Guid? OrderId, string? InvoiceNo, DateOnly? InvoiceDate, string? InvoiceType, string? BuyerName, string? BuyerTaxId, decimal? SalesAmount, decimal? TaxAmount, string? Note);
 
 /// <summary>
 /// 發票作廢請求契約。
@@ -137,7 +129,7 @@ public sealed class ProjectDocumentsController(ProjectDocumentService service, O
     /// 從定案報價產生訂單：完整複製報價的客戶資料、明細、金額與付款條件；一份報價同時只能有一張有效訂單。
     /// </summary>
     /// <param name="quoteId">來源報價唯一識別碼（須為客戶已接受）。</param>
-    /// <param name="input">訂單日期、客戶 PO 號與備註。</param>
+    /// <param name="input">訂單日期、自訂單號與備註。</param>
     /// <param name="cancellationToken">非同步取消權杖。</param>
     /// <returns>傳回新訂單的識別碼與系統編號；已有有效訂單時回 409。</returns>
     [HttpPost("quotes/{quoteId:guid}/order")]
@@ -145,7 +137,7 @@ public sealed class ProjectDocumentsController(ProjectDocumentService service, O
         TryCompany("orders", "create", out var scope) ? ToResult(await orders.CreateFromQuoteAsync(scope, quoteId, input, cancellationToken)) : Forbidden();
 
     /// <summary>
-    /// 修改訂單表頭（訂單日期、客戶 PO 號、狀態、備註）；明細與付款條件鎖定。
+    /// 修改訂單表頭（訂單日期、自訂單號、狀態、備註）；明細與付款條件鎖定。
     /// </summary>
     /// <param name="orderId">訂單唯一識別碼。</param>
     /// <param name="input">訂單表頭更新內容。</param>
@@ -324,17 +316,6 @@ public sealed class ProjectDocumentsController(ProjectDocumentService service, O
     [HttpPut("invoices/{invoiceId:guid}")]
     public async Task<ActionResult> UpdateInvoice(Guid invoiceId, InvoiceInput input, CancellationToken cancellationToken) =>
         TryCompany("invoices", "update", out var scope) ? ToResult(await service.SaveInvoiceAsync(scope, null, invoiceId, input, cancellationToken)) : Forbidden();
-
-    /// <summary>
-    /// 登記發票收款紀錄。
-    /// </summary>
-    /// <param name="invoiceId">發票唯一識別碼。</param>
-    /// <param name="input">收款金額與入帳日期。</param>
-    /// <param name="cancellationToken">非同步取消權杖。</param>
-    /// <returns>傳回收款更新結果。</returns>
-    [HttpPost("invoices/{invoiceId:guid}/payment")]
-    public async Task<ActionResult> RecordPayment(Guid invoiceId, PaymentInput input, CancellationToken cancellationToken) =>
-        TryCompany("invoices", "update", out var scope, "mark_paid") ? ToResult(await service.RecordPaymentAsync(scope, invoiceId, input, cancellationToken)) : Forbidden();
 
     /// <summary>
     /// 將指定發票標記為作廢。

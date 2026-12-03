@@ -87,7 +87,7 @@
 | company | `quotes` | `/quotes` | `import_excel`：範本匯入、`import_legacy`：舊報價匯入、`import_ocr`：圖像識別、`export_pdf`：PDF、`export_excel`：Excel、`approve`：核准、`view_cost`：檢視成本與毛利 |
 | company | `orders` | `/projects/:id/orders` | `download`：下載附件（出貨單沿用此權限） |
 | company | `warranties` | `/projects/:id/warranties` | `download`：下載附件 |
-| company | `invoices` | `/projects/:id/invoices` | `download`：下載附件、`mark_paid`：登記收款、`void`：作廢 |
+| company | `invoices` | `/projects/:id/invoices` | `download`：下載附件、`void`：作廢 |
 | company | `dashboard` | `/` | `view_amount`：檢視金額、`view_all_staff`：檢視全員排行 |
 | company | `office` | `/office` | — |
 
@@ -113,7 +113,7 @@
 | `company-admin` | company | company | 公司內全部權限，也是公司角色上限 |
 | `sales-manager` | company | department_tree | 客戶、專案、報價（含 approve、view_cost）、訂單、保固、發票讀取、Dashboard 全員、跟進紀錄讀寫、虛擬辦公室（`office:read`） |
 | `sales` | company | own | 客戶、專案、報價（不含 approve）、訂單、保固讀寫、Dashboard 自己、跟進紀錄讀寫、虛擬辦公室（`office:read`） |
-| `accountant` | company | company | 專案讀取、訂單、發票（含 mark_paid、void）、Dashboard 金額、虛擬辦公室（`office:read`） |
+| `accountant` | company | company | 專案讀取、訂單、發票（含 void）、Dashboard 金額、虛擬辦公室（`office:read`） |
 | `viewer` | company | own | 全部唯讀（含虛擬辦公室） |
 
 系統內建角色的代碼、名稱不可修改或刪除；公司可自建角色，但不得超過 `company-admin`。

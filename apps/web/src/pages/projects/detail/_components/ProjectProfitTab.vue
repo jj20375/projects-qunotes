@@ -55,12 +55,13 @@ const data = computed(() => profitQuery.data.value);
 const summary = computed(() => data.value?.summary);
 const sorting = computed(() => paramsToSorting(query.sort, query.desc, 'expenseDate'));
 
-const basisLabel = computed(() => {
+// 計算依據拆成標題與報價單號清單，報價單號才能一個一個條列，不會擠成一長串。
+const basisLabel = computed((): { title: string; quotes: string[] } => {
   const quotes = data.value?.baselineQuotes ?? [];
-  if (quotes.length === 0) return '尚無報價單';
+  if (quotes.length === 0) return { title: '尚無報價單', quotes: [] };
   const labels = quotes.map((quote) => (quote.revisionNo > 0 ? `${quote.quoteNo}-R${quote.revisionNo}` : quote.quoteNo));
-  if (summary.value?.basis !== 'accepted') return `最新報價 ${labels[0]}（尚未定案）`;
-  return quotes.length === 1 ? `定案報價 ${labels[0]}` : `${quotes.length} 份定案報價合計（${labels.join('、')}）`;
+  if (summary.value?.basis !== 'accepted') return { title: '最新報價（尚未定案）', quotes: [labels[0]] };
+  return { title: quotes.length === 1 ? '定案報價' : `${quotes.length} 份定案報價合計`, quotes: labels };
 });
 
 const marginDiff = computed(() => {
@@ -250,14 +251,18 @@ function confirmDelete(row: ProjectExpenseRow) {
       <div class="kpi-card">
         <div class="kpi-label">預估毛利（未稅）</div>
         <div class="kpi-value">{{ formatMoney(summary.estimatedProfit) }}</div>
-        <div class="kpi-meta">
-          <span>毛利率 <strong>{{ formatRate(summary.estimatedMarginRate) }}</strong></span>
-          <span class="dot">·</span>
-          <span>{{ basisLabel }}</span>
-        </div>
-        <div class="kpi-sub">
-          預估收入 {{ formatMoney(summary.estimatedRevenue) }} ／ 預估成本 {{ formatMoney(summary.estimatedCost) }}
-        </div>
+        <ul class="kpi-list">
+          <li><span class="k">毛利率</span><strong class="v">{{ formatRate(summary.estimatedMarginRate) }}</strong></li>
+          <li><span class="k">預估收入</span><span class="v">{{ formatMoney(summary.estimatedRevenue) }}</span></li>
+          <li><span class="k">預估成本</span><span class="v">{{ formatMoney(summary.estimatedCost) }}</span></li>
+          <li class="basis">
+            <span class="k">計算依據</span>
+            <span class="v">{{ basisLabel.title }}</span>
+            <div v-if="basisLabel.quotes.length" class="quote-nos">
+              <span v-for="no in basisLabel.quotes" :key="no" class="quote-no">{{ no }}</span>
+            </div>
+          </li>
+        </ul>
       </div>
 
       <div class="kpi-card" :class="{ warn: summary.actualProfit < 0 }">
@@ -265,15 +270,25 @@ function confirmDelete(row: ProjectExpenseRow) {
         <div class="kpi-value" :class="{ negative: summary.actualProfit < 0 }">
           {{ formatMoney(summary.actualProfit) }}
         </div>
-        <div class="kpi-meta">
-          <span>實際毛利率 <strong>{{ formatRate(summary.actualMarginRate) }}</strong></span>
-          <a-tag v-if="marginDiff !== null" :color="marginDiff >= 0 ? 'green' : 'red'" style="margin-left: 6px">
-            {{ marginDiff >= 0 ? `+${marginDiff.toFixed(1)}%` : `${marginDiff.toFixed(1)}%` }}
-          </a-tag>
-        </div>
-        <div class="kpi-sub">
-          {{ summary.basis === 'accepted' ? '定案收入' : '已開票收入' }} {{ formatMoney(summary.contractRevenue) }} − 實際成本 {{ formatMoney(summary.actualCost) }}
-        </div>
+        <ul class="kpi-list">
+          <li>
+            <span class="k">毛利率</span>
+            <span class="v">
+              <strong>{{ formatRate(summary.actualMarginRate) }}</strong>
+              <a-tag v-if="marginDiff !== null" :color="marginDiff >= 0 ? 'green' : 'red'" class="diff-tag">
+                {{ marginDiff >= 0 ? `+${marginDiff.toFixed(1)}%` : `${marginDiff.toFixed(1)}%` }}
+              </a-tag>
+            </span>
+          </li>
+          <li><span class="k">{{ summary.basis === 'accepted' ? '定案收入' : '已出貨收入' }}</span><span class="v">{{ formatMoney(summary.contractRevenue) }}</span></li>
+          <li><span class="k">實際成本</span><span class="v">{{ formatMoney(summary.actualCost) }}</span></li>
+          <li v-if="summary.estimatedCost > 0">
+            <span class="k">與預估成本相比</span>
+            <span class="v" :class="{ negative: summary.actualCost > summary.estimatedCost }">
+              {{ summary.actualCost > summary.estimatedCost ? '超支' : '節省' }} {{ formatMoney(Math.abs(summary.actualCost - summary.estimatedCost)) }}
+            </span>
+          </li>
+        </ul>
       </div>
 
       <div class="kpi-card" :class="{ warn: summary.isOverBudget }">
@@ -290,22 +305,22 @@ function confirmDelete(row: ProjectExpenseRow) {
           size="small"
           style="margin: 6px 0 4px"
         />
-        <div class="kpi-sub">
-          含稅總支出 {{ formatMoney(summary.actualCostTaxIncluded) }}
-        </div>
+        <ul class="kpi-list">
+          <li><span class="k">預估成本</span><span class="v">{{ formatMoney(summary.estimatedCost) }}</span></li>
+          <li><span class="k">含稅總支出</span><span class="v">{{ formatMoney(summary.actualCostTaxIncluded) }}</span></li>
+        </ul>
       </div>
 
       <div class="kpi-card">
-        <div class="kpi-label">已開票實質損益</div>
-        <div class="kpi-value" :class="{ negative: summary.invoicedProfit < 0 }">
-          {{ formatMoney(summary.invoicedProfit) }}
+        <div class="kpi-label">已出貨實質損益</div>
+        <div class="kpi-value" :class="{ negative: summary.shippedProfit < 0 }">
+          {{ formatMoney(summary.shippedProfit) }}
         </div>
-        <div class="kpi-meta">
-          <span>已開票未稅 {{ formatMoney(summary.invoicedRevenue) }}</span>
-        </div>
-        <div class="kpi-sub">
-          累計已收款 {{ formatMoney(summary.collectedAmount) }}
-        </div>
+        <ul class="kpi-list">
+          <li><span class="k">已出貨入帳（未稅）</span><span class="v">{{ formatMoney(summary.shippedRevenue) }}</span></li>
+          <li><span class="k">實際成本</span><span class="v">{{ formatMoney(summary.actualCost) }}</span></li>
+          <li><span class="k">已開票核對（未稅）</span><span class="v">{{ formatMoney(summary.invoicedRevenue) }}</span></li>
+        </ul>
       </div>
     </div>
 
@@ -514,18 +529,56 @@ function confirmDelete(row: ProjectExpenseRow) {
 .kpi-value.negative {
   color: #cf1322;
 }
-.kpi-meta {
+/* 卡片下半部一律用「項目 ……… 數值」的條列：項目靠左、數值靠右對齊，各卡片之間才比得齊。 */
+.kpi-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 8px 0 0;
+  border-top: 1px dashed #e8e8e8;
   font-size: 12px;
-  color: #595959;
-  margin-top: 4px;
 }
-.kpi-sub {
-  font-size: 12px;
+.kpi-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 2px 0;
+}
+.kpi-list .k {
   color: #8c8c8c;
-  margin-top: 4px;
+  white-space: nowrap;
 }
-.dot {
-  margin: 0 4px;
+.kpi-list .v {
+  color: #262626;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.kpi-list .v.negative {
+  color: #cf1322;
+  font-weight: 600;
+}
+.kpi-list .basis {
+  flex-wrap: wrap;
+}
+.quote-nos {
+  flex: 0 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 2px;
+}
+.quote-no {
+  padding: 0 6px;
+  border-radius: 4px;
+  background: #f5f5f5;
+  color: #595959;
+  font-size: 11px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.diff-tag {
+  margin: 0 0 0 6px;
 }
 .category-strip {
   display: flex;

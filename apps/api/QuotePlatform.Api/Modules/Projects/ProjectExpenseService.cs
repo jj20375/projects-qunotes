@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using QuotePlatform.Api.Infrastructure;
 using QuotePlatform.Api.Modules.Common;
+using QuotePlatform.Api.Modules.ProjectDocuments;
+using QuotePlatform.Api.Modules.Quotes;
 
 namespace QuotePlatform.Api.Modules.Projects;
 
@@ -111,15 +113,33 @@ public sealed class ProjectExpenseService(QuoteDbContext db, ProjectAccessServic
         }
         var basis = baselineQuotes.Count == 0 ? "none" : baselineQuotes[0].Status == QuoteStatuses.Accepted ? "accepted" : "latest_quote";
 
-        var invoiceTotals = await db.ProjectInvoices.AsNoTracking()
+        // 營收認列依未取消出貨單：逐張有效訂單將分配金額換算為未稅收入後加總；已開票未稅額另行彙總供核對。
+        var activeOrders = await db.ProjectOrders.AsNoTracking()
+            .Where(value => value.ProjectId == projectId && value.Status != "cancelled")
+            .Select(value => new { value.Id, value.TaxIncluded, value.TaxType, value.TaxRate, value.Amount, value.Total, value.Currency })
+            .ToListAsync(cancellationToken);
+        var activeOrderIds = activeOrders.Select(value => value.Id).ToList();
+        var shippedAllocatedByOrder = activeOrderIds.Count == 0
+            ? []
+            : await db.ShipmentPaymentAllocations.AsNoTracking()
+                .Join(db.ProjectShipments.AsNoTracking().Where(value => activeOrderIds.Contains(value.OrderId) && value.Status != "cancelled"),
+                    allocation => allocation.ShipmentId, shipment => shipment.Id,
+                    (allocation, shipment) => new { shipment.OrderId, allocation.Amount })
+                .GroupBy(value => value.OrderId)
+                .Select(group => new { OrderId = group.Key, Amount = group.Sum(value => value.Amount) })
+                .ToDictionaryAsync(value => value.OrderId, value => value.Amount, cancellationToken);
+        var shippedRevenue = activeOrders.Sum(order => OrderRules.ShipmentAmounts(
+            shippedAllocatedByOrder.GetValueOrDefault(order.Id),
+            order.TaxIncluded,
+            order.TaxType,
+            order.TaxRate,
+            order.Amount,
+            order.Total,
+            order.Currency).NetAmount);
+
+        var invoicedSalesAmount = await db.ProjectInvoices.AsNoTracking()
             .Where(value => value.ProjectId == projectId && value.Status != "void")
-            .GroupBy(_ => 1)
-            .Select(group => new
-            {
-                SalesAmount = group.Sum(value => value.SalesAmount),
-                PaidAmount = group.Sum(value => value.PaidAmount),
-            })
-            .SingleOrDefaultAsync(cancellationToken);
+            .SumAsync(value => (decimal?)value.SalesAmount, cancellationToken) ?? 0m;
 
         var allExpenses = db.ProjectExpenses.AsNoTracking().Where(value => value.ProjectId == projectId);
         var categoryBreakdownRaw = await allExpenses
@@ -141,8 +161,8 @@ public sealed class ProjectExpenseService(QuoteDbContext db, ProjectAccessServic
             basis,
             baselineQuotes.Sum(value => value.NetAmount),
             baselineQuotes.Sum(value => value.CostTotal ?? 0m),
-            invoiceTotals?.SalesAmount ?? 0m,
-            invoiceTotals?.PaidAmount ?? 0m,
+            shippedRevenue,
+            invoicedSalesAmount,
             actualCost);
 
         var filtered = allExpenses;
@@ -217,13 +237,13 @@ public sealed class ProjectExpenseService(QuoteDbContext db, ProjectAccessServic
                 summary.EstimatedProfit,
                 summary.EstimatedMarginRate,
                 summary.ContractRevenue,
+                summary.ShippedRevenue,
                 summary.InvoicedRevenue,
-                summary.CollectedAmount,
                 summary.ActualCost,
                 actualCostTaxIncluded,
                 summary.ActualProfit,
                 summary.ActualMarginRate,
-                summary.InvoicedProfit,
+                summary.ShippedProfit,
                 summary.CostUtilizationRate,
                 summary.IsOverBudget,
             },

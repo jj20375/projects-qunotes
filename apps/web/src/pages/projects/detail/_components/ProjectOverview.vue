@@ -111,6 +111,7 @@ const vars = computed(() => ({
                 <span class="nowrap">{{ o.warranty.startDate }}</span> ~ <span class="nowrap">{{ o.warranty.endDate }}</span>
               </template>
               <template v-else>—</template>
+              <div v-if="o.warranty.count > 1" class="muted warranty-count">共 {{ o.warranty.count }} 張保固，期間可能重疊，見「保固書」頁籤</div>
               <div v-if="wTag"><a-tag :color="wTag.color" class="tag block">{{ wTag.text }}</a-tag></div>
             </dd>
           </template>
@@ -169,6 +170,7 @@ const vars = computed(() => ({
               <span class="nowrap">已出貨 {{ formatMoney(o.billing.shipped) }}</span>
               <span class="nowrap">已開票 {{ formatMoney(o.billing.invoiced) }}</span>
             </div>
+            <div v-if="o.billing.overInvoiced > 0" class="over">多開發票 {{ formatMoney(o.billing.overInvoiced) }}（開票超過出貨，請追蹤）</div>
           </div>
         </div>
       </section>
@@ -177,6 +179,12 @@ const vars = computed(() => ({
 </template>
 
 <style scoped>
+/* 開票超過出貨：與待開發票是不同訂單各自的問題，可能同時出現，所以另起一行。 */
+.over {
+  font-size: 12px;
+  font-weight: 500;
+  color: #cf1322;
+}
 .title-row {
   display: flex;
   justify-content: space-between;

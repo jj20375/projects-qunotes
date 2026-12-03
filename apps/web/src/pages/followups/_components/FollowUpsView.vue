@@ -15,6 +15,7 @@ import {
   FOLLOW_UP_STATUSES,
   FOLLOW_UP_TYPES,
   followUpDue,
+  followUpWhen,
   followUpTypeLabel,
   listFollowUpsApi,
   type FollowUpRow,
@@ -94,7 +95,7 @@ const columns = [
   col.accessor('clientName', { header: '客戶', meta: { width: 160 } }),
   col.accessor('contactName', { header: '對象', meta: { width: 100 } }),
   col.accessor('summary', { header: '主旨' }),
-  col.accessor('nextFollowUpOn', { header: '約定日期', enableSorting: true, meta: { width: 120 } }),
+  col.accessor('nextFollowUpOn', { header: '約定日期', enableSorting: true, meta: { width: 150 } }),
   col.accessor('status', { header: '狀態', meta: { width: 90 } }),
   col.accessor((row) => row.createdBy.displayName ?? '', { id: 'createdBy', header: '撰寫人', meta: { width: 100 } }),
 ];
@@ -168,7 +169,7 @@ const columns = [
           </template>
           <template v-else-if="columnId === 'nextFollowUpOn'">
             <span v-if="record.nextFollowUpOn" :class="['due', isOpen(record) ? followUpDue(record.nextFollowUpOn, record.project?.status).state : 'inactive']">
-              {{ record.nextFollowUpOn }}
+              {{ followUpWhen(record.nextFollowUpOn, record.nextFollowUpTime) }}
             </span>
             <span v-else class="muted">—</span>
           </template>
@@ -199,6 +200,10 @@ const columns = [
 }
 .muted {
   color: #888;
+}
+/* 約定日期帶時間時不換行，日期與時間才不會被拆成兩行。 */
+.due {
+  white-space: nowrap;
 }
 .due.overdue {
   color: #cf1322;

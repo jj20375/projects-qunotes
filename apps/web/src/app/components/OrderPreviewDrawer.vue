@@ -5,7 +5,7 @@
  *
  * - 顯示客戶資料、明細、金額、付款條件（每期金額、已出貨分配、餘額、交貨條件）與底下出貨單／發票統計。
  * - 付款條件每期可展開，列出分到這一期的出貨單；點單號開出貨單內容彈窗（ShipmentPreviewModal）。
- * - 明細與付款條件鎖定；有權限時可在這裡修改訂單表頭（訂單日期、客戶 PO 號、狀態、備註）。
+ * - 明細與付款條件鎖定；有權限時可在這裡修改訂單表頭（訂單日期、自訂單號、狀態、備註）。
  * - 開立發票、建立出貨單選對應訂單時，也用這個抽屜確認訂單內容；來源報價可再開報價預覽（QuotePreviewDrawer）。
  */
 import { computed, reactive, ref } from 'vue';
@@ -41,7 +41,7 @@ const statusLabels: Record<OrderStatus, [string, string]> = {
   cancelled: ['已取消', 'default'],
 };
 const sameProject = computed(() => !!o.value && o.value.project.id === props.currentProjectId);
-/** 尚未開立發票的含稅金額；超開時為負數，顯示成 0 並另外提示。 */
+/** 尚未開立發票的含稅金額（對訂單總額）；開票超過訂單總額時為負數，顯示成 0 並另外提示。出貨與多開的核對在專案的「出貨／發票請款」頁籤。 */
 const uninvoiced = computed(() => (o.value ? o.value.total - o.value.invoicedAmount : 0));
 const taxLabel = computed(() => {
   if (!o.value) return '';
@@ -137,7 +137,7 @@ async function saveHeader() {
           <a-form layout="vertical">
             <a-row :gutter="12">
               <a-col :span="8"><a-form-item label="訂單日期" required><a-date-picker v-model:value="form.date" :allow-clear="false" style="width: 100%" /></a-form-item></a-col>
-              <a-col :span="8"><a-form-item label="客戶 PO 號"><a-input v-model:value="form.customerPoNo" :maxlength="100" /></a-form-item></a-col>
+              <a-col :span="8"><a-form-item label="自訂單號"><a-input v-model:value="form.customerPoNo" :maxlength="100" /></a-form-item></a-col>
               <a-col :span="8">
                 <a-form-item label="狀態">
                   <a-select v-model:value="form.status" :options="Object.entries(statusLabels).map(([value, [label]]) => ({ value, label }))" />
@@ -158,7 +158,7 @@ async function saveHeader() {
           <a-descriptions-item label="統一編號">{{ o.clientTaxId || '—' }}</a-descriptions-item>
           <a-descriptions-item label="聯絡人">{{ o.contactName || '—' }}</a-descriptions-item>
           <a-descriptions-item label="訂單日期">{{ o.orderDate }}</a-descriptions-item>
-          <a-descriptions-item label="客戶 PO 號">{{ o.customerPoNo || '—' }}</a-descriptions-item>
+          <a-descriptions-item label="自訂單號">{{ o.customerPoNo || '—' }}</a-descriptions-item>
           <a-descriptions-item label="來源報價">
             <template v-if="o.quoteId">
               {{ o.quoteNo }}
@@ -228,7 +228,7 @@ async function saveHeader() {
           <a-descriptions-item label="發票">{{ o.invoiceCount }} 張（{{ formatMoney(o.invoicedAmount) }}）</a-descriptions-item>
           <a-descriptions-item label="尚未開立">
             {{ formatMoney(Math.max(uninvoiced, 0)) }}
-            <a-tag v-if="uninvoiced < 0" color="red">已超開 {{ formatMoney(-uninvoiced) }}</a-tag>
+            <a-tag v-if="uninvoiced < 0" color="red">開票超過訂單總額 {{ formatMoney(-uninvoiced) }}</a-tag>
           </a-descriptions-item>
           <a-descriptions-item label="出貨單">{{ o.shipmentCount }} 張</a-descriptions-item>
         </a-descriptions>

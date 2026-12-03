@@ -17,7 +17,7 @@ public sealed record SalesTargetRowInput(string ScopeType, Guid? TargetId, decim
 
 /// <summary>批次更新年度／口徑業績目標之請求契約。</summary>
 /// <param name="FiscalYear">會計年度（例如 2026）。</param>
-/// <param name="Metric">衡量口徑：<c>accepted</c>、<c>orders</c>、<c>invoiced</c>。</param>
+/// <param name="Metric">衡量口徑：<c>shipped</c>（預設）、<c>accepted</c>、<c>orders</c>、<c>invoiced</c>。</param>
 /// <param name="Items">要儲存的各層級目標清單；四季皆為 0 的列會從資料表清除。</param>
 public sealed record SaveSalesTargetsRequest(int FiscalYear, string? Metric, IReadOnlyList<SalesTargetRowInput>? Items);
 
@@ -35,15 +35,15 @@ public sealed class SalesTargetsController(QuoteDbContext db, AuditService audit
     /// 取得指定會計年度與口徑的全公司、各啟用部門與各啟用成員之業績目標表。
     /// </summary>
     /// <param name="year">會計年度；未傳時使用目前會計年度。</param>
-    /// <param name="metric">衡量口徑；預設 <c>accepted</c>。</param>
+    /// <param name="metric">衡量口徑；預設 <c>shipped</c>（出貨）。</param>
     /// <param name="cancellationToken">非同步取消權杖。</param>
     /// <returns>包含全公司、部門與業務目標列之設定物件。</returns>
     [HttpGet]
     public async Task<ActionResult> Get([FromQuery] int? year, [FromQuery] string? metric, CancellationToken cancellationToken)
     {
         if (!TryCompany("company.settings", "read", out _)) return Forbidden();
-        var resolvedMetric = metric ?? "accepted";
-        if (!DashboardService.Metrics.Contains(resolvedMetric)) return BadRequest(new { message = "業績口徑只能是 accepted、orders 或 invoiced。" });
+        var resolvedMetric = metric ?? DashboardService.DefaultMetric;
+        if (!DashboardService.Metrics.Contains(resolvedMetric)) return BadRequest(new { message = DashboardService.MetricError });
 
         var startMonth = await db.CompanySettings.AsNoTracking().Select(value => (int?)value.FiscalYearStartMonth).SingleOrDefaultAsync(cancellationToken) ?? 1;
         var today = BusinessTime.Today;
@@ -127,8 +127,8 @@ public sealed class SalesTargetsController(QuoteDbContext db, AuditService audit
     public async Task<ActionResult> Save(SaveSalesTargetsRequest request, CancellationToken cancellationToken)
     {
         if (!TryCompany("company.settings", "update", out var scope)) return Forbidden();
-        var metric = request.Metric ?? "accepted";
-        if (!DashboardService.Metrics.Contains(metric)) return BadRequest(new { message = "業績口徑只能是 accepted、orders 或 invoiced。" });
+        var metric = request.Metric ?? DashboardService.DefaultMetric;
+        if (!DashboardService.Metrics.Contains(metric)) return BadRequest(new { message = DashboardService.MetricError });
         var today = BusinessTime.Today;
         if (request.FiscalYear < 2000 || request.FiscalYear > today.Year + 5) return BadRequest(new { message = "年度不正確。" });
         if (request.Items is null) return BadRequest(new { message = "請提供業績目標清單。" });

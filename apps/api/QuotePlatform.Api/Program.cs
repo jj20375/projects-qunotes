@@ -117,6 +117,7 @@ builder.Services.AddScoped<AuditService>();
 builder.Services.AddScoped<CompanyProvisioner>();
 builder.Services.AddScoped<QuoteSeeder>();
 builder.Services.AddScoped<ShowcaseSeeder>();
+builder.Services.AddScoped<ShowcaseComplexProject>();
 builder.Services.AddScoped<DemoDataReset>();
 builder.Services.AddScoped<IdentityService>();
 builder.Services.AddScoped<CompanyService>();

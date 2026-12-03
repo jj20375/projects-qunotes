@@ -26,7 +26,7 @@ export interface Order {
   quoteNo: string | null;
   /** 訂單編號（系統產生） */
   orderNo: string;
-  /** 客戶 PO 號 */
+  /** 自訂單號（可填客戶 PO 或自行編列的號碼） */
   customerPoNo: string | null;
   /** 訂單日期（YYYY-MM-DD） */
   orderDate: string;
@@ -48,12 +48,16 @@ export interface Order {
   shippedAmount: number;
   /** 已分配給未取消出貨單並換算為含稅的金額合計 */
   shippedTotal: number;
+  /** 已出貨金額的未稅部分（對照顯示用） */
+  shippedNet: number;
   /** 該訂單底下正常開立發票的含稅合計；無 invoices:read 權限時為 null */
   invoicedAmount: number | null;
-  /** 該訂單底下正常開立發票的累計已收款金額；無 invoices:read 權限時為 null */
-  paidAmount: number | null;
+  /** 該訂單底下正常開立發票的未稅銷售額合計（對照顯示用）；無 invoices:read 權限時為 null */
+  invoicedNet: number | null;
   /** 該訂單待補開發票含稅金額（預先開票高於已出貨時為 0）；無 invoices:read 權限時為 null */
   pendingInvoiceAmount: number | null;
+  /** 該訂單開票超過已出貨的含稅金額（預開或多開，需追蹤）；已取消訂單為 0；無 invoices:read 權限時為 null */
+  overInvoicedAmount: number | null;
   /** 該訂單底下正常開立（未作廢）的發票張數；無 invoices:read 權限時為 null */
   activeInvoiceCount: number | null;
   /** 訂單狀態 */
@@ -70,14 +74,18 @@ export interface ProjectBillingSummary {
   orderAmount: number;
   /** 有效訂單含稅總額 */
   orderTotal: number;
-  /** 未取消出貨單換算含稅總額 */
+  /** 未取消出貨單換算含稅總額（營收／入帳依據） */
   shippedTotal: number;
+  /** 已出貨未稅總額（對照顯示用） */
+  shippedNet: number;
   /** 正常開立發票含稅總額；無 invoices:read 時為 null */
   invoicedTotal: number | null;
-  /** 正常開立發票累計已收款總額；無 invoices:read 時為 null */
-  paidTotal: number | null;
+  /** 正常開立發票未稅總額（對照顯示用）；無 invoices:read 時為 null */
+  invoicedNet: number | null;
   /** 待補開發票含稅總額（逐有效訂單計算後加總）；無 invoices:read 時為 null */
   pendingInvoiceTotal: number | null;
+  /** 多開發票含稅總額：開票超過已出貨的部分（逐有效訂單計算後加總），與待補開可同時大於 0；無 invoices:read 時為 null */
+  overInvoicedTotal: number | null;
   /** 未綁定訂單（OrderId 為空）的舊發票張數 */
   unlinkedInvoiceCount: number;
 }
@@ -212,7 +220,7 @@ export interface Warranty {
   terms: string | null;
   /** 備註說明 */
   note: string | null;
-  /** 是否附銀行本票 */
+  /** 是否附保固本票 */
   hasPromissoryNote: boolean;
   /** 本票金額（選填） */
   promissoryNoteAmount: number | null;
@@ -263,20 +271,10 @@ export interface Invoice {
   totalAmount: number;
   /** 發票開立狀態：issued（正常開立）、void（已作廢） */
   status: 'issued' | 'void';
-  /** 款項收訖狀態：unpaid（未收款）、partial（部分收款）、paid（已結清） */
-  paymentStatus: 'unpaid' | 'partial' | 'paid';
-  /** 已收累計金額 */
-  paidAmount: number;
-  /** 預計應收日期（YYYY-MM-DD） */
-  dueDate: string | null;
-  /** 結清收款日期 */
-  paidAt: string | null;
   /** 作廢原因說明 */
   voidReason: string | null;
   /** 備註說明 */
   note: string | null;
-  /** 是否已超過應收日期（逾期帳款） */
-  isOverdue: boolean;
   /** 關聯附件數量 */
   attachmentCount: number;
   /** 關聯就緒附件摘要（支援 1 對多浮層顯示） */
@@ -321,7 +319,7 @@ export function listOrdersApi(
 }
 
 /** 單筆訂單完整內容：報價快照、明細、付款條件（含已分配與餘額）、所屬專案與底下單據統計 */
-export interface OrderDetail extends Omit<Order, 'attachmentCount' | 'shippedAmount' | 'shippedTotal' | 'invoicedAmount' | 'paidAmount' | 'pendingInvoiceAmount' | 'activeInvoiceCount'> {
+export interface OrderDetail extends Omit<Order, 'attachmentCount' | 'shippedAmount' | 'shippedTotal' | 'shippedNet' | 'invoicedAmount' | 'invoicedNet' | 'pendingInvoiceAmount' | 'overInvoicedAmount' | 'activeInvoiceCount'> {
   clientName: string;
   clientTaxId: string | null;
   clientAddress: string | null;
@@ -360,7 +358,7 @@ export function getOrderApi(id: string): Promise<OrderDetail> {
  * 從定案報價產生訂單；客戶資料、明細、金額、付款條件一律由報價複製
  *
  * @param quoteId 來源報價識別碼（須為客戶已接受）
- * @param input 訂單日期、客戶 PO 號與備註
+ * @param input 訂單日期、自訂單號與備註
  * @returns 新訂單的識別碼與系統編號
  */
 export function createOrderFromQuoteApi(
@@ -374,7 +372,7 @@ export function createOrderFromQuoteApi(
  * 修改訂單表頭；明細與付款條件鎖定，不能修改
  *
  * @param id 訂單識別碼
- * @param input 訂單日期、客戶 PO 號、狀態、備註
+ * @param input 訂單日期、自訂單號、狀態、備註
  * @returns 訂單識別碼
  */
 export function updateOrderApi(
@@ -470,7 +468,7 @@ export interface WarrantyInput {
   terms?: string | null;
   /** 備註 */
   note?: string | null;
-  /** 是否附銀行本票 */
+  /** 是否附保固本票 */
   hasPromissoryNote?: boolean;
   /** 本票金額（須附本票） */
   promissoryNoteAmount?: number | null;
@@ -507,12 +505,12 @@ export function deleteWarrantyApi(id: string): Promise<WarrantySaveResult> {
  *
  * @param projectId 專案識別碼
  * @param query 查詢分頁與過濾條件
- * @returns 傳回發票列表及開立/收款統計金額
+ * @returns 傳回發票列表及有效開立合計金額
  */
 export function listInvoicesApi(
   projectId: string,
   query: ListParams & { orderId?: string; unlinkedOnly?: boolean } = {}
-): Promise<Permissions & PagedResult & { canMarkPaid: boolean; canVoid: boolean; canDownloadAttachment: boolean; totalAmount: number; paidAmount: number; items: Invoice[] }> {
+): Promise<Permissions & PagedResult & { canVoid: boolean; canDownloadAttachment: boolean; totalAmount: number; activeCount: number; voidedCount: number; items: Invoice[] }> {
   return apiRequest(`/api/projects/${projectId}/invoices`, { query });
 }
 
@@ -534,7 +532,7 @@ export interface InvoiceLookup {
   exists: boolean;
   visible?: boolean;
   invoiceNo: string;
-  invoice?: Omit<Invoice, 'orderId' | 'orderNo' | 'isOverdue' | 'attachmentCount' | 'attachments'> & { id: string };
+  invoice?: Omit<Invoice, 'orderId' | 'orderNo' | 'attachmentCount' | 'attachments'> & { id: string };
   order?: { id: string; orderNo: string; orderDate: string; amount: number; taxAmount: number; total: number; status: Order['status']; quoteId: string | null; quoteNo: string | null } | null;
   project?: { id: string; projectNo: string; name: string };
 }
@@ -548,18 +546,6 @@ export interface InvoiceLookup {
  */
 export function lookupInvoiceNoApi(invoiceNo: string, excludeId?: string): Promise<InvoiceLookup> {
   return apiRequest<InvoiceLookup>('/api/invoices/lookup', { query: { invoiceNo, excludeId } });
-}
-
-/**
- * 登記發票收款紀錄
- *
- * @param id 發票識別碼
- * @param paidAmount 本次實收金額
- * @param paidAt 收款入帳日期時間（選填）
- * @returns Promise<void>
- */
-export function recordPaymentApi(id: string, paidAmount: number, paidAt?: string): Promise<void> {
-  return apiRequest(`/api/invoices/${id}/payment`, { method: 'POST', body: { paidAmount, paidAt } });
 }
 
 /**

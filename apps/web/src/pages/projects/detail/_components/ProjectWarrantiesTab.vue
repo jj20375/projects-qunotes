@@ -3,9 +3,10 @@
  * @component ProjectWarrantiesTab
  * 專案的保固書（可多張，直接掛在專案下、編號由系統產生）。
  *
- * - 保固書可勾選「附銀行本票」，保固結束後要向客戶取回；列上可直接「登記取回」或「改回未取回」。
+ * - 保固書可勾選「附保固本票」，保固結束後要向客戶取回；列上可直接「登記取回」或「改回未取回」。
  * - 狀態與剩餘天數由後端依日期計算：過期後剩餘天數為負數；已過保且本票未取回以紅色標示。
  * - 存檔後後端依保固書重算專案狀態（執行中／已完成 → 保固中 → 已過保 → 已結案，改回未取回時可退回），有變更會提示並通知上層重新載入專案。
+ * - 有兩張以上保固書時，上方畫出保固時間軸：依開始日排先後，重疊期間標底色，並標示今天（見 WarrantyTimeline）。
  * - 展開列可管理保固書附件（例如保固書、本票掃描檔）。
  */
 import { reactive, ref } from 'vue';
@@ -15,6 +16,7 @@ import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/vue-query'
 import DataTable, { type TableChange } from '@/app/components/DataTable.vue';
 import { dataColumns } from '@/shared/table/data-table';
 import AttachmentList from '@/app/components/AttachmentList.vue';
+import WarrantyTimeline from './WarrantyTimeline.vue';
 import type { ProjectDetail } from '@/shared/services/business-service';
 import {
   deleteWarrantyApi,
@@ -36,6 +38,11 @@ const warranties = useQuery({
   queryKey: ['warranties', props.project.id, paging],
   queryFn: () => listWarrantiesApi(props.project.id, { ...paging }),
   placeholderData: keepPreviousData,
+});
+// 時間軸要看整個專案的保固書，不能只拿分頁列表的那一頁；寫入後 invalidate ['warranties', 專案] 會連它一起更新。
+const timeline = useQuery({
+  queryKey: ['warranties', props.project.id, 'timeline'],
+  queryFn: () => listWarrantiesApi(props.project.id, { page: 1, pageSize: 200 }),
 });
 function onTableChange(change: TableChange) {
   Object.assign(paging, { page: change.page, pageSize: change.pageSize });
@@ -165,7 +172,7 @@ const columns = [
   col.accessor('subject', { header: '保固書名稱', meta: { width: 220 } }),
   col.accessor('startDate', { header: '保固期間', meta: { width: 200 } }),
   col.accessor('remainingDays', { header: '剩餘天數', meta: { width: 90, align: 'right' } }),
-  col.accessor('hasPromissoryNote', { header: '銀行本票', meta: { width: 190 } }),
+  col.accessor('hasPromissoryNote', { header: '保固本票', meta: { width: 190 } }),
   col.accessor('state', { header: '狀態', meta: { width: 150 } }),
   col.accessor('attachmentCount', { header: '附件', meta: { width: 60 } }),
   col.display({ id: 'ops', header: '', meta: { width: 190 } }),
@@ -173,6 +180,7 @@ const columns = [
 </script>
 
 <template>
+  <WarrantyTimeline v-if="(timeline.data.value?.items.length ?? 0) >= 2" :items="timeline.data.value?.items ?? []" :state-labels="stateLabels" />
   <div class="toolbar">
     <a-button v-if="warranties.data.value?.canCreate" type="primary" @click="open(null)">新增保固書</a-button>
   </div>
@@ -227,7 +235,7 @@ const columns = [
       <a-form-item label="保固書名稱" required><a-input v-model:value="form.subject" :maxlength="200" placeholder="例如：伺服器硬體保固" /></a-form-item>
       <a-form-item label="保固期間" required><a-range-picker v-model:value="form.period" style="width: 100%" /></a-form-item>
       <a-form-item>
-        <a-checkbox v-model:checked="form.hasPromissoryNote">附銀行本票（保固結束後要向客戶取回）</a-checkbox>
+        <a-checkbox v-model:checked="form.hasPromissoryNote">附保固本票（保固結束後要向客戶取回）</a-checkbox>
       </a-form-item>
       <a-row v-if="form.hasPromissoryNote" :gutter="12">
         <a-col :span="12">

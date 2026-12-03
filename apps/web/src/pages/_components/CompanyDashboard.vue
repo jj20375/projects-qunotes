@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /**
  * @component CompanyDashboard
- * 戰情 Dashboard（公司範圍）：業績 KPI、月趨勢（今年 vs 去年）、季度、案件數與成交率、業務排行、到期保固、應收帳款。
+ * 戰情 Dashboard（公司範圍）：業績 KPI、月趨勢（今年 vs 去年）、季度、案件數與成交率、業務排行、帳務提醒、到期保固。
+ * 業績預設以出貨認列（「出貨」口徑），也可切換報價接受、接單、開票。
  * 數字依登入者的資料範圍計算；沒有「檢視金額」權限時只顯示件數。
  */
 import { computed, reactive, ref, watch } from 'vue';
@@ -12,14 +13,12 @@ import UserSelect from '@/app/components/UserSelect.vue';
 import { useMe } from '@/app/composables/use-me';
 import { listDirectoryDepartmentsApi } from '@/shared/services/business-service';
 import {
+  DASHBOARD_METRICS,
   getDashboardApi,
   getDashboardProjectStatusApi,
   getDashboardRankingApi,
   listDashboardExpiringWarrantiesApi,
-  listDashboardReceivablesApi,
-  type AgingFilterKey,
   type DashboardMetric,
-  type DashboardReceivable,
   type DashboardWarranty,
 } from '@/shared/services/dashboard-service';
 import { dataColumns } from '@/shared/table/data-table';
@@ -27,26 +26,18 @@ import { PROJECT_STATUSES } from '@/shared/types/business';
 import { DATA_SCOPE_LABELS } from '@/shared/types/permissions';
 import { baseOption, categoryAxis, fullMoney, SERIES, TEXT_PRIMARY, valueAxis } from '@/shared/utils/chart-theme';
 import { withBasePath } from '@/shared/utils/base-path';
+import BillingAlertsCard from './BillingAlertsCard.vue';
 import PendingApprovalsCard from './PendingApprovalsCard.vue';
 import TargetPerformanceCard from './TargetPerformanceCard.vue';
 
 const { me, can, canOption } = useMe();
-const filters = reactive({ year: undefined as number | undefined, metric: 'accepted' as DashboardMetric, departmentId: undefined as string | undefined, ownerUserId: undefined as string | undefined });
+const filters = reactive({ year: undefined as number | undefined, metric: DASHBOARD_METRICS[0].value as DashboardMetric, departmentId: undefined as string | undefined, ownerUserId: undefined as string | undefined });
 const summary = useQuery({ queryKey: ['dashboard', filters], queryFn: () => getDashboardApi({ ...filters }), placeholderData: keepPreviousData });
 const data = computed(() => summary.data.value);
 const canApproveQuotes = computed(() => can('quotes', 'update') && canOption('quotes', 'approve'));
 const canManageTargets = computed(() => can('company.settings', 'update'));
 
-// 兩張清單各自分頁，部門、負責業務或帳齡篩選變動時回到第一頁。
-const receivablePaging = reactive({ page: 1, pageSize: 10 });
-const receivableAgingFilter = ref<AgingFilterKey | undefined>(undefined);
 const warrantyPaging = reactive({ page: 1, pageSize: 10 });
-watch(
-  () => [filters.departmentId, filters.ownerUserId, receivableAgingFilter.value],
-  () => {
-    receivablePaging.page = 1;
-  },
-);
 watch(
   () => [filters.departmentId, filters.ownerUserId],
   () => {
@@ -54,12 +45,6 @@ watch(
   },
 );
 const listFilter = computed(() => ({ departmentId: filters.departmentId, ownerUserId: filters.ownerUserId }));
-const receivables = useQuery({
-  queryKey: ['dashboard-receivables', listFilter, receivableAgingFilter, receivablePaging],
-  queryFn: () => listDashboardReceivablesApi({ ...listFilter.value, agingBucket: receivableAgingFilter.value, ...receivablePaging }),
-  enabled: computed(() => !!data.value?.receivables),
-  placeholderData: keepPreviousData,
-});
 const warranties = useQuery({
   queryKey: ['dashboard-warranties', listFilter, warrantyPaging],
   queryFn: () => listDashboardExpiringWarrantiesApi({ ...listFilter.value, ...warrantyPaging }),
@@ -121,11 +106,7 @@ const departmentTree = computed(() => {
   return build(null);
 });
 
-const metricOptions = [
-  { value: 'accepted', label: '報價接受' },
-  { value: 'orders', label: '接單' },
-  { value: 'invoiced', label: '開票' },
-];
+const metricOptions = DASHBOARD_METRICS;
 const metricLabel = computed(() => metricOptions.find((option) => option.value === (data.value?.metric ?? filters.metric))!.label);
 const yearOptions = computed(() => {
   const current = data.value?.isCurrentYear ? data.value.fiscalYear : new Date().getFullYear();
@@ -135,13 +116,12 @@ const fiscalNote = computed(() => (data.value && data.value.fiscalYearStartMonth
 const monthNames = computed(() => (data.value?.monthLabels ?? []).map((label) => `${Number(label.slice(5))}月`));
 const showTable = ref(false);
 
-// ---- 表格檢視與兩張清單：資料都是後端算好、排好的，這裡只負責顯示 ----
+// ---- 表格檢視與到期保固清單：資料都是後端算好、排好的，這裡只負責顯示 ----
 interface MonthRow {
   month: string;
   thisYear: number | null;
   lastYear: number | null;
 }
-type ReceivableRow = DashboardReceivable;
 type WarrantyRow = DashboardWarranty;
 
 const monthRows = computed<MonthRow[]>(() => monthNames.value.map((month, index) => ({ month, thisYear: data.value?.trend.thisYear[index] ?? null, lastYear: data.value?.trend.lastYear[index] ?? null })));
@@ -150,15 +130,6 @@ const monthColumns = computed(() => [
   monthCol.accessor('month', { header: '月份' }),
   monthCol.accessor('thisYear', { header: `${data.value?.fiscalYear} 年度`, meta: { align: 'right' } }),
   monthCol.accessor('lastYear', { header: `${(data.value?.fiscalYear ?? 0) - 1} 年度`, meta: { align: 'right' } }),
-]);
-
-const receivableCol = dataColumns<ReceivableRow>();
-const receivableColumns = computed(() => [
-  receivableCol.accessor('invoiceNo', { header: '發票', meta: { width: 120 } }),
-  receivableCol.accessor('projectName', { header: '專案／客戶' }),
-  receivableCol.accessor('dueDate', { header: '到期日', meta: { width: 110 } }),
-  // 沒有檢視金額的權限時，後端不回傳金額，也不顯示這一欄。
-  ...(data.value?.canViewAmount ? [receivableCol.accessor('outstanding', { header: '未收', meta: { width: 110, align: 'right' as const } })] : []),
 ]);
 
 const warrantyCol = dataColumns<WarrantyRow>();
@@ -229,58 +200,6 @@ const quarterOption = computed(() => {
     series,
   };
 });
-
-const AGING_COLORS: Record<string, string> = {
-  current: '#52c41a',
-  d1_30: '#faad14',
-  d31_60: '#fa8c16',
-  d61_90: '#f5222d',
-  d90_plus: '#a8071a',
-};
-
-/** 應收帳款 5 區間帳齡分布圖；點擊柱狀可切換篩選下方明細。 */
-const agingOption = computed(() => {
-  const buckets = data.value?.receivables?.aging ?? [];
-  const canAmount = data.value?.canViewAmount ?? false;
-  return {
-    ...baseOption,
-    legend: undefined,
-    grid: { ...baseOption.grid, top: 10, left: 10, right: 16, bottom: 26 },
-    tooltip: {
-      ...baseOption.tooltip,
-      trigger: 'axis',
-      axisPointer: { type: 'shadow' },
-      formatter: (items: { dataIndex: number }[]) => {
-        const bucket = buckets[items[0]?.dataIndex ?? 0];
-        if (!bucket) return '';
-        return `${bucket.label}<br/>張數：${bucket.count} 張${canAmount ? `<br/>金額：${fullMoney(bucket.amount)}` : ''}`;
-      },
-    },
-    xAxis: categoryAxis(buckets.map((bucket) => bucket.label)),
-    yAxis: { ...valueAxis, axisLabel: canAmount ? valueAxis.axisLabel : { formatter: '{value} 張' } },
-    series: [
-      {
-        type: 'bar',
-        barMaxWidth: 34,
-        cursor: 'pointer',
-        data: buckets.map((bucket) => ({
-          value: canAmount ? (bucket.amount ?? 0) : bucket.count,
-          itemStyle: {
-            color: AGING_COLORS[bucket.key] ?? SERIES[0],
-            opacity: !receivableAgingFilter.value || receivableAgingFilter.value === bucket.key ? 1 : 0.35,
-            borderRadius: [4, 4, 0, 0],
-          },
-        })),
-      },
-    ],
-  };
-});
-
-function toggleAgingBucket(index: number) {
-  const bucket = data.value?.receivables?.aging[index];
-  if (!bucket) return;
-  receivableAgingFilter.value = receivableAgingFilter.value === bucket.key ? undefined : bucket.key;
-}
 
 /** 橫向單色長條（案件狀態、業務排行）：一個數列不需要圖例，數值直接標在柱尾。 */
 function horizontalBars(labels: string[], values: number[], formatter: (value: number) => string) {
@@ -413,14 +332,6 @@ const growthText = computed(() => {
           <div class="kpi-value">{{ data.projects.winRate === null ? '—' : `${data.projects.winRate}%` }}</div>
           <div class="kpi-sub">成交 {{ data.projects.won }} ／ 未成案 {{ data.projects.lost }}</div>
         </div>
-        <div v-if="data.receivables" class="kpi">
-          <div class="kpi-label">應收未收</div>
-          <div class="kpi-value">{{ data.canViewAmount ? fullMoney(data.receivables.outstanding) : `${data.receivables.count} 張` }}</div>
-          <div class="kpi-sub">
-            <span v-if="data.receivables.overdueCount" class="down">逾期 {{ data.receivables.overdueCount }} 張{{ data.canViewAmount ? ` · ${fullMoney(data.receivables.overdue)}` : '' }}</span>
-            <span v-else>沒有逾期</span>
-          </div>
-        </div>
         <div v-if="canApproveQuotes && data.pendingApprovalsCount === 0" class="kpi">
           <div class="kpi-label">待核准報價</div>
           <div class="kpi-value">0</div>
@@ -515,76 +426,15 @@ const growthText = computed(() => {
         </a-col>
       </a-row>
 
-      <a-row :gutter="[16, 16]">
-        <a-col v-if="data.receivables" :xs="24" :xl="14">
-          <a-card :bordered="false" :title="`應收帳款與帳齡分析（${data.receivables.count} 張）`">
-            <template #extra>
-              <a-space wrap :size="4">
-                <a-tag :color="!receivableAgingFilter ? 'blue' : undefined" class="clickable-tag" @click="receivableAgingFilter = undefined">全部</a-tag>
-                <a-tag :color="receivableAgingFilter === 'overdue' ? 'red' : undefined" class="clickable-tag" @click="receivableAgingFilter = receivableAgingFilter === 'overdue' ? undefined : 'overdue'">
-                  全部逾期（{{ data.receivables.overdueCount }}）
-                </a-tag>
-                <a-tag
-                  v-for="bucket in data.receivables.aging ?? []"
-                  :key="bucket.key"
-                  :color="receivableAgingFilter === bucket.key ? 'processing' : undefined"
-                  class="clickable-tag"
-                  @click="receivableAgingFilter = receivableAgingFilter === bucket.key ? undefined : bucket.key"
-                >
-                  {{ bucket.label }}（{{ bucket.count }}）
-                </a-tag>
-              </a-space>
-            </template>
+      <BillingAlertsCard
+        v-if="data.billingAlerts && (data.billingAlerts.pendingTotal > 0 || data.billingAlerts.overTotal > 0)"
+        :totals="data.billingAlerts"
+        :department-id="filters.departmentId"
+        :owner-user-id="filters.ownerUserId"
+      />
 
-            <a-row v-if="data.receivables.count > 0 && (data.receivables.aging?.length ?? 0) > 0" :gutter="[16, 12]" style="margin-bottom: 12px">
-              <a-col :xs="24" :md="14">
-                <EChart :option="agingOption" :height="190" label="應收帳款帳齡分布，點擊長條可篩選發票" @select="({ dataIndex }) => toggleAgingBucket(dataIndex)" />
-              </a-col>
-              <a-col :xs="24" :md="10">
-                <div class="risk-box">
-                  <div class="risk-title">逾期高風險客戶 Top 5</div>
-                  <div v-if="(data.receivables.topOverdueClients?.length ?? 0) > 0" class="risk-list">
-                    <div v-for="client in data.receivables.topOverdueClients ?? []" :key="client.clientId" class="risk-row">
-                      <div class="risk-name">
-                        <span>{{ client.clientName }}</span>
-                        <span class="muted">{{ client.overdueCount }} 張 · 最長 {{ client.maxOverdueDays }} 天</span>
-                      </div>
-                      <strong v-if="data.canViewAmount" class="down">{{ fullMoney(client.overdueAmount) }}</strong>
-                    </div>
-                  </div>
-                  <div v-else class="muted" style="padding: 16px 0; text-align: center">目前沒有逾期客戶</div>
-                </div>
-              </a-col>
-            </a-row>
-
-            <DataTable
-              :data="receivables.data.value?.items ?? []"
-              :columns="receivableColumns"
-              row-key="id"
-              size="small"
-              :scroll-x="520"
-              :loading="receivables.isFetching.value"
-              :pagination="{ page: receivablePaging.page, pageSize: receivablePaging.pageSize, total: receivables.data.value?.total ?? 0 }"
-              @change="(state) => Object.assign(receivablePaging, { page: state.page, pageSize: state.pageSize })"
-            >
-              <template #cell="{ columnId, record }">
-                <template v-if="columnId === 'projectName'">
-                  <a :href="withBasePath(`/projects/detail?id=${record.projectId}`)">{{ record.projectName }}</a>
-                  <div class="muted">{{ record.clientName }}</div>
-                </template>
-                <template v-else-if="columnId === 'dueDate'">
-                  {{ record.dueDate ?? '—' }}
-                  <a-tag v-if="record.isOverdue" :color="(record.overdueDays ?? 0) > 60 ? 'error' : 'warning'" style="margin-left: 4px">
-                    {{ record.overdueDays ? `逾期 ${record.overdueDays} 天` : '已逾期' }}
-                  </a-tag>
-                </template>
-                <template v-else-if="columnId === 'outstanding'">{{ fullMoney(record.outstanding) }}</template>
-              </template>
-              <template #empty><a-empty description="沒有符合條件的未收款發票" /></template>
-            </DataTable>
-          </a-card>
-        </a-col>
-        <a-col v-if="data.expiringWarranties" :xs="24" :xl="10">
+      <a-row v-if="data.expiringWarranties" :gutter="[16, 16]">
+        <a-col :xs="24">
           <a-card :bordered="false" :title="`90 天內到期的保固（${data.expiringWarranties.count} 件）`">
             <DataTable
               :data="warranties.data.value?.items ?? []"
@@ -660,39 +510,5 @@ const growthText = computed(() => {
 .muted {
   color: #999;
   font-size: 12px;
-}
-.clickable-tag {
-  cursor: pointer;
-  user-select: none;
-}
-.risk-box {
-  background: #fafafa;
-  border: 1px solid #f0f0f0;
-  border-radius: 6px;
-  padding: 10px 12px;
-  height: 100%;
-}
-.risk-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: #262626;
-  margin-bottom: 8px;
-}
-.risk-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.risk-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-}
-.risk-name {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
 }
 </style>

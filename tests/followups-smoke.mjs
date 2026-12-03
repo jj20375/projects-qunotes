@@ -233,6 +233,25 @@ await step('修改：改約定日期回到待處理、只改其他欄位不會�
   assert.equal(again.project.nextFollowUpOn, taipeiDate(5));
 });
 
+await step('約定時間：選填、只存到分；沒有約定日期時忽略；專案內列表帶出時間', async () => {
+  const body = (extra) => base({ contactId, summary: '寄修正版報價（主管補充）', nextFollowUpOn: taipeiDate(5), ...extra });
+  const timed = await ok(call('PUT', `/api/followups/${r1}`, { token: manager, body: body({ nextFollowUpTime: '14:30' }) }));
+  assert.equal(timed.item.nextFollowUpTime, '14:30:00');
+  assert.equal(timed.item.status, 'pending');
+  assert.equal(timed.project.nextFollowUpOn, taipeiDate(5), '下次聯絡日仍以日期為準');
+  const trimmed = await ok(call('PUT', `/api/followups/${r1}`, { token: manager, body: body({ nextFollowUpTime: '09:05:59' }) }));
+  assert.equal(trimmed.item.nextFollowUpTime, '09:05:00', '秒數捨去');
+  const listed = await ok(call('GET', `/api/projects/${pA}/followups?pageSize=50`, { token: salesA }));
+  assert.equal(listed.items.find((value) => value.id === r1).nextFollowUpTime, '09:05:00');
+  assert.equal(listed.pending.find((value) => value.id === r1).nextFollowUpTime, '09:05:00');
+
+  const noDate = await ok(call('PUT', `/api/followups/${r2}`, { token: salesA, body: base({ type: 'meeting', summary: '確認驗收時程', nextFollowUpOn: null, nextFollowUpTime: '10:00' }) }));
+  assert.equal(noDate.item.nextFollowUpTime, null, '沒有約定日期時不存時間');
+  const restored = await ok(call('PUT', `/api/followups/${r2}`, { token: salesA, body: base({ type: 'meeting', summary: '確認驗收時程', nextFollowUpOn: taipeiDate(20) }) }));
+  assert.equal(restored.item.status, 'pending');
+  assert.equal(restored.item.nextFollowUpTime, null);
+});
+
 await step('刪除：刪掉最早的待處理，下次聯絡回到下一筆；通知與待辦跟著它消失', async () => {
   const soon = await ok(write(salesA, pA, base({ summary: '臨時要追的事', nextFollowUpOn: taipeiDate(1) })), [201]);
   assert.equal(soon.project.nextFollowUpOn, taipeiDate(1));

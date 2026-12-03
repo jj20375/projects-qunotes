@@ -27,9 +27,9 @@ public sealed record AttachmentSummaryDto(
     string ContentType,
     long Size);
 
-/// <summary>保固書、發票的 CRUD 與發票收款／作廢，以及訂單／出貨單共用的輔助查詢（訂單本身見 <see cref="OrderService"/>）。</summary>
+/// <summary>保固書、發票的 CRUD 與發票作廢，以及訂單／出貨單共用的輔助查詢（訂單本身見 <see cref="OrderService"/>）。</summary>
 /// <remarks>
-/// 層級：定案報價 → 訂單（由報價產生）→ 出貨單／發票。新增發票必須對應同專案未取消的訂單；
+/// 層級：定案報價 → 訂單（由報價產生）→ 出貨單（入帳依據）／發票（對應出貨單金額核對避免漏開）。新增發票必須對應同專案未取消的訂單；
 /// 規則上線前建立、沒有對應的舊資料，編輯時可以維持空白。
 /// 保固書直接掛在專案下（不對應訂單），編號由系統產生；本票取回與到期狀態會帶動專案自動過保／結案（見 <see cref="WarrantyProjectSync"/>）。
 /// </remarks>
@@ -116,7 +116,7 @@ public sealed partial class ProjectDocumentService(
         if (input.StartDate is null || input.EndDate is null) return ServiceResult<object>.BadRequest("請輸入保固起訖日。");
         if (input.EndDate < input.StartDate) return ServiceResult<object>.BadRequest("保固結束日不可早於開始日。");
         var hasNote = input.HasPromissoryNote ?? false;
-        if (!hasNote && (input.PromissoryNoteAmount is not null || input.PromissoryNoteReturnedOn is not null)) return ServiceResult<object>.BadRequest("沒有附銀行本票，不能填寫本票金額或取回日。");
+        if (!hasNote && (input.PromissoryNoteAmount is not null || input.PromissoryNoteReturnedOn is not null)) return ServiceResult<object>.BadRequest("沒有附保固本票，不能填寫本票金額或取回日。");
         if (input.PromissoryNoteAmount < 0) return ServiceResult<object>.BadRequest("本票金額不可為負數。");
         if (input.PromissoryNoteReturnedOn > today) return ServiceResult<object>.BadRequest("本票取回日不可晚於今天。");
 
@@ -205,10 +205,11 @@ public sealed partial class ProjectDocumentService(
         if (unlinkedOnly) scoped = scoped.Where(value => value.OrderId == null);
         else if (orderId is Guid targetOrderId) scoped = scoped.Where(value => value.OrderId == targetOrderId);
 
-        // 已開立與已收款合計涵蓋目前篩選範圍（全專案或指定訂單），不受分頁與關鍵字影響。
-        var sums = await scoped.Where(value => value.Status == "issued").GroupBy(_ => 1)
-            .Select(group => new { Total = group.Sum(value => value.TotalAmount), Paid = group.Sum(value => value.PaidAmount) })
-            .SingleOrDefaultAsync(cancellationToken);
+        // 有效開立合計涵蓋目前篩選範圍（全專案或指定訂單），不受分頁與關鍵字影響。
+        var totalAmount = await scoped.Where(value => value.Status == "issued").SumAsync(value => (decimal?)value.TotalAmount, cancellationToken) ?? 0m;
+        // 張數也分有效與作廢：金額只算有效的，標題若寫總張數會讓人以為作廢的也算進去。
+        var voidedCount = await scoped.CountAsync(value => value.Status == "void", cancellationToken);
+        var activeCount = await scoped.CountAsync(value => value.Status == "issued", cancellationToken);
         var invoices = query.KeywordText is string keyword
             ? scoped.Where(value => value.InvoiceNo.Contains(keyword) || (value.BuyerName != null && value.BuyerName.Contains(keyword)))
             : scoped;
@@ -216,17 +217,16 @@ public sealed partial class ProjectDocumentService(
         var rows = await invoices.OrderByDescending(value => value.InvoiceDate).ThenByDescending(value => value.InvoiceNo).Skip(query.Skip).Take(query.PageSizeValue).ToListAsync(cancellationToken);
         var orderNos = await OrderNosAsync(rows.Where(value => value.OrderId is not null).Select(value => value.OrderId!.Value), cancellationToken);
         var files = await AttachmentSummariesAsync("invoice", rows.Select(value => value.Id), cancellationToken);
-        var today = BusinessTime.Today;
         return ServiceResult<object>.Ok(new
         {
             canCreate = project.CanWriteChild(scope, "invoices", "create"),
             canUpdate = project.CanWriteChild(scope, "invoices"),
             canDelete = project.CanWriteChild(scope, "invoices", "delete"),
-            canMarkPaid = project.CanWriteChild(scope, "invoices") && scope.HasOption("invoices", "mark_paid"),
             canVoid = project.CanWriteChild(scope, "invoices") && scope.HasOption("invoices", "void"),
             canDownloadAttachment = scope.HasOption("invoices", "download"),
-            totalAmount = sums?.Total ?? 0,
-            paidAmount = sums?.Paid ?? 0,
+            totalAmount,
+            activeCount,
+            voidedCount,
             total,
             page = query.PageValue,
             pageSize = query.PageSizeValue,
@@ -244,13 +244,8 @@ public sealed partial class ProjectDocumentService(
                 value.TaxAmount,
                 value.TotalAmount,
                 value.Status,
-                value.PaymentStatus,
-                value.PaidAmount,
-                value.DueDate,
-                value.PaidAt,
                 value.VoidReason,
                 value.Note,
-                isOverdue = value.Status == "issued" && value.PaymentStatus != "paid" && value.DueDate < today,
                 attachmentCount = files[value.Id].Count(),
                 attachments = files[value.Id],
             }),
@@ -277,7 +272,6 @@ public sealed partial class ProjectDocumentService(
         if (await db.ProjectInvoices.AnyAsync(value => value.InvoiceNo == invoiceNo && value.Id != invoiceId, cancellationToken)) return ServiceResult<object>.Conflict($"發票號碼 {invoiceNo} 已登錄過。");
 
         var total = input.SalesAmount.Value + (input.TaxAmount ?? 0);
-        if (invoice is not null && total < invoice.PaidAmount) return ServiceResult<object>.BadRequest("發票總額不可小於已收款金額。");
         var isNew = invoice is null;
         if (invoice is null)
         {
@@ -295,9 +289,7 @@ public sealed partial class ProjectDocumentService(
         invoice.SalesAmount = input.SalesAmount.Value;
         invoice.TaxAmount = input.TaxAmount ?? 0;
         invoice.TotalAmount = total;
-        invoice.DueDate = input.DueDate;
         invoice.Note = Clean(input.Note);
-        invoice.PaymentStatus = PaymentStatusOf(invoice.PaidAmount, invoice.TotalAmount);
         invoice.UpdatedBy = scope.UserId;
         invoice.UpdatedAt = DateTimeOffset.UtcNow;
         audit.Add(scope.CompanyId, scope.UserId, "invoice", invoice.Id, isNew ? "create" : "update", after: new { invoice.InvoiceNo, invoice.TotalAmount });
@@ -348,9 +340,6 @@ public sealed partial class ProjectDocumentService(
                 invoice.TaxAmount,
                 invoice.TotalAmount,
                 invoice.Status,
-                invoice.PaymentStatus,
-                invoice.PaidAmount,
-                invoice.DueDate,
                 invoice.VoidReason,
                 invoice.Note,
             },
@@ -359,31 +348,12 @@ public sealed partial class ProjectDocumentService(
         });
     }
 
-    /// <summary>登記累計收款金額；付清時記錄收款日。</summary>
-    public async Task<ServiceResult<object>> RecordPaymentAsync(RequestScope scope, Guid invoiceId, PaymentInput input, CancellationToken cancellationToken)
-    {
-        var (invoice, error) = await LoadInvoiceForWriteAsync(scope, invoiceId, cancellationToken);
-        if (invoice is null) return error!;
-        if (invoice.Status == "void") return ServiceResult<object>.BadRequest("已作廢的發票不能登記收款。");
-        if (input.PaidAmount < 0 || input.PaidAmount > invoice.TotalAmount) return ServiceResult<object>.BadRequest("收款金額必須介於 0 到發票總額。");
-        var before = new { invoice.PaidAmount, invoice.PaymentStatus };
-        invoice.PaidAmount = input.PaidAmount;
-        invoice.PaymentStatus = PaymentStatusOf(invoice.PaidAmount, invoice.TotalAmount);
-        invoice.PaidAt = invoice.PaymentStatus == "paid" ? input.PaidAt ?? BusinessTime.Today : null;
-        invoice.UpdatedBy = scope.UserId;
-        invoice.UpdatedAt = DateTimeOffset.UtcNow;
-        audit.Add(scope.CompanyId, scope.UserId, "invoice", invoiceId, "payment", before, new { invoice.PaidAmount, invoice.PaymentStatus, invoice.PaidAt });
-        await db.SaveChangesAsync(cancellationToken);
-        return ServiceResult<object>.Ok(new { invoice.Id, invoice.PaymentStatus });
-    }
-
     public async Task<ServiceResult<object>> VoidInvoiceAsync(RequestScope scope, Guid invoiceId, VoidInput input, CancellationToken cancellationToken)
     {
         var (invoice, error) = await LoadInvoiceForWriteAsync(scope, invoiceId, cancellationToken);
         if (invoice is null) return error!;
         if (invoice.Status == "void") return ServiceResult<object>.BadRequest("發票已作廢。");
         if (string.IsNullOrWhiteSpace(input.Reason)) return ServiceResult<object>.BadRequest("請填寫作廢原因。");
-        if (invoice.PaidAmount > 0) return ServiceResult<object>.BadRequest("已有收款的發票請先把收款金額改為 0 再作廢。");
         invoice.Status = "void";
         invoice.VoidReason = input.Reason.Trim();
         invoice.VoidedAt = DateTimeOffset.UtcNow;
@@ -394,7 +364,7 @@ public sealed partial class ProjectDocumentService(
         return ServiceResult<object>.Ok(new { invoice.Id, invoice.Status });
     }
 
-    /// <summary>只有未收款、未作廢的發票可刪除（輸入錯誤時讓號碼可重新登錄）；快照與附件刪除紀錄留在 audit_logs。</summary>
+    /// <summary>只有未作廢的發票可刪除（輸入錯誤時讓號碼可重新登錄）；已開出而作廢的發票保留字軌紀錄，快照與附件刪除紀錄留在 audit_logs。</summary>
     public async Task<ServiceResult<Empty>> DeleteInvoiceAsync(RequestScope scope, Guid invoiceId, CancellationToken cancellationToken)
     {
         var invoice = await db.ProjectInvoices.SingleOrDefaultAsync(value => value.Id == invoiceId, cancellationToken);
@@ -402,7 +372,7 @@ public sealed partial class ProjectDocumentService(
         var project = await access.GetAsync(scope, invoice.ProjectId, track: false, cancellationToken);
         if (project is null) return ServiceResult<Empty>.NotFound("找不到發票。");
         if (!project.CanWriteChild(scope, "invoices", "delete")) return ServiceResult<Empty>.Forbidden("沒有刪除發票的權限。");
-        if (invoice.Status == "void" || invoice.PaidAmount > 0) return ServiceResult<Empty>.BadRequest("已作廢或已有收款的發票不能刪除。");
+        if (invoice.Status == "void") return ServiceResult<Empty>.BadRequest("已作廢的發票不能刪除。");
         await attachments.RemoveForOwnerAsync(scope, "invoice", invoiceId, cancellationToken);
         db.ProjectInvoices.Remove(invoice);
         audit.Add(scope.CompanyId, scope.UserId, "invoice", invoiceId, "delete", new { invoice.InvoiceNo, invoice.InvoiceDate, invoice.TotalAmount, invoice.ProjectId });
@@ -431,8 +401,6 @@ public sealed partial class ProjectDocumentService(
         if (status is null) return "訂單不屬於此專案。";
         return status == "cancelled" && id != currentOrderId ? "不能選擇已取消的訂單。" : null;
     }
-
-    private static string PaymentStatusOf(decimal paid, decimal total) => paid <= 0 ? "unpaid" : paid >= total ? "paid" : "partial";
 
     internal async Task<Dictionary<Guid, int>> AttachmentCountsAsync(string ownerType, IEnumerable<Guid> ownerIds, CancellationToken cancellationToken)
     {

@@ -37,6 +37,9 @@ public sealed class ProjectFollowUp : ICompanyOwned, ISoftDelete
     /// <summary>約定日期（台灣日期）：與客戶約好要做主旨這件事的日期；沒有日期的紀錄只是單純記錄。</summary>
     public DateOnly? NextFollowUpOn { get; set; }
 
+    /// <summary>約定時間（台灣時間，精確到分）；選填，只在有約定日期時才有值。到期提醒仍以日期判斷。</summary>
+    public TimeOnly? NextFollowUpTime { get; set; }
+
     /// <summary>處理狀態（參考 <see cref="FollowUpStatuses"/>）；沒有約定日期時固定為已完成。</summary>
     public string Status { get; set; } = FollowUpStatuses.Done;
 

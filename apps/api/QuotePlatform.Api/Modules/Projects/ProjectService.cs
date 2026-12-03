@@ -110,8 +110,9 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
         var summary = new
         {
             orderTotal = scope.Has("orders", "read") ? await db.ProjectOrders.Where(value => value.ProjectId == projectId && value.Status != "cancelled").SumAsync(value => (decimal?)value.Total, cancellationToken) ?? 0 : (decimal?)null,
-            invoicedTotal = scope.Has("invoices", "read") ? await db.ProjectInvoices.Where(value => value.ProjectId == projectId && value.Status == "issued").SumAsync(value => (decimal?)value.TotalAmount, cancellationToken) ?? 0 : (decimal?)null,
-            paidTotal = scope.Has("invoices", "read") ? await db.ProjectInvoices.Where(value => value.ProjectId == projectId && value.Status == "issued").SumAsync(value => (decimal?)value.PaidAmount, cancellationToken) ?? 0 : (decimal?)null,
+            // 與 orderTotal 同口徑：已取消訂單底下的發票不計入。
+            invoicedTotal = scope.Has("invoices", "read") ? await db.ProjectInvoices.Where(value => value.ProjectId == projectId && value.Status == "issued"
+                && (value.OrderId == null || db.ProjectOrders.Any(order => order.Id == value.OrderId && order.Status != "cancelled"))).SumAsync(value => (decimal?)value.TotalAmount, cancellationToken) ?? 0 : (decimal?)null,
             activeWarranties = scope.Has("warranties", "read") ? await db.ProjectWarranties.CountAsync(value => value.ProjectId == projectId && value.StartDate <= today && value.EndDate >= today, cancellationToken) : (int?)null,
         };
 
@@ -274,8 +275,11 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
         if (!string.IsNullOrWhiteSpace(query.Keyword))
         {
             var keyword = query.Keyword.Trim();
+            // 訂單的自訂單號只在有訂單讀取權限時比對：否則沒有權限的人能靠搜尋猜出專案底下有沒有某個單號。
+            var matchOrderNo = scope.Has("orders", "read");
             projects = projects.Where(value => value.Name.Contains(keyword) || value.ProjectNo.Contains(keyword) || value.Client.Name.Contains(keyword)
-                || (value.Client.ShortName != null && value.Client.ShortName.Contains(keyword)));
+                || (value.Client.ShortName != null && value.Client.ShortName.Contains(keyword))
+                || (matchOrderNo && db.ProjectOrders.Any(order => order.ProjectId == value.Id && order.CustomerPoNo != null && order.CustomerPoNo.Contains(keyword))));
         }
         if (query.ClientId is Guid clientId) projects = projects.Where(value => value.ClientId == clientId);
         if (query.OwnerUserId is Guid ownerUserId) projects = projects.Where(value => value.OwnerUserId == ownerUserId);

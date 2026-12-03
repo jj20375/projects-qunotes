@@ -8,7 +8,8 @@ namespace QuotePlatform.Api.Modules.FollowUps;
 /// <param name="Content">內容（4000 字內）：談話重點、細節。</param>
 /// <param name="NextFollowUpOn">約定日期（台灣日期），選填；有日期就是待辦（待處理，到期提醒），沒有就只是單純記錄。不限制早晚，已過去的日期會直接列為逾期。</param>
 /// <param name="CompleteIds">新增時順便標為已完成的同專案待處理紀錄；修改時忽略。</param>
-public sealed record FollowUpInput(string? Type, Guid? ContactId, string? ContactName, string? Summary, string? Content, DateOnly? NextFollowUpOn, Guid[]? CompleteIds = null);
+/// <param name="NextFollowUpTime">約定時間（台灣時間，HH:mm），選填；沒有約定日期時忽略，秒數一律捨去。</param>
+public sealed record FollowUpInput(string? Type, Guid? ContactId, string? ContactName, string? Summary, string? Content, DateOnly? NextFollowUpOn, Guid[]? CompleteIds = null, TimeOnly? NextFollowUpTime = null);
 
 /// <summary>跨專案跟進紀錄總表的查詢條件；範圍一律限於目前使用者看得到的專案。</summary>
 /// <param name="Keyword">關鍵字（主旨、內容、對象姓名、專案編號、專案名稱、客戶名稱）。</param>
@@ -53,6 +54,7 @@ public sealed record FollowUpUser(Guid Id, string? DisplayName);
 /// <param name="Summary">主旨。</param>
 /// <param name="Content">內容。</param>
 /// <param name="NextFollowUpOn">約定日期。</param>
+/// <param name="NextFollowUpTime">約定時間（時分）；沒有指定時間時為 null。</param>
 /// <param name="Status">處理狀態：pending 待處理、done 已完成；沒有約定日期的單純記錄固定為 done。</param>
 /// <param name="CompletedAt">標示完成的時間；沒有時為 null。</param>
 /// <param name="CompletedBy">標示完成的人；沒有時為 null。</param>
@@ -69,6 +71,7 @@ public sealed record FollowUpItem(
     string Summary,
     string? Content,
     DateOnly? NextFollowUpOn,
+    TimeOnly? NextFollowUpTime,
     string Status,
     DateTimeOffset? CompletedAt,
     FollowUpUser? CompletedBy,

@@ -286,7 +286,7 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
         var completedOn = Clip(orderDate.AddDays(deal.DurationDays));
         // 客戶接受報價時已進入執行中，這裡只補後續階段。
         if (stages >= 2) ChangeStatus(project, ProjectStatuses.Completed, "完工驗收", At(completedOn, 17), owner);
-        // 保固書附銀行本票。已結案的案子：保固已到期的，代表到期後一週取回本票、系統自動結案；
+        // 保固書附保固本票。已結案的案子：保固已到期的，代表到期後一週取回本票、系統自動結案；
         // 保固還沒到期的，視為人工結案（款項收齊），這張保固書不附本票，避免出現「提前取回本票」這種不自然的資料。
         var warrantyStart = orderDate.AddDays(deal.WarrantyStartAfterOrderDays);
         // 保固開始日還沒到的保固書也建立（狀態為尚未開始），專案不會因此進入保固中。
@@ -342,6 +342,7 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
         }
 
         var billed = 0m;
+        var billedTax = 0m;
         for (var index = 0; index < deal.Invoices.Length; index++)
         {
             var bill = deal.Invoices[index];
@@ -350,8 +351,33 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
             // 最後一期用剩餘金額，避免四捨五入後各期加總和訂單差 1 元。
             var sales = index == deal.Invoices.Length - 1 ? order.Amount - billed : QuoteCalculator.Round(order.Amount * bill.Ratio, 0);
             billed += sales;
-            var tax = QuoteCalculator.Round(sales * setting.DefaultTaxRate / 100m, 0);
-            var paidOn = Clip(invoiceDate.AddDays(Math.Min(bill.DueDays, 25)));
+            // 稅額同樣最後一期補尾差：各期發票含稅合計要剛好等於訂單含稅總額，帳務提醒才不會出現 1 元的多開。
+            var tax = index == deal.Invoices.Length - 1 ? order.TaxAmount - billedTax : QuoteCalculator.Round(sales * setting.DefaultTaxRate / 100m, 0);
+            billedTax += tax;
+            // 業績以出貨認列、開票要等於出貨：沒有另外指定出貨批次的案子，每張發票前一天先有一張對應的出貨單，
+            // 否則首頁的出貨業績是空的，帳務提醒也會把這些發票全算成多開。
+            if (deal.Shipments.Length == 0)
+            {
+                var shipDate = invoiceDate.AddDays(-1) < orderDate ? orderDate : invoiceDate.AddDays(-1);
+                // 分期的訂單一期對一張發票；只有一期（全額）時依發票比例分配，金額基準與訂單相同（含稅訂單用含稅金額）。
+                var term = terms.Count == deal.Invoices.Length ? terms[index] : terms[0];
+                var amount = terms.Count == deal.Invoices.Length ? term.Amount : order.TaxIncluded ? sales + tax : sales;
+                db.ProjectShipments.Add(new ProjectShipment
+                {
+                    Allocations = [new ShipmentPaymentAllocation { OrderPaymentTermId = term.Id, Amount = amount }],
+                    ProjectId = project.Id,
+                    OrderId = order.Id,
+                    ShipmentNo = $"SH-{shipDate:yyyyMMdd}-{++shipmentIndex}",
+                    ShipDate = shipDate,
+                    Status = shipDate <= today.AddDays(-7) ? "delivered" : "shipped",
+                    ReceiverName = contactList.FirstOrDefault()?.Name,
+                    DeliveryAddress = client.Address,
+                    TrackingNo = $"HCT{shipDate:yyMMdd}{shipmentIndex:D4}",
+                    Note = bill.Note is null ? "依合約出貨" : $"{bill.Note}對應出貨",
+                    CreatedBy = owner,
+                    CreatedAt = At(shipDate, 10),
+                });
+            }
             db.ProjectInvoices.Add(new ProjectInvoice
             {
                 ProjectId = project.Id,
@@ -362,10 +388,6 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
                 SalesAmount = sales,
                 TaxAmount = tax,
                 TotalAmount = sales + tax,
-                PaidAmount = bill.Paid ? sales + tax : 0,
-                PaymentStatus = bill.Paid ? "paid" : "unpaid",
-                PaidAt = bill.Paid ? paidOn : null,
-                DueDate = invoiceDate.AddDays(bill.DueDays),
                 Note = bill.Note,
                 CreatedBy = users["finance"],
                 CreatedAt = At(invoiceDate, 16),
@@ -565,25 +587,25 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
     {
         const string accepted = QuoteStatuses.Accepted;
         yield return new("一廠網路骨幹升級", "瑞峰精密", "amy", M(21, 6), ProjectStatuses.Closed, 600000, [L("NW-SW48", 6), L("NW-FW1", 1), L("CB-CAT6", 120), L("SV-INST", 1)])
-        { QuoteDate = M(20, 3), QuoteStatus = accepted, DecidedOn = M(20, 24), Invoices = [new(1m, 20, 60, true)], WarrantyMonths = 12, WarrantySubject = "核心交換器與防火牆" };
+        { QuoteDate = M(20, 3), QuoteStatus = accepted, DecidedOn = M(20, 24), Invoices = [new(1m, 20)], WarrantyMonths = 12, WarrantySubject = "核心交換器與防火牆" };
         yield return new("門診區監控系統", "青峰醫院", "david", M(19, 10), ProjectStatuses.Closed, 420000, [L("CM-IP4K", 32), L("CM-NVR32", 1), L("CB-CAT6", 32), L("SV-INST", 1)])
-        { QuoteDate = M(18, 2), QuoteStatus = accepted, DecidedOn = M(18, 15), Invoices = [new(0.3m, 5, 30, true, "訂金 30%"), new(0.7m, 40, 60, true, "驗收款 70%")], WarrantyMonths = 18, WarrantyStartAfterOrderDays = 25, WarrantySubject = "攝影機與錄影主機" };
+        { QuoteDate = M(18, 2), QuoteStatus = accepted, DecidedOn = M(18, 15), Invoices = [new(0.3m, 5, "訂金 30%"), new(0.7m, 40, "驗收款 70%")], WarrantyMonths = 18, WarrantyStartAfterOrderDays = 25, WarrantySubject = "攝影機與錄影主機" };
         yield return new("倉儲 Wi-Fi 建置", "北辰物流", "david", M(16, 5), ProjectStatuses.Closed, 380000, [L("NW-AP6", 20), L("NW-SW24", 2), L("CB-CAT6", 40), L("SV-INST", 1)])
-        { QuoteDate = M(15, 1), QuoteStatus = accepted, DecidedOn = M(15, 12), Invoices = [new(1m, 15, 45, true)], WarrantyMonths = 15, WarrantySubject = "無線基地台與交換器" };
+        { QuoteDate = M(15, 1), QuoteStatus = accepted, DecidedOn = M(15, 12), Invoices = [new(1m, 15)], WarrantyMonths = 15, WarrantySubject = "無線基地台與交換器" };
         yield return new("實驗室 NAS 備份", "晨光生技", "amy", M(14, 8), ProjectStatuses.Completed, 300000, [L("ST-NAS8", 2), L("SV-INST", 1), L("SV-MA1Y", 1)])
-        { QuoteDate = M(13, 6), QuoteStatus = accepted, DecidedOn = M(13, 20), Invoices = [new(1m, 10, 30, true)], WarrantyMonths = 12, WarrantyStartAfterOrderDays = 18, WarrantySubject = "NAS 儲存設備" };
+        { QuoteDate = M(13, 6), QuoteStatus = accepted, DecidedOn = M(13, 20), Invoices = [new(1m, 10)], WarrantyMonths = 12, WarrantyStartAfterOrderDays = 18, WarrantySubject = "NAS 儲存設備" };
         yield return new("客房網路汰換", "海悅酒店", "kevin", M(12, 3), ProjectStatuses.Closed, 1000000, [L("NW-SW48", 8), L("NW-AP6", 60), L("SV-INST", 2)])
-        { QuoteDate = M(11, 1), QuoteStatus = accepted, DecidedOn = M(11, 5), DiscountPercent = 3, Invoices = [new(0.5m, 5, 30, true, "第一期 50%"), new(0.5m, 45, 30, true, "第二期 50%")], WarrantyMonths = 24, WarrantySubject = "客房無線網路設備" };
+        { QuoteDate = M(11, 1), QuoteStatus = accepted, DecidedOn = M(11, 5), DiscountPercent = 3, Invoices = [new(0.5m, 5, "第一期 50%"), new(0.5m, 45, "第二期 50%")], WarrantyMonths = 24, WarrantySubject = "客房無線網路設備" };
         yield return new("辦公室資安強化", "宏信會計", "david", M(10, 2), ProjectStatuses.Completed, 200000, [L("NW-FW1", 1), L("NW-SW24", 1), L("SV-INST", 1), L("SV-MA1Y", 1)])
-        { QuoteDate = M(10, 6), QuoteStatus = accepted, DecidedOn = M(10, 14), Invoices = [new(1m, 10, 30, true)], WarrantyMonths = 12, WarrantySubject = "防火牆與交換器" };
+        { QuoteDate = M(10, 6), QuoteStatus = accepted, DecidedOn = M(10, 14), Invoices = [new(1m, 10)], WarrantyMonths = 12, WarrantySubject = "防火牆與交換器" };
         yield return new("圖書館無線網路", "明德科大", "david", M(10, 20), ProjectStatuses.Completed, 750000, [L("NW-AP6", 45), L("NW-SW48", 3), L("CB-CAT6", 60), L("SV-INST", 2)])
-        { QuoteDate = M(9, 3), QuoteStatus = accepted, DecidedOn = M(9, 25), PaymentTerms = "驗收後 30 天", Invoices = [new(0.5m, 10, 60, true), new(0.5m, 50, 60, true)], WarrantyMonths = 36, WarrantySubject = "無線網路設備（教育優惠三年保固）" };
+        { QuoteDate = M(9, 3), QuoteStatus = accepted, DecidedOn = M(9, 25), PaymentTerms = "驗收後 30 天", Invoices = [new(0.5m, 10), new(0.5m, 50)], WarrantyMonths = 36, WarrantySubject = "無線網路設備（教育優惠三年保固）" };
         yield return new("總部機房建置", "安和建設", "kevin", M(8, 12), ProjectStatuses.Completed, 650000, [L("SV-R740", 2), L("ST-NAS8", 1), L("NW-SW48", 2), L("SV-INST", 2)])
-        { QuoteDate = M(7, 2), QuoteStatus = accepted, DecidedOn = M(7, 16), Invoices = [new(1m, 20, 30, true)], WarrantyMonths = 12, WarrantySubject = "伺服器與儲存設備" };
+        { QuoteDate = M(7, 2), QuoteStatus = accepted, DecidedOn = M(7, 16), Invoices = [new(1m, 20)], WarrantyMonths = 12, WarrantySubject = "伺服器與儲存設備" };
         yield return new("台南轉運站監控", "北辰物流", "david", M(6, 10), ProjectStatuses.InProgress, 320000, [L("CM-IP4K", 24), L("CM-NVR32", 1), L("CB-CAT6", 24), L("SV-INST", 1)])
         {
             QuoteDate = M(5, 1), QuoteStatus = accepted, DecidedOn = M(5, 9), DurationDays = 150, OrderNote = "分區施工，配合轉運站營運時段",
-            Invoices = [new(0.3m, 3, 30, true, "訂金 30%"), new(0.7m, 95, 30, false, "第一、二區完工款")],
+            Invoices = [new(0.3m, 3, "訂金 30%"), new(0.7m, 95, "第一、二區完工款")],
             Members = [("engineer", ProjectRoles.Viewer)],
             FollowUps =
             [
@@ -598,7 +620,7 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
             RevisedFrom = M(2, 2), QuoteDate = M(2, 18), QuoteStatus = accepted, DecidedOn = M(2, 28), DiscountPercent = 5, OrderAfterDays = 5, DurationDays = 70,
             PaymentTerms = "訂金 30%、第一批到貨 40%、驗收 30%", OrderNote = "分兩批出貨：交換器與防火牆、無線基地台",
             Shipments = [new(17, "delivered", 0, "第一批：交換器與防火牆"), new(32, "shipped", 1, "第二批：無線基地台")],
-            Invoices = [new(0.3m, 2, 30, true, "訂金 30%"), new(0.4m, 18, 45, false, "第一批到貨 40%"), new(0.3m, 75, 30, false, "驗收款 30%")],
+            Invoices = [new(0.3m, 2, "訂金 30%"), new(0.4m, 18, "第一批到貨 40%"), new(0.3m, 75, "驗收款 30%")],
             WarrantyMonths = 12, WarrantyStartAfterOrderDays = 75, WarrantySubject = "網路交換器與防火牆",
             Members = [("manager", ProjectRoles.Manager), ("engineer", ProjectRoles.Viewer)],
             FollowUps =
@@ -678,7 +700,7 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
 
     private sealed record Ship(int AfterOrderDays, string Status, int ContactIndex, string? Note);
 
-    private sealed record Bill(decimal Ratio, int AfterOrderDays, int DueDays, bool Paid, string? Note = null);
+    private sealed record Bill(decimal Ratio, int AfterOrderDays, string? Note = null);
 
     /// <summary>示範用的跟進紀錄；<c>Open</c> 讓較舊的有日期紀錄也維持待處理（預設只有最新一筆有日期的是待處理，其餘視為已完成）。</summary>
     private sealed record Visit(DateOnly On, int Hour, string By, string Type, string Summary, string? Content = null, int ContactIndex = 0, DateOnly? Next = null, string? NextAction = null, bool Open = false);
