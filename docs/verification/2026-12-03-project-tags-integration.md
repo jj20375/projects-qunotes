@@ -1,6 +1,6 @@
 # 專案標籤衝突整合審閱紀錄
 
-此候選只存在隔離分支 `tony/project-tags-merge-review`，尚未合併至 main，等待老闆與專案主管確認。
+此整合原本在隔離分支 `tony/project-tags-merge-review` 審閱，已於 2026-12-03 以 merge commit `8fc6960`（`feat: 合併專案狀態與提醒標籤`）合併至 main；合併後的複查見文末「合併後複查」。
 
 ## 整合基準與 commit 格式
 
@@ -8,7 +8,7 @@
 - 功能分支：`tony/quote-items-11-12`，提交 `c4ea8a53775b3827880c3221fbf21d1fdcc65933`。
 - 共用祖先：`32c58822f69563e187ad7e1ba132faa8debd9116`。
 - `AGENTS.md` 第 11 點要求 Conventional Commits、繁體中文 subject、單一目的。待合併的 `fix: 統一專案狀態膠囊與提醒配色並移除建立日欄` 與 `refactor: 整併專案狀態與提醒標籤元件` 符合現行格式，沒有改寫既有 commit。
-- 近期 merge `b8c141c` 使用 `feat: 合併專案跟進紀錄`，`b572dbb` 使用 `feat: 合併部門虛擬辦公室`；候選沿用 `feat: 合併專案狀態與提醒標籤`。
+- 近期 merge `b8c141c` 使用 `feat: 合併專案跟進紀錄`，`b572dbb` 使用 `feat: 合併部門虛擬辦公室`；本次合併沿用同樣格式 `feat: 合併專案狀態與提醒標籤`。
 
 ## 三個衝突的處理
 
@@ -40,4 +40,10 @@
 - 沒有修改 main 工作區、資料庫、migration、帳務計算、API、權限或資料；沒有執行 smoke、demo reset 或資料清理。
 - 初次共用依賴 symlink 的開發伺服器受到 Vite allow list 限制，已改為複製本機既有依賴到隔離工作區後完成只讀驗證；未修改專案設定。
 - 自行啟動的 4342 已關閉，既有 4341／5280 未停止或重啟；沒有建立 PR 或推送遠端。
-- main 此時仍為 `b1bdcdd`，因此沒有需要撤銷的 main 合併；候選保留兩個父提交而不改寫歷史，核准後仍須重查 main 是否移動及工作區是否乾淨。
+- 審閱期間 main 停在 `b1bdcdd`，合併時 main 沒有移動、工作區乾淨；合併保留兩個父提交（`b1bdcdd`、`c4ea8a5`），沒有改寫歷史。
+
+## 合併後複查
+
+- 逐檔比對 `b1bdcdd..8fc6960`：合併相對於 main 的差異只有本批的標籤元件替換（`ProjectTag`／`ReminderTag`）、列表移除建立日欄與改用專案編號排序，以及本批新增的元件、工具函式與文件；main 原有的約定時間、今日待辦欄位順序、自訂單號搜尋提示、多開發票提示與多張保固提示都沒有被刪改。
+- 合併只動到 `apps/web` 與 `docs`，後端 API、migration、帳務計算與權限都沒有變動；列表預設排序鍵 `projectNo` 已在後端 `ProjectService` 的 `SortFields` 中。
+- 合併後在 main 重新執行 `npm run check:web`：54 個 Astro 檔案 0 errors、0 warnings、0 hints，`vue-tsc` 通過；未重跑 `build:web`，也未再做畫面驗證。
