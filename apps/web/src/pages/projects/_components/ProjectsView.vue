@@ -10,12 +10,14 @@ import dayjs from 'dayjs';
 import { keepPreviousData, useQuery } from '@tanstack/vue-query';
 import ClientSelect from '@/app/components/ClientSelect.vue';
 import DataTable, { type TableChange } from '@/app/components/DataTable.vue';
+import ProjectTag from '@/app/components/ProjectTag.vue';
+import ReminderTag from '@/app/components/ReminderTag.vue';
 import UserSelect from '@/app/components/UserSelect.vue';
 import { useMe } from '@/app/composables/use-me';
 import { FOLLOW_UP_FILTERS, followUpDue, type FollowUpFilter } from '@/shared/services/followup-service';
 import { searchProjectsApi, type ProjectRow, type ProjectSearchQuery } from '@/shared/services/business-service';
 import { dataColumns, type SortingState } from '@/shared/table/data-table';
-import { formatMoney, PROJECT_STATUSES, projectStatusColor, projectStatusLabel } from '@/shared/types/business';
+import { formatMoney, PROJECT_STATUSES } from '@/shared/types/business';
 import ProjectFormModal from './ProjectFormModal.vue';
 import { withBasePath } from '@/shared/utils/base-path';
 
@@ -36,7 +38,7 @@ const filters = reactive({
   mine: initial.get('mine') === 'true',
   followUp: (initial.get('followUp') ?? undefined) as FollowUpFilter | undefined,
 });
-const paging = reactive({ page: 1, pageSize: 20, sort: 'createdAt', desc: true });
+const paging = reactive({ page: 1, pageSize: 20, sort: 'projectNo', desc: true });
 /** 關鍵字按 Enter／搜尋才套用，避免每打一個字就查詢一次。 */
 const keywordInput = ref(filters.keyword);
 
@@ -84,11 +86,11 @@ function reset() {
 
 const totalCount = computed(() => Object.values(projects.data.value?.statusCounts ?? {}).reduce((sum, count) => sum + count, 0));
 
-/** 換頁、改每頁筆數、點表頭排序：表格只回報狀態，資料由 API 重新查詢。沒有指定排序時用預設的建立日（新到舊）。 */
+/** 換頁、改每頁筆數、點表頭排序：表格只回報狀態，資料由 API 重新查詢。沒有指定排序時用專案編號（新到舊）。 */
 function onTableChange(change: TableChange) {
   paging.page = change.page;
   paging.pageSize = change.pageSize;
-  paging.sort = change.sort ?? 'createdAt';
+  paging.sort = change.sort ?? 'projectNo';
   paging.desc = change.sort ? change.desc : true;
 }
 
@@ -106,7 +108,6 @@ const columns = [
   col.accessor((row) => row.owner.displayName, { id: 'owner', header: '負責人', meta: { width: 100 } }),
   col.accessor('departmentName', { header: '部門', meta: { width: 100 } }),
   col.accessor('startDate', { header: '工期', enableSorting: true, meta: { width: 190 } }),
-  col.accessor('createdAt', { header: '建立日', enableSorting: true, meta: { width: 110 } }),
 ];
 
 const formOpen = ref(false);
@@ -185,7 +186,7 @@ function onCreated(id: string) {
         :loading="projects.isFetching.value"
         :pagination="{ page: paging.page, pageSize: paging.pageSize, total: projects.data.value?.total ?? 0, showSizeChanger: true }"
         :sorting="sorting"
-        :scroll-x="1420"
+        :scroll-x="1310"
         @change="onTableChange"
       >
         <template #cell="{ columnId, record }">
@@ -196,12 +197,12 @@ function onCreated(id: string) {
             <a :href="withBasePath(`/projects/detail?id=${record.id}`)">{{ record.name }}</a>
           </template>
           <template v-else-if="columnId === 'status'">
-            <a-tag :color="projectStatusColor(record.status)">{{ projectStatusLabel(record.status) }}</a-tag>
+            <ProjectTag :status="record.status" />
           </template>
           <template v-else-if="columnId === 'nextFollowUpOn'">
             <template v-if="record.nextFollowUpOn">
               <span :class="['due', followUpDue(record.nextFollowUpOn, record.status).state]">{{ record.nextFollowUpOn }}</span>
-              <a-tag v-if="followUpDue(record.nextFollowUpOn, record.status).state === 'today'" color="orange" class="today">今天</a-tag>
+              <ReminderTag v-if="followUpDue(record.nextFollowUpOn, record.status).state === 'today'" variant="today" class="today">今天</ReminderTag>
             </template>
             <span v-else class="muted">—</span>
           </template>
@@ -212,7 +213,6 @@ function onCreated(id: string) {
           <template v-else-if="columnId === 'expectedAmount' || columnId === 'contractAmount'">
             {{ formatMoney(record[columnId as 'expectedAmount' | 'contractAmount']) }}
           </template>
-          <template v-else-if="columnId === 'createdAt'">{{ dayjs(record.createdAt).format('YYYY-MM-DD') }}</template>
         </template>
       </DataTable>
     </a-card>

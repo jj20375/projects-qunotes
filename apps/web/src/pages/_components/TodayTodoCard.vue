@@ -9,10 +9,10 @@ import { computed, reactive, ref, watch } from 'vue';
 import { message } from 'ant-design-vue';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/vue-query';
 import DataTable, { type TableChange } from '@/app/components/DataTable.vue';
+import ProjectTag from '@/app/components/ProjectTag.vue';
 import { completeFollowUpApi, FOLLOW_UP_TODO_RANGES, followUpDue, followUpWhen, listFollowUpTodoApi, type FollowUpTodoRow } from '@/shared/services/followup-service';
 import { useMe } from '@/app/composables/use-me';
 import { dataColumns } from '@/shared/table/data-table';
-import { projectStatusColor, projectStatusLabel } from '@/shared/types/business';
 import { withBasePath } from '@/shared/utils/base-path';
 
 const queryClient = useQueryClient();
@@ -109,7 +109,7 @@ const columns = [
         </template>
         <template v-else-if="columnId === 'name'">
           <a :href="withBasePath(`/projects/detail?id=${record.projectId}&tab=followups`)">{{ record.projectNo }} {{ record.name }}</a>
-          <a-tag :color="projectStatusColor(record.status)" class="status">{{ projectStatusLabel(record.status) }}</a-tag>
+          <ProjectTag :status="record.status" class="status" />
         </template>
         <template v-else-if="columnId === 'nextAction'">{{ record.nextAction }}</template>
         <template v-else-if="columnId === 'ops'">
