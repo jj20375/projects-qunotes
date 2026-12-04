@@ -67,6 +67,15 @@ public sealed record ProjectListItem
     /// <summary>契約總金額（含稅）。</summary>
     public decimal? ContractTotal { get; init; }
 
+    /// <summary>
+    /// 訂單合計（未稅）：未取消訂單的 <c>Amount</c> 加總，與專案明細 overview 的 <c>amounts.orderAmount</c> 同口徑。
+    /// 和成交金額（已接受報價合計）不同：報價接受但還沒開訂單、訂單被取消時兩者會有差距。沒有有效訂單或沒有 orders:read 時為 null。
+    /// </summary>
+    public decimal? OrderAmount { get; init; }
+
+    /// <summary>訂單合計（含稅）：未取消訂單的 <c>Total</c> 加總；沒有有效訂單或沒有 orders:read 時為 null。</summary>
+    public decimal? OrderTotal { get; init; }
+
     /// <summary>幣別。</summary>
     public string Currency { get; init; } = "TWD";
 
