@@ -58,6 +58,7 @@ if (args.SequenceEqual(["--self-test"]))
     FollowUpRules.AssertExamples();
     DashboardRules.AssertExamples();
     ProjectProfitRules.AssertExamples();
+    ProjectScheduleRules.AssertExamples();
     WarrantyRules.AssertExamples();
     OrderRules.AssertExamples();
     AuditLogRules.AssertExamples();

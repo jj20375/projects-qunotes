@@ -39,31 +39,41 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
         var sumExpected = await filtered.SumAsync(value => value.ExpectedAmount ?? 0, cancellationToken);
         var sumContract = await filtered.SumAsync(value => value.ContractAmount ?? 0, cancellationToken);
 
-        var items = await Sort(filtered, sort, query.Desc ?? true)
+        // 下單日與完成時間以相關子查詢隨列表一次取回（單一 SQL，不逐筆查詢）；完成日要依狀態與台灣時間換算，所以最後在記憶體組裝。
+        var canOrders = scope.Has("orders", "read");
+        var rows = await Sort(filtered, sort, query.Desc ?? true)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .Select(value => new
             {
-                value.Id,
-                value.ProjectNo,
-                value.Name,
-                value.Status,
-                client = new { value.Client.Id, value.Client.Code, value.Client.Name },
-                value.DepartmentId,
-                departmentName = db.Departments.Where(department => department.Id == value.DepartmentId).Select(department => department.Name).FirstOrDefault(),
-                owner = new { value.Owner.Id, value.Owner.DisplayName },
-                value.StartDate,
-                value.EndDate,
-                value.ExpectedAmount,
-                value.ContractAmount,
-                value.ContractTotal,
-                value.Currency,
-                value.CreatedAt,
-                memberCount = value.Members.Count,
-                lastFollowUpAt = canReadFollowUps ? value.LastFollowUpAt : null,
-                nextFollowUpOn = canReadFollowUps ? value.NextFollowUpOn : null,
+                Item = new ProjectListItem
+                {
+                    Id = value.Id,
+                    ProjectNo = value.ProjectNo,
+                    Name = value.Name,
+                    Status = value.Status,
+                    Client = new ProjectListClient(value.Client.Id, value.Client.Code, value.Client.Name),
+                    DepartmentId = value.DepartmentId,
+                    DepartmentName = db.Departments.Where(department => department.Id == value.DepartmentId).Select(department => department.Name).FirstOrDefault(),
+                    Owner = new ProjectListOwner(value.Owner.Id, value.Owner.DisplayName),
+                    StartDate = value.StartDate,
+                    EndDate = value.EndDate,
+                    OrderDate = canOrders
+                        ? db.ProjectOrders.Where(order => order.ProjectId == value.Id).Where(ProjectScheduleRules.ActiveOrder).Min(order => (DateOnly?)order.OrderDate)
+                        : null,
+                    ExpectedAmount = value.ExpectedAmount,
+                    ContractAmount = value.ContractAmount,
+                    ContractTotal = value.ContractTotal,
+                    Currency = value.Currency,
+                    CreatedAt = value.CreatedAt,
+                    MemberCount = value.Members.Count,
+                    LastFollowUpAt = canReadFollowUps ? value.LastFollowUpAt : null,
+                    NextFollowUpOn = canReadFollowUps ? value.NextFollowUpOn : null,
+                },
+                CompletedAt = db.ProjectStatusHistories.Where(history => history.ProjectId == value.Id).Where(ProjectScheduleRules.EnteredCompleted).Max(history => (DateTimeOffset?)history.ChangedAt),
             })
             .ToListAsync(cancellationToken);
+        var items = rows.Select(row => row.Item with { CompletedOn = ProjectScheduleRules.CompletedOn(row.Item.Status, row.CompletedAt) }).ToList();
         return ServiceResult<object>.Ok(new
         {
             total,

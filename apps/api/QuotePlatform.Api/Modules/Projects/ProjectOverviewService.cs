@@ -31,18 +31,14 @@ public sealed class ProjectOverviewService(QuoteDbContext db)
         var canOrders = scope.Has("orders", "read");
         var canInvoices = scope.Has("invoices", "read");
         var digits = QuoteCalculator.Digits(project.Currency);
-        var activeOrders = db.ProjectOrders.AsNoTracking().Where(value => value.ProjectId == projectId && value.Status != "cancelled");
+        var activeOrders = db.ProjectOrders.AsNoTracking().Where(value => value.ProjectId == projectId).Where(ProjectScheduleRules.ActiveOrder);
 
         DateOnly? orderDate = canOrders ? await activeOrders.MinAsync(value => (DateOnly?)value.OrderDate, cancellationToken) : null;
-        // 實際完成日只在專案目前處於完成之後的階段才顯示；重開回執行中時不沿用舊的完成日。取最後一次進入已完成的時間。
-        DateOnly? completedOn = null;
-        if (project.Status is ProjectStatuses.Completed or ProjectStatuses.UnderWarranty or ProjectStatuses.WarrantyExpired or ProjectStatuses.Closed)
-        {
-            var completedAt = await db.ProjectStatusHistories.AsNoTracking()
-                .Where(value => value.ProjectId == projectId && value.ToStatus == ProjectStatuses.Completed)
-                .MaxAsync(value => (DateTimeOffset?)value.ChangedAt, cancellationToken);
-            if (completedAt is DateTimeOffset at) completedOn = DateOnly.FromDateTime(at.ToOffset(BusinessTime.Offset).DateTime);
-        }
+        // 實際完成日的規則（狀態條件與台灣時間切日）與專案列表共用 ProjectScheduleRules。
+        var completedAt = await db.ProjectStatusHistories.AsNoTracking()
+            .Where(value => value.ProjectId == projectId).Where(ProjectScheduleRules.EnteredCompleted)
+            .MaxAsync(value => (DateTimeOffset?)value.ChangedAt, cancellationToken);
+        var completedOn = ProjectScheduleRules.CompletedOn(project.Status, completedAt);
 
         var setting = await db.CompanySettings.AsNoTracking().SingleOrDefaultAsync(cancellationToken) ?? new CompanySetting();
         decimal? expectedTotal = project.ExpectedAmount is decimal expected

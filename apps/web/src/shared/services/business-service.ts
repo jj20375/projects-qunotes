@@ -275,8 +275,13 @@ export interface ProjectRow {
   departmentId: string | null;
   departmentName: string | null;
   owner: { id: string; displayName: string };
+  /** 預計開始日（專案表單填寫的計畫值，不是實際下單日） */
   startDate: string | null;
   endDate: string | null;
+  /** 下單日（YYYY-MM-DD）：有效訂單中最早的下單日期，與專案明細 overview.schedule.orderDate 同口徑；沒有有效訂單或沒有 orders:read 時為 null */
+  orderDate: string | null;
+  /** 實際完成日（YYYY-MM-DD，台灣日期）：目前處於已完成之後的階段時最後一次進入「已完成」的日期，與 overview.schedule.completedOn 同口徑；沒有則為 null */
+  completedOn: string | null;
   expectedAmount: number | null;
   contractAmount: number | null;
   contractTotal: number | null;
