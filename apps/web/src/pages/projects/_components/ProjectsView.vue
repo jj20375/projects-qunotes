@@ -207,8 +207,10 @@ function onCreated(id: string) {
             <span v-else class="muted">—</span>
           </template>
           <template v-else-if="columnId === 'startDate'">
-            <span v-if="record.completedOn">{{ record.orderDate ?? record.startDate ?? '?' }} ~ {{ record.completedOn }}</span>
-            <span v-else-if="record.startDate || record.endDate">{{ record.startDate ?? '?' }} ~ {{ record.endDate ?? '?' }}</span>
+            <!-- 起點一律用下單日；還沒有有效訂單（或沒有 orders:read）時才退回表單的預計開始日。 -->
+            <span v-if="record.orderDate || record.startDate || record.completedOn || record.endDate">
+              {{ record.orderDate ?? record.startDate ?? '?' }} ~ {{ record.completedOn ?? record.endDate ?? '?' }}
+            </span>
             <span v-else class="muted">—</span>
           </template>
           <template v-else-if="columnId === 'expectedAmount' || columnId === 'contractAmount'">
