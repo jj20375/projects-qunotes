@@ -281,6 +281,8 @@ await step('保固書帶動專案狀態：尚未開始不動 → 開始後保固
   assert.equal(closedRow.completedOn, taipeiDate(0), '列表實際完成日＝最後一次進入已完成的台灣日期');
   assert.equal(closedRow.completedOn, (await project()).overview.schedule.completedOn, '列表與明細同口徑');
   assert.equal(closedRow.orderDate, null, '沒有有效訂單時下單日為 null');
+  assert.equal(closedRow.orderAmount, null, '沒有有效訂單時訂單金額為 null（畫面顯示「—」，不是 0）');
+  assert.equal(closedRow.orderTotal, null);
   // 重開回執行中：不沿用舊的完成日。
   await status('in_progress');
   assert.equal((await listRow()).completedOn, null, '重開回執行中後列表實際完成日為 null');

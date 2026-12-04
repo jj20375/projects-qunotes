@@ -71,10 +71,11 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
                     ExpectedAmount = value.ExpectedAmount,
                     ContractAmount = value.ContractAmount,
                     ContractTotal = value.ContractTotal,
-                    OrderAmount = canOrders
+                    // EF 會把空集合的 SUM 包成 COALESCE(…, 0)，所以要先判斷有沒有有效訂單，沒有時回 null（畫面顯示「—」而不是 0）。
+                    OrderAmount = canOrders && db.ProjectOrders.Where(order => order.ProjectId == value.Id).Where(ProjectScheduleRules.ActiveOrder).Any()
                         ? db.ProjectOrders.Where(order => order.ProjectId == value.Id).Where(ProjectScheduleRules.ActiveOrder).Sum(order => (decimal?)order.Amount)
                         : null,
-                    OrderTotal = canOrders
+                    OrderTotal = canOrders && db.ProjectOrders.Where(order => order.ProjectId == value.Id).Where(ProjectScheduleRules.ActiveOrder).Any()
                         ? db.ProjectOrders.Where(order => order.ProjectId == value.Id).Where(ProjectScheduleRules.ActiveOrder).Sum(order => (decimal?)order.Total)
                         : null,
                     Currency = value.Currency,
