@@ -11,7 +11,7 @@ namespace QuotePlatform.Api.Modules.Projects;
 /// <param name="DateField">日期比對欄位（created、start、end）。</param>
 /// <param name="From">起始日期。</param>
 /// <param name="To">結束日期。</param>
-/// <param name="AmountField">金額篩選欄位（expected 或 contract）。</param>
+/// <param name="AmountField">金額篩選欄位（expected 預估、contract 成交、order 訂單合計）；order 在沒有 orders:read 時忽略。</param>
 /// <param name="AmountMin">金額下限。</param>
 /// <param name="AmountMax">金額上限。</param>
 /// <param name="ClientId">客戶唯一識別碼。</param>

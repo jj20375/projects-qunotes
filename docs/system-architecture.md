@@ -340,9 +340,14 @@ company scope（公司一律取自 JWT，路由不帶 companyId）
 ✅ /api/clients/{id}                             GET、PUT（帶 contacts 時整批取代聯絡人）、DELETE（軟刪除；有專案不可刪）
 ✅ /api/projects                                 GET 搜尋、POST（自動編號 P{年}-{4 碼}）
      搜尋參數：keyword, status（可重複）, dateField(created|start|end), from, to,
-              amountField(expected|contract), amountMin, amountMax, clientId, ownerUserId,
-              departmentId, mine, page, pageSize, sort, desc
-     回傳另含 statusCounts（套用狀態以外條件的各狀態筆數）、sumExpectedAmount、sumContractAmount
+              amountField(expected|contract|order), amountMin, amountMax, clientId, ownerUserId,
+              departmentId, mine, page, pageSize, sort（含 orderAmount）, desc
+     回傳另含 statusCounts（套用狀態以外條件的各狀態筆數）、sumExpectedAmount、sumContractAmount、sumOrderAmount（沒有 orders:read 為 null）
+     每筆 items 另含 orderAmount／orderTotal（訂單合計未稅／含稅：未取消訂單的加總，與 overview.amounts 同口徑；沒有有效訂單或沒有 orders:read 為 null）。
+     訂單合計 ≠ 成交金額（contractAmount＝已接受報價合計）：報價接受但未開訂單、訂單取消時兩者不同；列表「訂單金額」欄、排序與 amountField=order 篩選都用訂單合計，
+     沒有 orders:read 時 orderAmount 排序與 order 篩選會被忽略；沒有有效訂單的專案在 orderAmount 排序時一律排最後
+     每筆 items 另含 orderDate（下單日：有效訂單最早的下單日期，沒有訂單或沒有 orders:read 為 null）與 completedOn（實際完成日，台灣日期：目前處於已完成、保固中、已過保、已結案時，最後一次進入已完成的日期，其餘為 null）；
+     兩者與專案明細 overview.schedule 同口徑（共用 ProjectScheduleRules），以相關子查詢隨列表一次取回、不逐筆查詢；startDate 仍是專案表單的預計開始日，不是下單日
 ✅ /api/projects/{id}                            GET（含 canWrite、nextStatuses、成員、狀態紀錄，以及上方資訊卡的 overview：下單日期、預計／實際完成日、保固彙總、預估含稅與訂單金額、已出貨／已開票／待開發票／多開發票、評估中的報價進度、未成案原因；各塊依對應讀取權限回傳，沒有權限為 null）、PUT、DELETE（僅評估中且沒有報價，或未成案）
 ✅ POST /api/projects/{id}/status                7 種狀態任意切換，lost 必填原因，closed 需 projects:close（保固中、已過保與依保固書自動結案由系統處理）
 ✅ PUT  /api/projects/{id}/members               整批取代成員（需 projects:assign_member）

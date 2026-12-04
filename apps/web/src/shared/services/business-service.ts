@@ -251,7 +251,8 @@ export interface ProjectSearchQuery {
   dateField?: 'created' | 'start' | 'end';
   from?: string;
   to?: string;
-  amountField?: 'expected' | 'contract';
+  /** 金額區間比對的欄位：expected 預估、contract 成交（已接受報價合計）、order 訂單合計（沒有 orders:read 時後端忽略） */
+  amountField?: 'expected' | 'contract' | 'order';
   amountMin?: number | null;
   amountMax?: number | null;
   clientId?: string;
@@ -275,11 +276,20 @@ export interface ProjectRow {
   departmentId: string | null;
   departmentName: string | null;
   owner: { id: string; displayName: string };
+  /** 預計開始日（專案表單填寫的計畫值，不是實際下單日） */
   startDate: string | null;
   endDate: string | null;
+  /** 下單日（YYYY-MM-DD）：有效訂單中最早的下單日期，與專案明細 overview.schedule.orderDate 同口徑；沒有有效訂單或沒有 orders:read 時為 null */
+  orderDate: string | null;
+  /** 實際完成日（YYYY-MM-DD，台灣日期）：目前處於已完成之後的階段時最後一次進入「已完成」的日期，與 overview.schedule.completedOn 同口徑；沒有則為 null */
+  completedOn: string | null;
   expectedAmount: number | null;
   contractAmount: number | null;
   contractTotal: number | null;
+  /** 訂單合計（未稅）：未取消訂單的金額加總，與 overview.amounts.orderAmount 同口徑；不是成交金額。沒有有效訂單或沒有 orders:read 時為 null */
+  orderAmount: number | null;
+  /** 訂單合計（含稅）；沒有有效訂單或沒有 orders:read 時為 null */
+  orderTotal: number | null;
   currency: string;
   createdAt: string;
   memberCount: number;
@@ -294,6 +304,8 @@ export interface ProjectSearchResult extends Paged<ProjectRow> {
   statusCounts: Record<string, number>;
   sumExpectedAmount: number;
   sumContractAmount: number;
+  /** 符合條件專案的訂單合計（未稅）；沒有 orders:read 時為 null */
+  sumOrderAmount: number | null;
 }
 
 /** 專案參與成員 */

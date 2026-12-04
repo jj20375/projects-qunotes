@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using QuotePlatform.Api.Infrastructure;
 using QuotePlatform.Api.Modules.Common;
@@ -8,7 +9,7 @@ namespace QuotePlatform.Api.Modules.Projects;
 /// <summary>專案搜尋、CRUD、狀態流程與成員。</summary>
 public sealed class ProjectService(QuoteDbContext db, ProjectAccessService access, ClientAccessService clientAccess, NumberSequenceService numbers, AuditService audit, FollowUpService followUps, ProjectOverviewService overviews)
 {
-    private static readonly string[] SortFields = ["createdAt", "projectNo", "name", "startDate", "endDate", "expectedAmount", "contractAmount", "status", "nextFollowUpOn", "lastFollowUpAt"];
+    private static readonly string[] SortFields = ["createdAt", "projectNo", "name", "startDate", "endDate", "expectedAmount", "contractAmount", "orderAmount", "status", "nextFollowUpOn", "lastFollowUpAt"];
     private async Task<bool> IsDeletableAsync(Project project, CancellationToken cancellationToken) =>
         project.Status == ProjectStatuses.Lost
         || (project.Status == ProjectStatuses.Evaluating && !await db.Quotes.AnyAsync(value => value.ProjectId == project.Id, cancellationToken));
@@ -27,6 +28,9 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
         var followUp = canReadFollowUps ? FollowUpRules.Clean(query.FollowUp) : null;
         if (followUp is not null && !FollowUpRules.FilterValues.Contains(followUp)) return ServiceResult<object>.BadRequest("跟進狀態不正確。");
         var sort = canReadFollowUps || !FollowUpSortFields.Contains(query.Sort) ? query.Sort : null;
+        // 訂單合計同理：沒有 orders:read 的人不能靠排序推敲訂單金額。
+        var canOrders = scope.Has("orders", "read");
+        if (!canOrders && sort == "orderAmount") sort = null;
 
         // 除了狀態以外的條件先套用，供狀態分頁籤計數；再套狀態取得列表。
         var filtered = ApplyFollowUpFilter(ApplyFilters(access.VisibleProjects(scope).AsNoTracking(), scope, query), followUp);
@@ -38,32 +42,52 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
         var total = await filtered.CountAsync(cancellationToken);
         var sumExpected = await filtered.SumAsync(value => value.ExpectedAmount ?? 0, cancellationToken);
         var sumContract = await filtered.SumAsync(value => value.ContractAmount ?? 0, cancellationToken);
+        decimal? sumOrder = canOrders
+            ? await db.ProjectOrders.Where(ProjectScheduleRules.ActiveOrder).Where(order => filtered.Select(value => value.Id).Contains(order.ProjectId))
+                .SumAsync(order => (decimal?)order.Amount, cancellationToken) ?? 0
+            : null;
 
-        var items = await Sort(filtered, sort, query.Desc ?? true)
+        // 下單日、訂單合計與完成時間以相關子查詢隨列表一次取回（單一 SQL，不逐筆查詢）；完成日要依狀態與台灣時間換算，所以最後在記憶體組裝。
+        var rows = await Sort(filtered, sort, query.Desc ?? true)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .Select(value => new
             {
-                value.Id,
-                value.ProjectNo,
-                value.Name,
-                value.Status,
-                client = new { value.Client.Id, value.Client.Code, value.Client.Name },
-                value.DepartmentId,
-                departmentName = db.Departments.Where(department => department.Id == value.DepartmentId).Select(department => department.Name).FirstOrDefault(),
-                owner = new { value.Owner.Id, value.Owner.DisplayName },
-                value.StartDate,
-                value.EndDate,
-                value.ExpectedAmount,
-                value.ContractAmount,
-                value.ContractTotal,
-                value.Currency,
-                value.CreatedAt,
-                memberCount = value.Members.Count,
-                lastFollowUpAt = canReadFollowUps ? value.LastFollowUpAt : null,
-                nextFollowUpOn = canReadFollowUps ? value.NextFollowUpOn : null,
+                Item = new ProjectListItem
+                {
+                    Id = value.Id,
+                    ProjectNo = value.ProjectNo,
+                    Name = value.Name,
+                    Status = value.Status,
+                    Client = new ProjectListClient(value.Client.Id, value.Client.Code, value.Client.Name),
+                    DepartmentId = value.DepartmentId,
+                    DepartmentName = db.Departments.Where(department => department.Id == value.DepartmentId).Select(department => department.Name).FirstOrDefault(),
+                    Owner = new ProjectListOwner(value.Owner.Id, value.Owner.DisplayName),
+                    StartDate = value.StartDate,
+                    EndDate = value.EndDate,
+                    OrderDate = canOrders
+                        ? db.ProjectOrders.Where(order => order.ProjectId == value.Id).Where(ProjectScheduleRules.ActiveOrder).Min(order => (DateOnly?)order.OrderDate)
+                        : null,
+                    ExpectedAmount = value.ExpectedAmount,
+                    ContractAmount = value.ContractAmount,
+                    ContractTotal = value.ContractTotal,
+                    // EF 會把空集合的 SUM 包成 COALESCE(…, 0)，所以要先判斷有沒有有效訂單，沒有時回 null（畫面顯示「—」而不是 0）。
+                    OrderAmount = canOrders && db.ProjectOrders.Where(order => order.ProjectId == value.Id).Where(ProjectScheduleRules.ActiveOrder).Any()
+                        ? db.ProjectOrders.Where(order => order.ProjectId == value.Id).Where(ProjectScheduleRules.ActiveOrder).Sum(order => (decimal?)order.Amount)
+                        : null,
+                    OrderTotal = canOrders && db.ProjectOrders.Where(order => order.ProjectId == value.Id).Where(ProjectScheduleRules.ActiveOrder).Any()
+                        ? db.ProjectOrders.Where(order => order.ProjectId == value.Id).Where(ProjectScheduleRules.ActiveOrder).Sum(order => (decimal?)order.Total)
+                        : null,
+                    Currency = value.Currency,
+                    CreatedAt = value.CreatedAt,
+                    MemberCount = value.Members.Count,
+                    LastFollowUpAt = canReadFollowUps ? value.LastFollowUpAt : null,
+                    NextFollowUpOn = canReadFollowUps ? value.NextFollowUpOn : null,
+                },
+                CompletedAt = db.ProjectStatusHistories.Where(history => history.ProjectId == value.Id).Where(ProjectScheduleRules.EnteredCompleted).Max(history => (DateTimeOffset?)history.ChangedAt),
             })
             .ToListAsync(cancellationToken);
+        var items = rows.Select(row => row.Item with { CompletedOn = ProjectScheduleRules.CompletedOn(row.Item.Status, row.CompletedAt) }).ToList();
         return ServiceResult<object>.Ok(new
         {
             total,
@@ -72,6 +96,7 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
             statusCounts,
             sumExpectedAmount = sumExpected,
             sumContractAmount = sumContract,
+            sumOrderAmount = sumOrder,
             items,
         });
     }
@@ -311,7 +336,16 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
                 break;
         }
 
-        if (query.AmountField == "contract")
+        if (query.AmountField == "order")
+        {
+            // 沒有 orders:read 時忽略，避免用區間篩選推敲訂單金額。沒有有效訂單的專案合計視為 0。
+            if (scope.Has("orders", "read"))
+            {
+                if (query.AmountMin is decimal min) projects = projects.Where(value => (db.ProjectOrders.Where(order => order.ProjectId == value.Id).Where(ProjectScheduleRules.ActiveOrder).Sum(order => (decimal?)order.Amount) ?? 0) >= min);
+                if (query.AmountMax is decimal max) projects = projects.Where(value => (db.ProjectOrders.Where(order => order.ProjectId == value.Id).Where(ProjectScheduleRules.ActiveOrder).Sum(order => (decimal?)order.Amount) ?? 0) <= max);
+            }
+        }
+        else if (query.AmountField == "contract")
         {
             if (query.AmountMin is decimal min) projects = projects.Where(value => value.ContractAmount >= min);
             if (query.AmountMax is decimal max) projects = projects.Where(value => value.ContractAmount <= max);
@@ -324,8 +358,13 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
         return projects;
     }
 
-    private static IQueryable<Project> Sort(IQueryable<Project> projects, string? sort, bool desc)
+    private IQueryable<Project> Sort(IQueryable<Project> projects, string? sort, bool desc)
     {
+        // 沒有有效訂單的專案不論升降冪都排在最後。
+        Expression<Func<Project, decimal?>> orderAmount = value =>
+            db.ProjectOrders.Where(order => order.ProjectId == value.Id).Where(ProjectScheduleRules.ActiveOrder).Sum(order => (decimal?)order.Amount);
+        Expression<Func<Project, bool>> noOrder = value =>
+            !db.ProjectOrders.Where(order => order.ProjectId == value.Id).Where(ProjectScheduleRules.ActiveOrder).Any();
         var field = SortFields.Contains(sort) ? sort : "createdAt";
         return (field, desc) switch
         {
@@ -341,6 +380,8 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
             ("expectedAmount", true) => projects.OrderByDescending(value => value.ExpectedAmount),
             ("contractAmount", false) => projects.OrderBy(value => value.ContractAmount),
             ("contractAmount", true) => projects.OrderByDescending(value => value.ContractAmount),
+            ("orderAmount", false) => projects.OrderBy(noOrder).ThenBy(orderAmount),
+            ("orderAmount", true) => projects.OrderBy(noOrder).ThenByDescending(orderAmount),
             ("status", false) => projects.OrderBy(value => value.Status),
             ("status", true) => projects.OrderByDescending(value => value.Status),
             // 沒有排定的專案不論升降冪都排在最後。
