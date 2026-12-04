@@ -113,7 +113,7 @@ const columns = [
     >
       <template #cell="{ columnId, record }">
         <template v-if="columnId === 'status'">
-          <a-tag :color="record.status === 'active' ? 'green' : 'default'">{{ record.status === 'active' ? '啟用' : '停用' }}</a-tag>
+          <a-tag class="app-display-tag" :color="record.status === 'active' ? 'green' : 'default'">{{ record.status === 'active' ? '啟用' : '停用' }}</a-tag>
         </template>
         <template v-else-if="columnId === 'lastLoginAt'">{{ record.lastLoginAt ? new Date(record.lastLoginAt).toLocaleString('zh-TW') : '—' }}</template>
         <template v-else-if="columnId === 'actions'">

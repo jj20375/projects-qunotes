@@ -103,7 +103,7 @@ const columns = [
           {{ record.rootAdminName }} <span class="muted">{{ record.rootAdminAccount }}</span>
         </template>
         <template v-else-if="columnId === 'status'">
-          <a-tag :color="record.status === 'active' ? 'green' : 'red'">{{ record.status === 'active' ? '啟用' : '停用' }}</a-tag>
+          <a-tag class="app-display-tag" :color="record.status === 'active' ? 'green' : 'red'">{{ record.status === 'active' ? '啟用' : '停用' }}</a-tag>
         </template>
         <template v-else-if="columnId === 'actions'">
           <a-button v-if="can('platform.companies', 'update')" type="link" size="small" @click="openEdit(record)">編輯</a-button>

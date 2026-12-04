@@ -92,16 +92,16 @@ function itemTitle(item: NotificationItem): string {
             <div class="meta">
               <template v-if="item.type === 'followup_due'">
                 {{ item.project?.clientName }} ・ 約定 {{ item.dueOn }}
-                <a-tag color="red" class="tag">{{ statusText(item) }}</a-tag>
+                <a-tag color="red" class="tag app-display-tag">{{ statusText(item) }}</a-tag>
                 <a-button v-if="canComplete && item.followUpId" size="small" type="link" class="done" :loading="complete.isPending.value && complete.variables.value === item.followUpId" @click.stop="complete.mutate(item.followUpId)">完成</a-button>
               </template>
               <template v-else-if="item.type === 'quote_client_accepted'">
                 {{ item.project?.clientName }} ・ {{ item.dueOn }}
-                <a-tag color="green" class="tag">客戶已簽回</a-tag>
+                <a-tag color="green" class="tag app-display-tag">客戶已簽回</a-tag>
               </template>
               <template v-else>
                 {{ item.project?.clientName }} ・ {{ item.dueOn }}
-                <a-tag color="volcano" class="tag">客戶婉拒</a-tag>
+                <a-tag color="volcano" class="tag app-display-tag">客戶婉拒</a-tag>
               </template>
             </div>
           </div>

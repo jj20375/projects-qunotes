@@ -110,7 +110,7 @@ function barTitle(row: Warranty): string {
                 <div class="subject" :title="row.subject">{{ row.subject }}</div>
                 <div class="meta">
                   {{ row.warrantyNo }}
-                  <a-tag :color="stateLabels[row.state][1]" class="state">{{ stateLabels[row.state][0] }}</a-tag>
+                  <a-tag :color="stateLabels[row.state][1]" class="state app-display-tag">{{ stateLabels[row.state][0] }}</a-tag>
                 </div>
               </div>
             </div>

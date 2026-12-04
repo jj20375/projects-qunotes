@@ -186,15 +186,15 @@ const vars = computed(() => ({
         <span class="summary-text">
           有效開立 {{ formatMoney(invoices.data.value?.totalAmount) }}
         </span>
-        <a-tag v-if="overBilledAmount > 0" color="red" class="tag-tight">
+        <a-tag v-if="overBilledAmount > 0" color="red" class="tag-tight app-display-tag">
           多開 {{ formatMoney(overBilledAmount) }}
         </a-tag>
-        <a-tag v-if="order?.status === 'cancelled' && (invoices.data.value?.totalAmount ?? 0) > 0" color="orange" class="tag-tight">
+        <a-tag v-if="order?.status === 'cancelled' && (invoices.data.value?.totalAmount ?? 0) > 0" color="orange" class="tag-tight app-display-tag">
           訂單已取消，尚有有效發票
         </a-tag>
       </div>
       <div>
-        <a-tag v-if="order?.status === 'cancelled'" color="default">訂單已取消，無法新增發票</a-tag>
+        <a-tag class="app-display-tag" v-if="order?.status === 'cancelled'" color="default">訂單已取消，無法新增發票</a-tag>
         <a-button v-else-if="canOpenCreate" type="primary" size="small" @click="openCreate">
           <PlusOutlined /> 新增發票
         </a-button>
@@ -218,7 +218,7 @@ const vars = computed(() => ({
       <template #cell="{ columnId, record }">
         <template v-if="columnId === 'invoiceNo'">
           <span class="mono" :class="{ voided: record.status === 'void' }">{{ record.invoiceNo }}</span>
-          <a-tag v-if="record.status === 'void'" color="red" class="ml-4">作廢</a-tag>
+          <a-tag v-if="record.status === 'void'" color="red" class="ml-4 app-display-tag">作廢</a-tag>
           <div v-if="record.buyerName" class="sub-meta">{{ record.buyerName }}</div>
           <div v-if="record.status === 'void'" class="sub-meta">作廢原因：{{ record.voidReason || '—' }}</div>
         </template>

@@ -100,8 +100,8 @@ const columns = [
         <a :href="withBasePath(`/quotes/edit?id=${record.id}`)">{{ quoteNumber(record) }}</a>
       </template>
       <template v-else-if="columnId === 'status'">
-        <a-tag :color="quoteStatusColor(record.status)">{{ quoteStatusLabel(record.status) }}</a-tag>
-        <a-tag v-if="record.isExpired" color="red">逾期</a-tag>
+        <a-tag class="app-display-tag" :color="quoteStatusColor(record.status)">{{ quoteStatusLabel(record.status) }}</a-tag>
+        <a-tag class="app-display-tag" v-if="record.isExpired" color="red">逾期</a-tag>
       </template>
       <template v-else-if="columnId === 'netAmount' || columnId === 'total'">{{ formatMoney(record[columnId as 'total']) }}</template>
       <template v-else-if="columnId === 'ops'">

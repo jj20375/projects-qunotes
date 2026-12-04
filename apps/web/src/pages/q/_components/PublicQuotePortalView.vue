@@ -232,7 +232,7 @@ function submitRespond() {
                 <div class="quote-label">報價單 QUOTATION</div>
                 <h1 class="quote-no">
                   {{ quoteDisplayNo }}
-                  <a-tag :color="quoteStatusColor(quote.status)">{{ quoteStatusLabel(quote.status) }}</a-tag>
+                  <a-tag class="app-display-tag" :color="quoteStatusColor(quote.status)">{{ quoteStatusLabel(quote.status) }}</a-tag>
                 </h1>
                 <div v-if="quote.title" class="quote-title">{{ quote.title }}</div>
               </div>
@@ -267,7 +267,7 @@ function submitRespond() {
                 <template #cell="{ columnId, record }">
                   <template v-if="columnId === 'seq'">
                     <span v-if="record._seq !== null">{{ record._seq }}</span>
-                    <a-tag v-else-if="record.lineType === 'section'" color="blue">分節</a-tag>
+                    <a-tag class="app-display-tag" v-else-if="record.lineType === 'section'" color="blue">分節</a-tag>
                     <span v-else class="muted-small">備註</span>
                   </template>
                   <template v-else-if="columnId === 'name'">

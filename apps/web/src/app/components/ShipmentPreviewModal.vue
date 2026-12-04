@@ -46,7 +46,7 @@ const columns = [
         <a-descriptions :column="2" size="small" bordered>
           <a-descriptions-item label="出貨單號">{{ shipment.data.value.shipmentNo }}</a-descriptions-item>
           <a-descriptions-item label="狀態">
-            <a-tag :color="statusLabels[shipment.data.value.status]?.[1]">{{ statusLabels[shipment.data.value.status]?.[0] ?? shipment.data.value.status }}</a-tag>
+            <a-tag class="app-display-tag" :color="statusLabels[shipment.data.value.status]?.[1]">{{ statusLabels[shipment.data.value.status]?.[0] ?? shipment.data.value.status }}</a-tag>
           </a-descriptions-item>
           <a-descriptions-item label="出貨日期">{{ shipment.data.value.shipDate }}</a-descriptions-item>
           <a-descriptions-item label="對應訂單">{{ shipment.data.value.orderNo ?? '—' }}</a-descriptions-item>

@@ -31,7 +31,7 @@ const shortcuts = computed(() =>
         <a-descriptions-item label="工作範圍">{{ scope.kind === 'platform' ? '平台管理' : scope.companyName }}</a-descriptions-item>
         <a-descriptions-item v-if="scope.kind === 'company'" label="部門">{{ scope.departmentName ?? '—' }}</a-descriptions-item>
         <a-descriptions-item v-if="scope.kind === 'company'" label="資料範圍">{{ DATA_SCOPE_LABELS[scope.dataScope] }}</a-descriptions-item>
-        <a-descriptions-item v-if="scope.isRootAdmin" label="身分"><a-tag color="gold">主管理員</a-tag></a-descriptions-item>
+        <a-descriptions-item v-if="scope.isRootAdmin" label="身分"><a-tag class="app-display-tag" color="gold">主管理員</a-tag></a-descriptions-item>
       </a-descriptions>
     </a-card>
 

@@ -266,8 +266,8 @@ const vars = computed(() => ({
           </div>
           <div class="prog-foot">
             <span>已開票 NT$ {{ formatMoney(invoicedTotal) }} / 已出貨 NT$ {{ formatMoney(shippedTotal) }}</span>
-            <a-tag v-if="pendingInvoiceTotal > 0" color="orange" class="mini-tag">待補開 {{ formatMoney(pendingInvoiceTotal) }}</a-tag>
-            <a-tag v-if="overInvoicedTotal > 0" color="red" class="mini-tag">多開 {{ formatMoney(overInvoicedTotal) }}</a-tag>
+            <a-tag v-if="pendingInvoiceTotal > 0" color="orange" class="mini-tag app-display-tag">待補開 {{ formatMoney(pendingInvoiceTotal) }}</a-tag>
+            <a-tag v-if="overInvoicedTotal > 0" color="red" class="mini-tag app-display-tag">多開 {{ formatMoney(overInvoicedTotal) }}</a-tag>
           </div>
         </div>
       </div>
@@ -312,7 +312,7 @@ const vars = computed(() => ({
             </template>
 
             <template v-else-if="columnId === 'status'">
-              <a-tag :color="orderStatusLabels[record.status][1]">{{ orderStatusLabels[record.status][0] }}</a-tag>
+              <a-tag class="app-display-tag" :color="orderStatusLabels[record.status][1]">{{ orderStatusLabels[record.status][0] }}</a-tag>
               <div v-if="record.status === 'cancelled' && (record.activeInvoiceCount ?? 0) > 0" class="warn-sub">
                 尚有 {{ record.activeInvoiceCount }} 張有效發票
               </div>
@@ -376,7 +376,7 @@ const vars = computed(() => ({
           <div class="ws-title">
             <span class="ws-pill">目前選中訂單</span>
             <strong>{{ selectedOrder.orderNo }}</strong>
-            <a-tag :color="orderStatusLabels[selectedOrder.status][1]">{{ orderStatusLabels[selectedOrder.status][0] }}</a-tag>
+            <a-tag class="app-display-tag" :color="orderStatusLabels[selectedOrder.status][1]">{{ orderStatusLabels[selectedOrder.status][0] }}</a-tag>
             <span class="ws-meta">訂單日期 {{ selectedOrder.orderDate }}</span>
             <span v-if="selectedOrder.customerPoNo" class="ws-meta">· 自訂單號：{{ selectedOrder.customerPoNo }}</span>
             <span class="ws-meta">· 含稅總額 NT$ {{ formatMoney(selectedOrder.total) }}</span>
@@ -444,7 +444,7 @@ const vars = computed(() => ({
                   <span class="num">{{ formatMoney(record.amount) }}</span>
                 </template>
                 <template v-else-if="columnId === 'state'">
-                  <a-tag :color="termState(record).color" class="mini-tag">{{ termState(record).text }}</a-tag>
+                  <a-tag :color="termState(record).color" class="mini-tag app-display-tag">{{ termState(record).text }}</a-tag>
                 </template>
               </template>
               <template v-if="paymentSchedule.length" #footer>
@@ -755,7 +755,7 @@ const vars = computed(() => ({
 }
 .ws-pill {
   padding: 2px 8px;
-  border-radius: 6px;
+  border-radius: 999px;
   background: var(--bt-primary-bg);
   border: 1px solid var(--bt-primary-border);
   color: var(--bt-primary);

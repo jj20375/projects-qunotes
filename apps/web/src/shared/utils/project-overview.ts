@@ -1,7 +1,7 @@
 /**
  * @file project-overview.ts
  * 專案明細上方資訊卡的 tag 與提示詞組字：依專案狀態與後端回傳的日期、天數決定文字與顏色。
- * 提醒輸出共用語意；今天的標籤保留既有 Ant Design 顏色與外觀。
+ * 提醒輸出共用語意；今天的標籤保留既有 Ant Design 顏色。
  */
 import { followUpDue, taipeiToday } from '@/shared/services/followup-service';
 import type { ProjectOverview } from '@/shared/services/business-service';
@@ -20,7 +20,7 @@ export interface OverviewTag {
 export interface OverviewReminder {
   /** 顯示文字。 */
   text: string;
-  /** 提醒語意，今天統一由 today 保留原外觀。 */
+  /** 提醒語意，今天統一由 today 保留原本的 Ant Design 顏色。 */
   variant: ReminderTagVariant;
 }
 

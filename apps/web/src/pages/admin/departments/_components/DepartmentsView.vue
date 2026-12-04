@@ -86,7 +86,7 @@ const columns = [
     <DataTable v-if="tree.length" :data="tree" :columns="columns" row-key="id" :get-sub-rows="(row: TreeRow) => row.children" default-expand-all :scroll-x="640">
       <template #cell="{ columnId, record }">
         <template v-if="columnId === 'isActive'">
-          <a-tag :color="record.isActive ? 'green' : 'default'">{{ record.isActive ? '啟用' : '停用' }}</a-tag>
+          <a-tag class="app-display-tag" :color="record.isActive ? 'green' : 'default'">{{ record.isActive ? '啟用' : '停用' }}</a-tag>
         </template>
         <template v-else-if="columnId === 'actions'">
           <a-button v-if="can('company.departments', 'create')" type="link" size="small" @click="openCreate(record)">新增下層</a-button>

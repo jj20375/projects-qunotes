@@ -150,7 +150,7 @@ function confirmRevoke(link: QuoteShareLinkItem) {
               <a-button type="primary" size="small" @click="copyText(createdLink.url, '連結')">複製連結</a-button>
               <a-button size="small" @click="copyMessageForClient">複製給客戶的完整訊息</a-button>
               <a-button size="small" :href="createdLink.url" target="_blank" rel="noopener">新分頁預覽</a-button>
-              <a-tag v-if="createdLink.pin" color="orange">驗證碼：{{ createdLink.pin }}</a-tag>
+              <a-tag class="app-display-tag" v-if="createdLink.pin" color="orange">驗證碼：{{ createdLink.pin }}</a-tag>
             </a-space>
           </div>
         </template>
@@ -201,9 +201,9 @@ function confirmRevoke(link: QuoteShareLinkItem) {
               <div class="link-top">
                 <a-space wrap :size="6">
                   <code class="prefix">{{ link.tokenPrefix }}…</code>
-                  <a-tag :color="statusMeta[link.status].color">{{ statusMeta[link.status].label }}</a-tag>
-                  <a-tag v-if="link.hasPin" color="gold">需驗證碼</a-tag>
-                  <a-tag v-if="!link.allowRespond" color="default">僅檢視</a-tag>
+                  <a-tag class="app-display-tag" :color="statusMeta[link.status].color">{{ statusMeta[link.status].label }}</a-tag>
+                  <a-tag class="app-display-tag" v-if="link.hasPin" color="gold">需驗證碼</a-tag>
+                  <a-tag class="app-display-tag" v-if="!link.allowRespond" color="default">僅檢視</a-tag>
                 </a-space>
                 <a-space :size="6">
                   <a-button v-if="link.signatureDataUrl" size="small" @click="signaturePreview = link">查看簽名</a-button>

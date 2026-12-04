@@ -1,12 +1,12 @@
 <script setup lang="ts">
-/** @component AppTag 共用標籤外觀；今天保留 Ant Design 原生樣式，其餘使用膠囊。 */
+/** @component AppTag 共用標籤外觀；今天保留 Ant Design 原生顏色，所有標籤皆為膠囊。 */
 import { computed } from 'vue';
 import { APP_TAG_PALETTE, type AppTagTone } from '@/shared/utils/app-tags';
 
 const props = withDefaults(defineProps<{
   /** 膠囊色彩。 */
   tone?: AppTagTone;
-  /** 今天保留既有顏色與外觀，集中於此供後續調整。 */
+  /** 今天保留既有 Ant Design 顏色，圓角不影響色彩來源。 */
   variant?: 'pill' | 'today';
   /** 狀態標籤顯示同色圓點。 */
   dot?: boolean;
@@ -16,6 +16,7 @@ const palette = computed(() => APP_TAG_PALETTE[props.tone]);
 
 <template>
   <a-tag
+    class="app-display-tag"
     :class="{ 'app-tag-pill': variant === 'pill' }"
     :style="variant === 'today' ? undefined : palette"
     :color="variant === 'today' ? 'orange' : undefined"

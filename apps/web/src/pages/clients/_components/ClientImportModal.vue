@@ -84,7 +84,7 @@ const importable = computed(() => (preview.value ? preview.value.summary.created
       <DataTable :data="preview.rows" :columns="columns" row-key="row" size="small" :scroll-y="320" :client-page-size="50">
         <template #cell="{ columnId, record }">
           <template v-if="columnId === 'action'">
-            <a-tag :color="actionColor[record.action as keyof typeof actionColor]">{{ actionLabel[record.action as keyof typeof actionLabel] }}</a-tag>
+            <a-tag class="app-display-tag" :color="actionColor[record.action as keyof typeof actionColor]">{{ actionLabel[record.action as keyof typeof actionLabel] }}</a-tag>
           </template>
         </template>
       </DataTable>

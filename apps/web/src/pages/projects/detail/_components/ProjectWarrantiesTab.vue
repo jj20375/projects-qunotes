@@ -212,7 +212,7 @@ const columns = [
         <span v-else class="muted">無</span>
       </template>
       <template v-else-if="columnId === 'state'">
-        <a-tag :color="stateLabels[record.state as WarrantyState][1]">{{ stateLabels[record.state as WarrantyState][0] }}</a-tag>
+        <a-tag class="app-display-tag" :color="stateLabels[record.state as WarrantyState][1]">{{ stateLabels[record.state as WarrantyState][0] }}</a-tag>
       </template>
       <template v-else-if="columnId === 'ops'">
         <template v-if="warranties.data.value?.canUpdate">

@@ -110,7 +110,7 @@ const columns = [
         <a v-if="record.quoteId" @click="previewQuoteId = record.quoteId">{{ record.quoteNo }}</a>
       </template>
       <template v-else-if="columnId === 'status'">
-        <a-tag :color="statusLabels[record.status as OrderStatus][1]">{{ statusLabels[record.status as OrderStatus][0] }}</a-tag>
+        <a-tag class="app-display-tag" :color="statusLabels[record.status as OrderStatus][1]">{{ statusLabels[record.status as OrderStatus][0] }}</a-tag>
       </template>
       <template v-else-if="columnId === 'ops'">
         <a-button type="link" size="small" @click="viewOrderId = record.id">查看</a-button>

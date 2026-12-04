@@ -120,11 +120,11 @@ async function saveHeader() {
           <div>
             <div class="no">
               {{ o.orderNo }}
-              <a-tag :color="statusLabels[o.status]?.[1]">{{ statusLabels[o.status]?.[0] ?? o.status }}</a-tag>
+              <a-tag class="app-display-tag" :color="statusLabels[o.status]?.[1]">{{ statusLabels[o.status]?.[0] ?? o.status }}</a-tag>
             </div>
             <div class="muted">
               {{ o.project.projectNo }} {{ o.project.name }}
-              <a-tag v-if="!sameProject && currentProjectId" color="orange">其他專案</a-tag>
+              <a-tag class="app-display-tag" v-if="!sameProject && currentProjectId" color="orange">其他專案</a-tag>
             </div>
           </div>
           <a-space>
@@ -210,7 +210,7 @@ async function saveHeader() {
               <div v-for="line in record.shipments" :key="line.shipmentId" class="term-shipment" :class="{ muted: !line.counted }">
                 <a class="ship-no" @click="previewShipmentId = line.shipmentId">{{ line.shipmentNo }}</a>
                 <span>{{ line.shipDate }}</span>
-                <a-tag :color="shipmentStatusLabels[line.status]?.[1]">{{ shipmentStatusLabels[line.status]?.[0] ?? line.status }}</a-tag>
+                <a-tag class="app-display-tag" :color="shipmentStatusLabels[line.status]?.[1]">{{ shipmentStatusLabels[line.status]?.[0] ?? line.status }}</a-tag>
                 <span class="amt">{{ formatMoney(line.amount) }}<span v-if="!line.counted">（不佔額度）</span></span>
               </div>
             </div>
@@ -228,7 +228,7 @@ async function saveHeader() {
           <a-descriptions-item label="發票">{{ o.invoiceCount }} 張（{{ formatMoney(o.invoicedAmount) }}）</a-descriptions-item>
           <a-descriptions-item label="尚未開立">
             {{ formatMoney(Math.max(uninvoiced, 0)) }}
-            <a-tag v-if="uninvoiced < 0" color="red">開票超過訂單總額 {{ formatMoney(-uninvoiced) }}</a-tag>
+            <a-tag class="app-display-tag" v-if="uninvoiced < 0" color="red">開票超過訂單總額 {{ formatMoney(-uninvoiced) }}</a-tag>
           </a-descriptions-item>
           <a-descriptions-item label="出貨單">{{ o.shipmentCount }} 張</a-descriptions-item>
         </a-descriptions>

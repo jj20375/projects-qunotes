@@ -1,0 +1,4 @@
+/* 額外的屬性權重讓明確套用的圓角不受 Ant 執行期樣式載入順序影響。 */
+.app-display-tag[class] {
+  border-radius: 999px;
+}

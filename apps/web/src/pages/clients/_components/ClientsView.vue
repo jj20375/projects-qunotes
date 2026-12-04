@@ -98,7 +98,7 @@ const columns = [
           <span v-if="record.shortName" class="muted">（{{ record.shortName }}）</span>
         </template>
         <template v-else-if="columnId === 'status'">
-          <a-tag :color="record.status === 'active' ? 'green' : 'default'">{{ record.status === 'active' ? '往來中' : '停用' }}</a-tag>
+          <a-tag class="app-display-tag" :color="record.status === 'active' ? 'green' : 'default'">{{ record.status === 'active' ? '往來中' : '停用' }}</a-tag>
         </template>
         <template v-else-if="columnId === 'projectCount'">
           <a v-if="record.projectCount" :href="withBasePath(`/projects?clientId=${record.id}`)">{{ record.projectCount }}</a>

@@ -121,7 +121,7 @@ async function confirmReturn() {
       <template #cell="{ columnId, record }">
         <template v-if="columnId === 'quoteNo'">
           <a :href="withBasePath(`/quotes/edit?id=${record.id}`)">{{ record.quoteNo }}</a>
-          <a-tag style="margin-left: 4px">v{{ record.revisionNo }}</a-tag>
+          <a-tag class="app-display-tag" style="margin-left: 4px">v{{ record.revisionNo }}</a-tag>
           <div v-if="record.title" class="muted">{{ record.title }}</div>
         </template>
         <template v-else-if="columnId === 'projectName'">
@@ -139,11 +139,11 @@ async function confirmReturn() {
         <template v-else-if="columnId === 'margin'">
           <div>
             {{ fullMoney(record.grossMargin) }}
-            <a-tag v-if="record.grossMarginRate !== null" :color="record.grossMarginRate < 15 ? 'red' : record.grossMarginRate < 25 ? 'orange' : 'green'" style="margin-left: 4px">
+            <a-tag class="app-display-tag" v-if="record.grossMarginRate !== null" :color="record.grossMarginRate < 15 ? 'red' : record.grossMarginRate < 25 ? 'orange' : 'green'" style="margin-left: 4px">
               {{ record.grossMarginRate }}%
             </a-tag>
           </div>
-          <a-tag v-if="record.hasBelowCostItem" color="error" style="margin-top: 2px">含低於成本品項</a-tag>
+          <a-tag class="app-display-tag" v-if="record.hasBelowCostItem" color="error" style="margin-top: 2px">含低於成本品項</a-tag>
         </template>
         <template v-else-if="columnId === 'actions'">
           <a-space :size="4">

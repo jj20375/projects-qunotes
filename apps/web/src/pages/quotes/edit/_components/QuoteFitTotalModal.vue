@@ -201,7 +201,7 @@ const margin = (gross: number | null | undefined, net: number) => (gross === nul
             <template #cell="{ columnId, record }">
               <template v-if="columnId === 'name'">
                 {{ record.name }}
-                <a-tag v-if="record.belowCost" color="red">低於成本</a-tag>
+                <a-tag class="app-display-tag" v-if="record.belowCost" color="red">低於成本</a-tag>
               </template>
               <template v-else-if="columnId === 'afterPrice'">
                 <span class="muted">{{ formatMoney(record.beforePrice) }} →</span> {{ formatMoney(record.afterPrice) }}

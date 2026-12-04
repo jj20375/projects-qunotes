@@ -298,9 +298,9 @@ const primaryActions = computed(() => (quote.value?.actions ?? []).filter((actio
           </div>
           <h2>
             {{ quote ? quoteNumber(quote) : '新報價單' }}
-            <a-tag v-if="quote" :color="quoteStatusColor(quote.status)">{{ quoteStatusLabel(quote.status) }}</a-tag>
-            <a-tag v-if="quote?.isExpired" color="red">已逾期</a-tag>
-            <a-tag v-if="quote && !quote.isLatest" color="default">舊版本</a-tag>
+            <a-tag class="app-display-tag" v-if="quote" :color="quoteStatusColor(quote.status)">{{ quoteStatusLabel(quote.status) }}</a-tag>
+            <a-tag class="app-display-tag" v-if="quote?.isExpired" color="red">已逾期</a-tag>
+            <a-tag class="app-display-tag" v-if="quote && !quote.isLatest" color="default">舊版本</a-tag>
           </h2>
           <a-space v-if="quote && quote.revisions.length > 1" wrap :size="4" class="revisions">
             <span class="muted">版本：</span>

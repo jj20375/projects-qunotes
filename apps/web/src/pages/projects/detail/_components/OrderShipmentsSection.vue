@@ -148,7 +148,7 @@ const vars = computed(() => ({
         </a-tag>
       </div>
       <div>
-        <a-tag v-if="order.status === 'cancelled'" color="default">訂單已取消，無法新增出貨單</a-tag>
+        <a-tag class="app-display-tag" v-if="order.status === 'cancelled'" color="default">訂單已取消，無法新增出貨單</a-tag>
         <a-button
           v-else-if="shipments.data.value?.canCreate"
           type="primary"
@@ -188,7 +188,7 @@ const vars = computed(() => ({
           <strong class="num" :class="{ dimmed: record.status === 'cancelled' }">{{ formatMoney(record.totalAmount) }}</strong>
         </template>
         <template v-else-if="columnId === 'status'">
-          <a-tag :color="statusLabels[record.status][1]">{{ statusLabels[record.status][0] }}</a-tag>
+          <a-tag class="app-display-tag" :color="statusLabels[record.status][1]">{{ statusLabels[record.status][0] }}</a-tag>
         </template>
         <template v-else-if="columnId === 'attachments'">
           <AttachmentCellPopover

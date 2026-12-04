@@ -175,8 +175,8 @@ const columns = [
           </template>
           <template v-else-if="columnId === 'status'">
             <template v-if="record.nextFollowUpOn">
-              <a-tag v-if="record.status === 'pending'" color="blue">待處理</a-tag>
-              <a-tag v-else color="green">已完成</a-tag>
+              <a-tag class="app-display-tag" v-if="record.status === 'pending'" color="blue">待處理</a-tag>
+              <a-tag class="app-display-tag" v-else color="green">已完成</a-tag>
             </template>
             <span v-else class="muted" title="沒有約定日期，只是單純記錄">記錄</span>
           </template>

@@ -275,7 +275,7 @@ function confirmDelete(row: ProjectExpenseRow) {
             <span class="k">毛利率</span>
             <span class="v">
               <strong>{{ formatRate(summary.actualMarginRate) }}</strong>
-              <a-tag v-if="marginDiff !== null" :color="marginDiff >= 0 ? 'green' : 'red'" class="diff-tag">
+              <a-tag v-if="marginDiff !== null" :color="marginDiff >= 0 ? 'green' : 'red'" class="diff-tag app-display-tag">
                 {{ marginDiff >= 0 ? `+${marginDiff.toFixed(1)}%` : `${marginDiff.toFixed(1)}%` }}
               </a-tag>
             </span>
@@ -294,7 +294,7 @@ function confirmDelete(row: ProjectExpenseRow) {
       <div class="kpi-card" :class="{ warn: summary.isOverBudget }">
         <div class="kpi-label">
           實際成本與執行率
-          <a-tag v-if="summary.isOverBudget" color="red" style="margin-left: 6px">已超支</a-tag>
+          <a-tag class="app-display-tag" v-if="summary.isOverBudget" color="red" style="margin-left: 6px">已超支</a-tag>
         </div>
         <div class="kpi-value">{{ formatMoney(summary.actualCost) }}</div>
         <a-progress
@@ -382,7 +382,7 @@ function confirmDelete(row: ProjectExpenseRow) {
     >
       <template #cell="{ columnId, record }">
         <template v-if="columnId === 'category'">
-          <a-tag :color="EXPENSE_CATEGORY_COLORS[record.category]">
+          <a-tag class="app-display-tag" :color="EXPENSE_CATEGORY_COLORS[record.category]">
             {{ EXPENSE_CATEGORY_LABELS[record.category] }}
           </a-tag>
         </template>

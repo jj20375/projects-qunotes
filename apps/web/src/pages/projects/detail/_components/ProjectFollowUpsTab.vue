@@ -173,7 +173,7 @@ function search() {
       <template v-if="pending.length">
         <div class="next-title">
           <strong>待處理 {{ pending.length }} 件</strong>
-          <a-tag v-if="project.status === 'lost' || project.status === 'closed'">專案已停止，不列入待跟進</a-tag>
+          <a-tag class="app-display-tag" v-if="project.status === 'lost' || project.status === 'closed'">專案已停止，不列入待跟進</a-tag>
         </div>
         <ul class="pending">
           <li v-for="row in pending" :key="row.id">
@@ -396,7 +396,7 @@ function search() {
 .type-tag {
   display: inline-block;
   padding: 1px 12px;
-  border-radius: 6px;
+  border-radius: 999px;
   font-size: 12px;
   line-height: 22px;
   color: var(--f-primary);
@@ -428,7 +428,7 @@ function search() {
   align-items: center;
   gap: 4px;
   padding: 0 8px;
-  border-radius: 4px;
+  border-radius: 999px;
   font-size: 12px;
   line-height: 22px;
   font-weight: 500;

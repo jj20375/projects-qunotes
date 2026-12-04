@@ -16,7 +16,7 @@ export const APP_TAG_PALETTE = {
 /** 共用膠囊可用的色彩名稱。 */
 export type AppTagTone = keyof typeof APP_TAG_PALETTE;
 
-/** 提醒語意與配色；今天維持原生 Ant Design 橘色外觀。 */
+/** 提醒語意與配色；今天維持原生 Ant Design 橘色。 */
 export const REMINDER_TAG_TONES = {
   overdue: 'red',
   upcoming: 'orange',

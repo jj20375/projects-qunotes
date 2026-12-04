@@ -169,19 +169,19 @@ const columns = [
       <template #cell="{ columnId, record }">
         <template v-if="columnId === 'displayName'">
           {{ record.displayName }}
-          <a-tag v-if="record.isRootAdmin" color="gold">主管理員</a-tag>
-          <a-tag v-if="record.isSelf" color="blue">我</a-tag>
+          <a-tag class="app-display-tag" v-if="record.isRootAdmin" color="gold">主管理員</a-tag>
+          <a-tag class="app-display-tag" v-if="record.isSelf" color="blue">我</a-tag>
         </template>
         <template v-else-if="columnId === 'effectiveDataScope'">
           {{ DATA_SCOPE_LABELS[record.effectiveDataScope] }}
-          <a-tag v-if="record.dataScopeOverride" color="purple">個別設定</a-tag>
+          <a-tag class="app-display-tag" v-if="record.dataScopeOverride" color="purple">個別設定</a-tag>
         </template>
         <template v-else-if="columnId === 'personalPermissionCount'">
           <a-badge v-if="record.personalPermissionCount" :count="record.personalPermissionCount" :number-style="{ backgroundColor: '#722ed1' }" />
           <span v-else class="muted">—</span>
         </template>
         <template v-else-if="columnId === 'isActive'">
-          <a-tag :color="record.isActive ? 'green' : 'default'">{{ record.isActive ? '啟用' : '停用' }}</a-tag>
+          <a-tag class="app-display-tag" :color="record.isActive ? 'green' : 'default'">{{ record.isActive ? '啟用' : '停用' }}</a-tag>
         </template>
         <template v-else-if="columnId === 'actions'">
           <a-button v-if="can('company.users', 'update')" type="link" size="small" @click="openEdit(record)">編輯</a-button>

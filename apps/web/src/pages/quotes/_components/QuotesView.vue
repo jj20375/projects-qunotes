@@ -91,8 +91,8 @@ function onTableChange(change: TableChange) {
           <div class="muted">{{ record.projectNo }}{{ record.title && record.title !== record.projectName ? ` · ${record.title}` : '' }}</div>
         </template>
         <template v-else-if="columnId === 'status'">
-          <a-tag :color="quoteStatusColor(record.status)">{{ quoteStatusLabel(record.status) }}</a-tag>
-          <a-tag v-if="record.isExpired" color="red">逾期</a-tag>
+          <a-tag class="app-display-tag" :color="quoteStatusColor(record.status)">{{ quoteStatusLabel(record.status) }}</a-tag>
+          <a-tag class="app-display-tag" v-if="record.isExpired" color="red">逾期</a-tag>
         </template>
         <template v-else-if="columnId === 'total'">{{ formatMoney(record.total) }}</template>
       </template>

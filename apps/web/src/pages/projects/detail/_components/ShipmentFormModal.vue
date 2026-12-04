@@ -263,7 +263,7 @@ const vars = computed(() => ({
         <div>
           <span class="muted">對應訂單：</span>
           <strong>{{ orderDetail.data.value.orderNo }}</strong>
-          <a-tag class="ml-6">{{ orderDetail.data.value.taxIncluded ? '付款條件為含稅基準' : '付款條件為未稅基準' }}</a-tag>
+          <a-tag class="ml-6 app-display-tag">{{ orderDetail.data.value.taxIncluded ? '付款條件為含稅基準' : '付款條件為未稅基準' }}</a-tag>
         </div>
         <div class="num muted">
           訂單含稅總額 {{ formatMoney(orderDetail.data.value.total) }}
@@ -330,8 +330,8 @@ const vars = computed(() => ({
                         <a @click="previewShipmentId = line.shipmentId">{{ line.shipmentNo }}</a>
                         <span>{{ line.shipDate }}</span>
                         <span>
-                          <a-tag :color="statusLabels[line.status]?.[1]">{{ statusLabels[line.status]?.[0] ?? line.status }}</a-tag>
-                          <a-tag v-if="line.shipmentId === form.id" color="gold">本張</a-tag>
+                          <a-tag class="app-display-tag" :color="statusLabels[line.status]?.[1]">{{ statusLabels[line.status]?.[0] ?? line.status }}</a-tag>
+                          <a-tag class="app-display-tag" v-if="line.shipmentId === form.id" color="gold">本張</a-tag>
                         </span>
                         <span class="num">{{ formatMoney(line.amount) }}<span v-if="!line.counted">（不佔額度）</span></span>
                       </div>

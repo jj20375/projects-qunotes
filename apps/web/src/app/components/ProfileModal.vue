@@ -32,8 +32,8 @@ const grantColumns = [
       <a-descriptions bordered :column="{ xs: 1, sm: 2 }" size="small">
         <a-descriptions-item label="姓名">
           {{ me.user.displayName }}
-          <a-tag v-if="me.scope.isRootAdmin" color="gold" style="margin-left: 6px">主管理員</a-tag>
-          <a-tag v-if="me.user.isSystemUser" color="purple" style="margin-left: 6px">平台帳號</a-tag>
+          <a-tag class="app-display-tag" v-if="me.scope.isRootAdmin" color="gold" style="margin-left: 6px">主管理員</a-tag>
+          <a-tag class="app-display-tag" v-if="me.user.isSystemUser" color="purple" style="margin-left: 6px">平台帳號</a-tag>
         </a-descriptions-item>
         <a-descriptions-item label="登入帳號">{{ me.user.account }}</a-descriptions-item>
         <a-descriptions-item label="Email">{{ me.user.email || '—' }}</a-descriptions-item>
@@ -53,10 +53,10 @@ const grantColumns = [
           <DataTable :data="me.grants" :columns="grantColumns" row-key="code" size="small" :scroll-x="560" :scroll-y="320">
             <template #cell="{ columnId, record }">
               <template v-if="columnId === 'actions'">
-                <a-tag v-for="action in record.actions" :key="action">{{ ACTION_LABELS[action] }}</a-tag>
+                <a-tag class="app-display-tag" v-for="action in record.actions" :key="action">{{ ACTION_LABELS[action] }}</a-tag>
               </template>
               <template v-else-if="columnId === 'options'">
-                <a-tag v-for="option in record.options" :key="option" color="blue">{{ option }}</a-tag>
+                <a-tag class="app-display-tag" v-for="option in record.options" :key="option" color="blue">{{ option }}</a-tag>
               </template>
             </template>
           </DataTable>

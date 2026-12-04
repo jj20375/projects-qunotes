@@ -133,11 +133,11 @@ const tagColor = (state: string) => (state === 'added' ? 'green' : state === 're
         <PermissionMatrix v-model="denies" :catalog="catalog" :disabled="!editable" :limit="me?.grants" tone="deny" />
       </a-tab-pane>
       <a-tab-pane key="effective" tab="有效權限">
-        <p class="legend"><a-tag>角色</a-tag><a-tag color="green">個人加權</a-tag><a-tag color="red">已禁止</a-tag></p>
+        <p class="legend"><a-tag class="app-display-tag">角色</a-tag><a-tag class="app-display-tag" color="green">個人加權</a-tag><a-tag class="app-display-tag" color="red">已禁止</a-tag></p>
         <DataTable :data="effectiveRows" :columns="effectiveColumns" row-key="code" size="small" :scroll-x="600">
           <template #cell="{ columnId, record }">
             <template v-if="columnId === 'actions' || columnId === 'options'">
-              <a-tag v-for="item in record[columnId as 'actions' | 'options']" :key="item.value" :color="tagColor(item.state)" :class="{ removed: item.state === 'removed' }">
+              <a-tag class="app-display-tag" v-for="item in record[columnId as 'actions' | 'options']" :key="item.value" :color="tagColor(item.state)" :class="{ removed: item.state === 'removed' }">
                 {{ item.label }}
               </a-tag>
             </template>

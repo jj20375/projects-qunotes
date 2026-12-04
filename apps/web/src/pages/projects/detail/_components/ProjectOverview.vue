@@ -152,7 +152,7 @@ const vars = computed(() => ({
               <div class="muted">報價進度</div>
               <div class="strong">{{ quote.title }}</div>
             </div>
-            <a-tag :color="quote.tag.color" class="tag">{{ quote.tag.text }}</a-tag>
+            <a-tag :color="quote.tag.color" class="tag app-display-tag">{{ quote.tag.text }}</a-tag>
           </div>
 
           <div v-if="p.status === 'lost' && o.lostReason" class="box column">
@@ -166,7 +166,7 @@ const vars = computed(() => ({
           <div v-if="showBilling && o.billing" class="box column">
             <div class="box-head">
               <span class="amount" :class="{ zero: o.billing.pending === 0 }"><FileTextOutlined /> {{ formatMoney(o.billing.pending) }}</span>
-              <a-tag :color="o.billing.pending > 0 ? 'orange' : 'default'" class="tag">{{ o.billing.pending > 0 ? '待開發票' : '已全部開票' }}</a-tag>
+              <a-tag :color="o.billing.pending > 0 ? 'orange' : 'default'" class="tag app-display-tag">{{ o.billing.pending > 0 ? '待開發票' : '已全部開票' }}</a-tag>
             </div>
             <div class="box-head small">
               <span class="nowrap">已出貨 {{ formatMoney(o.billing.shipped) }}</span>

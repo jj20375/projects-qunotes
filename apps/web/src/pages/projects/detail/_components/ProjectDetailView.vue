@@ -132,7 +132,7 @@ const historyVars = computed(() => ({
             <template #renderItem="{ item }">
               <a-list-item>
                 <a-list-item-meta :title="item.displayName" :description="item.departmentName" />
-                <a-tag :color="item.projectRole === 'owner' ? 'gold' : item.projectRole === 'viewer' ? 'default' : 'blue'">{{ PROJECT_ROLES[item.projectRole] }}</a-tag>
+                <a-tag class="app-display-tag" :color="item.projectRole === 'owner' ? 'gold' : item.projectRole === 'viewer' ? 'default' : 'blue'">{{ PROJECT_ROLES[item.projectRole] }}</a-tag>
               </a-list-item>
             </template>
           </a-list>

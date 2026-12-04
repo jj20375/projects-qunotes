@@ -55,7 +55,7 @@ function onKeydown(event: KeyboardEvent) {
       <div v-for="occupant in present" :key="occupant.membershipId" class="row">
         <PresenceDot :membership-id="occupant.membershipId" />
         <span class="name">{{ occupant.name }}</span>
-        <a-tag v-if="occupant.homeDepartmentId !== departmentId" color="blue">訪客</a-tag>
+        <a-tag class="app-display-tag" v-if="occupant.homeDepartmentId !== departmentId" color="blue">訪客</a-tag>
         <span v-if="occupant.status !== 'available'" class="muted">{{ OFFICE_STATUS_LABELS[occupant.status] }}</span>
       </div>
     </section>

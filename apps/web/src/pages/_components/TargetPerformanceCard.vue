@@ -144,7 +144,7 @@ const columns = computed(() => {
     <template #title>
       <div class="card-title-row">
         <span>部門與個人目標達成總覽（{{ metricLabel }}）</span>
-        <a-tag v-if="data && data.withTargetCount > 0" color="blue">
+        <a-tag class="app-display-tag" v-if="data && data.withTargetCount > 0" color="blue">
           已設目標 {{ data.withTargetCount }} ／ 已達標 {{ data.achievedCount }}
         </a-tag>
       </div>
@@ -227,7 +227,7 @@ const columns = computed(() => {
               size="small"
             />
           </div>
-          <a-tag v-else color="default">未設目標</a-tag>
+          <a-tag class="app-display-tag" v-else color="default">未設目標</a-tag>
         </template>
 
         <template v-else-if="columnId === 'annualGap'">

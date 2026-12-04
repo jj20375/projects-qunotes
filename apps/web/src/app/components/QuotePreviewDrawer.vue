@@ -68,7 +68,7 @@ async function downloadPdf() {
           <div>
             <div class="no">
               {{ quoteNumber(q) }}
-              <a-tag :color="quoteStatusColor(q.status)">{{ quoteStatusLabel(q.status) }}</a-tag>
+              <a-tag class="app-display-tag" :color="quoteStatusColor(q.status)">{{ quoteStatusLabel(q.status) }}</a-tag>
             </div>
             <div class="muted">{{ q.project.projectNo }} {{ q.project.name }}</div>
           </div>

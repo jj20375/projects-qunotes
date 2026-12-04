@@ -28,8 +28,8 @@ const sameProject = computed(() => !!project.value && project.value.id === props
     <template v-if="invoice">
       <div class="head">
         <span class="no">{{ invoice.invoiceNo }}</span>
-        <a-tag v-if="invoice.status === 'void'" color="default">已作廢</a-tag>
-        <a-tag v-else color="blue">開立中</a-tag>
+        <a-tag class="app-display-tag" v-if="invoice.status === 'void'" color="default">已作廢</a-tag>
+        <a-tag class="app-display-tag" v-else color="blue">開立中</a-tag>
       </div>
       <a-alert v-if="invoice.status === 'void'" type="warning" show-icon class="gap" :message="`作廢原因：${invoice.voidReason ?? '—'}`" description="已作廢的發票號碼仍不能重複登錄。" />
 
@@ -47,8 +47,8 @@ const sameProject = computed(() => !!project.value && project.value.id === props
       <a-descriptions :column="1" size="small" bordered>
         <a-descriptions-item label="專案">
           {{ project?.projectNo }} {{ project?.name }}
-          <a-tag v-if="sameProject" color="green">目前這個專案</a-tag>
-          <a-tag v-else color="orange">其他專案</a-tag>
+          <a-tag class="app-display-tag" v-if="sameProject" color="green">目前這個專案</a-tag>
+          <a-tag class="app-display-tag" v-else color="orange">其他專案</a-tag>
         </a-descriptions-item>
       </a-descriptions>
       <a-button v-if="project && !sameProject" type="link" :href="withBasePath(`/projects/detail?id=${project.id}`)" target="_blank" class="link">開啟這個專案</a-button>

@@ -92,7 +92,7 @@ function onTableChange(change: TableChange) {
     >
       <template #cell="{ columnId, record }">
         <template v-if="columnId === 'defaultPrice' || columnId === 'defaultCost'">{{ formatMoney(record[columnId as 'defaultPrice']) }}</template>
-        <template v-else-if="columnId === 'isActive'"><a-tag :color="record.isActive ? 'green' : 'default'">{{ record.isActive ? '使用中' : '停用' }}</a-tag></template>
+        <template v-else-if="columnId === 'isActive'"><a-tag class="app-display-tag" :color="record.isActive ? 'green' : 'default'">{{ record.isActive ? '使用中' : '停用' }}</a-tag></template>
         <template v-else-if="columnId === 'ops'">
           <a-button v-if="can('products', 'update')" type="link" size="small" @click="open(record)">編輯</a-button>
           <a-button v-if="can('products', 'delete')" type="link" size="small" danger @click="remove(record)">刪除</a-button>

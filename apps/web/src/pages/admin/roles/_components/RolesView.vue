@@ -140,8 +140,8 @@ function confirmDelete(role: RoleRow) {
               <a-list-item-meta :description="`${DATA_SCOPE_LABELS[item.dataScope]} · ${item.memberCount} 人`">
                 <template #title>
                   {{ item.name }}
-                  <a-tag v-if="item.isSystem" :bordered="false">系統</a-tag>
-                  <a-tag v-if="mode === 'platform'" :bordered="false" color="blue">{{ item.scope === 'platform' ? '平台' : '公司' }}</a-tag>
+                  <a-tag class="app-display-tag" v-if="item.isSystem" :bordered="false">系統</a-tag>
+                  <a-tag class="app-display-tag" v-if="mode === 'platform'" :bordered="false" color="blue">{{ item.scope === 'platform' ? '平台' : '公司' }}</a-tag>
                 </template>
               </a-list-item-meta>
             </a-list-item>

@@ -156,7 +156,7 @@ function previewSummary(row: AuditLogItem): string {
       >
         <div class="preset-head">
           <span class="preset-title">資料匯出與下載</span>
-          <a-tag color="orange">近 7 日 {{ data?.stats.exportCount7d ?? 0 }} 次</a-tag>
+          <a-tag class="app-display-tag" color="orange">近 7 日 {{ data?.stats.exportCount7d ?? 0 }} 次</a-tag>
         </div>
         <div class="preset-desc">客戶清單匯出、報價單 PDF／Excel 匯出與附件下載</div>
       </button>
@@ -169,7 +169,7 @@ function previewSummary(row: AuditLogItem): string {
       >
         <div class="preset-head">
           <span class="preset-title">權限與安全異動</span>
-          <a-tag color="red">近 7 日 {{ data?.stats.securityCount7d ?? 0 }} 次</a-tag>
+          <a-tag class="app-display-tag" color="red">近 7 日 {{ data?.stats.securityCount7d ?? 0 }} 次</a-tag>
         </div>
         <div class="preset-desc">角色權限覆寫、成員停啟用、重設密碼與異常 Token 警示</div>
       </button>
@@ -182,7 +182,7 @@ function previewSummary(row: AuditLogItem): string {
       >
         <div class="preset-head">
           <span class="preset-title">刪除與作廢操作</span>
-          <a-tag color="volcano">近 7 日 {{ data?.stats.destructiveCount7d ?? 0 }} 次</a-tag>
+          <a-tag class="app-display-tag" color="volcano">近 7 日 {{ data?.stats.destructiveCount7d ?? 0 }} 次</a-tag>
         </div>
         <div class="preset-desc">專案、報價、發票作廢與各類單據刪除紀錄</div>
       </button>
@@ -246,7 +246,7 @@ function previewSummary(row: AuditLogItem): string {
             {{ formatDateTime(record.createdAt) }}
           </template>
           <template v-else-if="columnId === 'riskLevel'">
-            <a-tag :color="riskMeta[record.riskLevel].color">
+            <a-tag class="app-display-tag" :color="riskMeta[record.riskLevel].color">
               {{ riskMeta[record.riskLevel].label }}
             </a-tag>
           </template>

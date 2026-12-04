@@ -209,7 +209,7 @@ const fieldNames: Record<string, string> = { ItemCode: '品號', Name: '品名',
       <p v-if="job.kind === 'ocr'" class="hint">圖像辨識結果：{{ job.fileName }}。請對照原圖核對品名、數量與單價。</p>
       <p v-else class="hint">
         工作表「{{ job.preview.sheetName }}」，表頭在第 {{ job.preview.headerRow }} 列；辨識到的欄位：
-        <a-tag v-for="(letter, field) in job.preview.detectedColumns" :key="field">{{ fieldNames[field] ?? field }} {{ letter }}</a-tag>
+        <a-tag class="app-display-tag" v-for="(letter, field) in job.preview.detectedColumns" :key="field">{{ fieldNames[field] ?? field }} {{ letter }}</a-tag>
       </p>
       <div :class="{ 'with-source': previewUrl }">
         <div class="source" v-if="previewUrl">
