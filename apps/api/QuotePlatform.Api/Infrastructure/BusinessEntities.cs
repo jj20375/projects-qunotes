@@ -168,10 +168,10 @@ public sealed class Project : ICompanyOwned, ISoftDelete
     /// <summary>專案狀態；定義於 <see cref="ProjectStatuses"/>。</summary>
     public string Status { get; set; } = ProjectStatuses.Evaluating;
 
-    /// <summary>專案預計或實際開始日期。</summary>
+    /// <summary>舊的預計開始日期；工期起點已改由最早有效訂單的下單日決定，此欄位不再由表單寫入，只保留舊資料。</summary>
     public DateOnly? StartDate { get; set; }
 
-    /// <summary>專案預計或實際結束日期。</summary>
+    /// <summary>預計完成日（工期的結束日），由專案表單填寫。</summary>
     public DateOnly? EndDate { get; set; }
 
     /// <summary>預估專案金額。</summary>

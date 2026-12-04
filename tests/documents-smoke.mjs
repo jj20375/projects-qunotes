@@ -286,6 +286,10 @@ await step('保固書帶動專案狀態：尚未開始不動 → 開始後保固
   // 重開回執行中：不沿用舊的完成日。
   await status('in_progress');
   assert.equal((await listRow()).completedOn, null, '重開回執行中後列表實際完成日為 null');
+  // 從執行中直接改成已過保（跳過已完成）也算完成，實際完成日＝這次改狀態的台灣日期。
+  await status('warranty_expired');
+  assert.equal((await listRow()).completedOn, taipeiDate(0), '直接改成已過保也帶出實際完成日');
+  assert.equal((await project()).overview.schedule.completedOn, taipeiDate(0));
 });
 
 await step('發票：業務只能看；會計開立（號碼正規化、買受人帶客戶抬頭）；號碼不可重複', async () => {
@@ -480,7 +484,8 @@ await step('出貨單：依訂單付款條件分配金額（一張對應多期�
 
 let attachmentId;
 await step('專案上方資訊卡：下單日期、訂單金額、已出貨／已開票／待開發票與保固彙總，和各分頁資料一致', async () => {
-  const overview = (await call('GET', `/api/projects/${projectId}`, { token: accountant })).data.overview;
+  const detailed = (await call('GET', `/api/projects/${projectId}`, { token: accountant })).data;
+  const overview = detailed.overview;
   const orders = (await call('GET', `/api/projects/${projectId}/orders?pageSize=100`, { token: accountant })).data.items.filter((order) => order.status !== 'cancelled');
   assert.equal(overview.schedule.orderDate, orders.map((order) => order.orderDate).sort()[0], '下單日期＝最早一張有效訂單');
   assert.equal(overview.amounts.orderTotal, orders.reduce((sum, order) => sum + order.total, 0));
@@ -499,10 +504,12 @@ await step('專案上方資訊卡：下單日期、訂單金額、已出貨／�
   assert.equal(overview.warranty.count, 1);
   assert.equal(overview.warranty.state, 'expiring', '保固期內且 90 天內到期');
   assert.equal(overview.warranty.days, 30);
-  assert.equal(overview.schedule.completedOn, null, '還沒完成過');
+  // 保固書生效後系統把專案從執行中轉成保固中，進入完成之後的階段，所以有實際完成日。
+  assert.equal(detailed.status, 'under_warranty');
+  assert.equal(overview.schedule.completedOn, taipeiDate(0), '執行中直接轉保固中也算完成');
   const listed = (await call('GET', `/api/projects?keyword=${encodeURIComponent(`${suffix} 文件專案`)}`, { token: accountant })).data.items.find((item) => item.id === projectId);
   assert.equal(listed.orderDate, overview.schedule.orderDate, '列表下單日與明細 overview 同口徑');
-  assert.equal(listed.completedOn, null, '列表：還沒完成過，實際完成日為 null');
+  assert.equal(listed.completedOn, overview.schedule.completedOn, '列表實際完成日與明細同口徑');
   // 列表的訂單金額＝未取消訂單合計，與明細 overview 同口徑；這個專案有一張已取消的訂單，不能算進去。
   const allOrders = (await call('GET', `/api/projects/${projectId}/orders?pageSize=100`, { token: accountant })).data.items;
   assert.ok(allOrders.some((order) => order.status === 'cancelled' && order.amount > 0), '這個專案有已取消的訂單');
@@ -513,6 +520,17 @@ await step('專案上方資訊卡：下單日期、訂單金額、已出貨／�
   assert.equal((await listBy(`amountField=order&amountMin=${listed.orderAmount}&amountMax=${listed.orderAmount}`)).total, 1, '訂單金額區間篩選命中');
   assert.equal((await listBy(`amountField=order&amountMin=${listed.orderAmount + 1}`)).total, 0, '訂單金額區間篩選排除');
   assert.equal((await listBy('')).sumOrderAmount, listed.orderAmount, '列表上方的訂單合計');
+  // 工期起點＝下單日：dateField=start 依最早有效訂單的下單日篩選。
+  assert.equal((await listBy(`dateField=start&from=${listed.orderDate}&to=${listed.orderDate}`)).total, 1, '下單日篩選命中');
+  const nextDay = new Date(Date.parse(listed.orderDate) + 86400_000).toISOString().slice(0, 10);
+  assert.equal((await listBy(`dateField=start&from=${nextDay}`)).total, 0, '下單日篩選排除');
+  const byOrderDate = await call('GET', `/api/projects?sort=orderDate&desc=false&pageSize=200`, { token: accountant });
+  assert.equal(byOrderDate.status, 200, JSON.stringify(byOrderDate.data));
+  const dates = byOrderDate.data.items.map((item) => item.orderDate);
+  const firstNoOrder = dates.indexOf(null);
+  assert.ok(firstNoOrder === -1 || dates.slice(firstNoOrder).every((value) => value === null), '下單日排序：沒有有效訂單的專案排在最後');
+  const withDates = dates.filter((value) => value !== null);
+  assert.deepEqual(withDates, [...withDates].sort(), '依下單日由早到晚');
   const sorted = await call('GET', `/api/projects?sort=orderAmount&desc=true&pageSize=200`, { token: accountant });
   assert.equal(sorted.status, 200, JSON.stringify(sorted.data));
   const amounts = sorted.data.items.map((item) => item.orderAmount);

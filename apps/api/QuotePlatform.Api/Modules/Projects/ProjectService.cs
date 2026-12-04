@@ -9,7 +9,7 @@ namespace QuotePlatform.Api.Modules.Projects;
 /// <summary>專案搜尋、CRUD、狀態流程與成員。</summary>
 public sealed class ProjectService(QuoteDbContext db, ProjectAccessService access, ClientAccessService clientAccess, NumberSequenceService numbers, AuditService audit, FollowUpService followUps, ProjectOverviewService overviews)
 {
-    private static readonly string[] SortFields = ["createdAt", "projectNo", "name", "startDate", "endDate", "expectedAmount", "contractAmount", "orderAmount", "status", "nextFollowUpOn", "lastFollowUpAt"];
+    private static readonly string[] SortFields = ["createdAt", "projectNo", "name", "orderDate", "endDate", "expectedAmount", "contractAmount", "orderAmount", "status", "nextFollowUpOn", "lastFollowUpAt"];
     private async Task<bool> IsDeletableAsync(Project project, CancellationToken cancellationToken) =>
         project.Status == ProjectStatuses.Lost
         || (project.Status == ProjectStatuses.Evaluating && !await db.Quotes.AnyAsync(value => value.ProjectId == project.Id, cancellationToken));
@@ -28,9 +28,9 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
         var followUp = canReadFollowUps ? FollowUpRules.Clean(query.FollowUp) : null;
         if (followUp is not null && !FollowUpRules.FilterValues.Contains(followUp)) return ServiceResult<object>.BadRequest("跟進狀態不正確。");
         var sort = canReadFollowUps || !FollowUpSortFields.Contains(query.Sort) ? query.Sort : null;
-        // 訂單合計同理：沒有 orders:read 的人不能靠排序推敲訂單金額。
+        // 訂單合計與下單日同理：沒有 orders:read 的人不能靠排序推敲訂單金額或有沒有訂單。
         var canOrders = scope.Has("orders", "read");
-        if (!canOrders && sort == "orderAmount") sort = null;
+        if (!canOrders && sort is "orderAmount" or "orderDate") sort = null;
 
         // 除了狀態以外的條件先套用，供狀態分頁籤計數；再套狀態取得列表。
         var filtered = ApplyFollowUpFilter(ApplyFilters(access.VisibleProjects(scope).AsNoTracking(), scope, query), followUp);
@@ -63,7 +63,6 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
                     DepartmentId = value.DepartmentId,
                     DepartmentName = db.Departments.Where(department => department.Id == value.DepartmentId).Select(department => department.Name).FirstOrDefault(),
                     Owner = new ProjectListOwner(value.Owner.Id, value.Owner.DisplayName),
-                    StartDate = value.StartDate,
                     EndDate = value.EndDate,
                     OrderDate = canOrders
                         ? db.ProjectOrders.Where(order => order.ProjectId == value.Id).Where(ProjectScheduleRules.ActiveOrder).Min(order => (DateOnly?)order.OrderDate)
@@ -159,7 +158,6 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
             project.DepartmentId,
             departmentName,
             owner,
-            project.StartDate,
             project.EndDate,
             project.ExpectedAmount,
             project.ContractAmount,
@@ -311,12 +309,16 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
         if (query.DepartmentId is Guid departmentId) projects = projects.Where(value => value.DepartmentId == departmentId);
         if (query.Mine == true) projects = projects.Where(value => value.OwnerUserId == scope.UserId || value.Members.Any(member => member.UserId == scope.UserId));
 
-        // 日期：created 以台灣時間切日換算成 UTC 區間；start／end 為 DATE 欄位直接比較。
+        // 日期：created 以台灣時間切日換算成 UTC 區間；start 是下單日（最早有效訂單的下單日期），end 是預計完成日，皆為 DATE 直接比較。
         switch (query.DateField ?? "created")
         {
             case "start":
-                if (query.From is DateOnly startFrom) projects = projects.Where(value => value.StartDate >= startFrom);
-                if (query.To is DateOnly startTo) projects = projects.Where(value => value.StartDate <= startTo);
+                // 沒有 orders:read 時忽略，避免藉由篩選推敲專案有沒有訂單。
+                if (!scope.Has("orders", "read")) break;
+                if (query.From is DateOnly startFrom)
+                    projects = projects.Where(value => db.ProjectOrders.Where(order => order.ProjectId == value.Id).Where(ProjectScheduleRules.ActiveOrder).Min(order => (DateOnly?)order.OrderDate) >= startFrom);
+                if (query.To is DateOnly startTo)
+                    projects = projects.Where(value => db.ProjectOrders.Where(order => order.ProjectId == value.Id).Where(ProjectScheduleRules.ActiveOrder).Min(order => (DateOnly?)order.OrderDate) <= startTo);
                 break;
             case "end":
                 if (query.From is DateOnly endFrom) projects = projects.Where(value => value.EndDate >= endFrom);
@@ -360,7 +362,9 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
 
     private IQueryable<Project> Sort(IQueryable<Project> projects, string? sort, bool desc)
     {
-        // 沒有有效訂單的專案不論升降冪都排在最後。
+        // 沒有有效訂單的專案（訂單合計、下單日都是空的）不論升降冪都排在最後。
+        Expression<Func<Project, DateOnly?>> orderDate = value =>
+            db.ProjectOrders.Where(order => order.ProjectId == value.Id).Where(ProjectScheduleRules.ActiveOrder).Min(order => (DateOnly?)order.OrderDate);
         Expression<Func<Project, decimal?>> orderAmount = value =>
             db.ProjectOrders.Where(order => order.ProjectId == value.Id).Where(ProjectScheduleRules.ActiveOrder).Sum(order => (decimal?)order.Amount);
         Expression<Func<Project, bool>> noOrder = value =>
@@ -372,8 +376,8 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
             ("projectNo", true) => projects.OrderByDescending(value => value.ProjectNo),
             ("name", false) => projects.OrderBy(value => value.Name),
             ("name", true) => projects.OrderByDescending(value => value.Name),
-            ("startDate", false) => projects.OrderBy(value => value.StartDate),
-            ("startDate", true) => projects.OrderByDescending(value => value.StartDate),
+            ("orderDate", false) => projects.OrderBy(noOrder).ThenBy(orderDate),
+            ("orderDate", true) => projects.OrderBy(noOrder).ThenByDescending(orderDate),
             ("endDate", false) => projects.OrderBy(value => value.EndDate),
             ("endDate", true) => projects.OrderByDescending(value => value.EndDate),
             ("expectedAmount", false) => projects.OrderBy(value => value.ExpectedAmount),
@@ -415,7 +419,6 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
         // 停用的客戶不能開新專案，但既有專案仍可維持原客戶。
         // 只能選自己看得到的客戶（依資料範圍與客戶所屬部門）。
         if (clientId != current?.ClientId && !await clientAccess.VisibleClients(scope).AnyAsync(value => value.Id == clientId && value.Status == "active", cancellationToken)) return "客戶不存在、已停用，或不在您可見的範圍內。";
-        if (input.StartDate is DateOnly start && input.EndDate is DateOnly end && start > end) return "開始日期不可晚於結束日期。";
         if (input.ExpectedAmount < 0 || input.ContractAmount < 0 || input.ContractTotal < 0) return "金額不可為負數。";
         if (!await db.CompanyMemberships.AnyAsync(value => value.UserId == ownerUserId && value.IsActive, cancellationToken)) return "負責人必須是公司內啟用中的成員。";
 
@@ -445,7 +448,6 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
         project.ClientId = input.ClientId!.Value;
         project.DepartmentId = departmentId;
         project.OwnerUserId = ownerUserId;
-        project.StartDate = input.StartDate;
         project.EndDate = input.EndDate;
         project.ExpectedAmount = input.ExpectedAmount;
         project.ContractAmount = input.ContractAmount;
@@ -453,7 +455,7 @@ public sealed class ProjectService(QuoteDbContext db, ProjectAccessService acces
         project.Description = Clean(input.Description);
     }
 
-    private static object Snapshot(Project value) => new { value.Name, value.ClientId, value.DepartmentId, value.OwnerUserId, value.Status, value.StartDate, value.EndDate, value.ExpectedAmount, value.ContractAmount, value.ContractTotal };
+    private static object Snapshot(Project value) => new { value.Name, value.ClientId, value.DepartmentId, value.OwnerUserId, value.Status, value.EndDate, value.ExpectedAmount, value.ContractAmount, value.ContractTotal };
 
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }

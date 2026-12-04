@@ -24,6 +24,9 @@ export interface OverviewReminder {
   variant: ReminderTagVariant;
 }
 
+/** 專案進入這些狀態就算完工，會帶出「實際完成日」；在它們之間切換不改變日期，改回其他狀態則清空。與後端 ProjectScheduleRules 一致。 */
+export const COMPLETION_STATUSES: readonly string[] = ['completed', 'under_warranty', 'warranty_expired', 'closed'];
+
 /**
  * 距今天（台灣日期）幾天；過去的日期為負數。
  *

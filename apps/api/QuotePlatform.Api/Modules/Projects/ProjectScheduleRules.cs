@@ -11,22 +11,28 @@ public static class ProjectScheduleRules
     /// <summary>有效訂單條件（排除已取消）；下單日取有效訂單中最早的 <c>OrderDate</c>。</summary>
     public static readonly Expression<Func<ProjectOrder, bool>> ActiveOrder = order => order.Status != "cancelled";
 
-    /// <summary>「進入已完成」的狀態異動條件；實際完成日取其中最後一次的 <c>ChangedAt</c>。</summary>
-    public static readonly Expression<Func<ProjectStatusHistory, bool>> EnteredCompleted = history => history.ToStatus == ProjectStatuses.Completed;
+    // 用 List 而不是陣列：.NET 10 的陣列 Contains 會被解析成 MemoryExtensions，EF Core 無法轉成 SQL。
+    private static readonly List<string> PostCompletionStatuses = [ProjectStatuses.Completed, ProjectStatuses.UnderWarranty, ProjectStatuses.WarrantyExpired, ProjectStatuses.Closed];
+
+    /// <summary>
+    /// 「從未完成的階段進入完成之後階段」的狀態異動條件（改成已完成、保固中、已過保或已結案皆算）；實際完成日取其中最後一次的 <c>ChangedAt</c>。
+    /// 完成之後階段之間的切換（例如已完成 → 保固中 → 已結案）不會改變實際完成日。
+    /// </summary>
+    public static readonly Expression<Func<ProjectStatusHistory, bool>> EnteredCompleted = history =>
+        PostCompletionStatuses.Contains(history.ToStatus) && (history.FromStatus == null || !PostCompletionStatuses.Contains(history.FromStatus));
 
     /// <summary>
     /// 專案目前是否處於「完成之後」的階段（已完成、保固中、已過保、已結案）。
     /// </summary>
     /// <param name="status">專案狀態代碼。</param>
     /// <returns>處於完成之後的階段時為 true。</returns>
-    public static bool IsPostCompletion(string status) =>
-        status is ProjectStatuses.Completed or ProjectStatuses.UnderWarranty or ProjectStatuses.WarrantyExpired or ProjectStatuses.Closed;
+    public static bool IsPostCompletion(string status) => PostCompletionStatuses.Contains(status);
 
     /// <summary>
-    /// 換算實際完成日。只在專案目前處於完成之後的階段才有值；重開回執行中時不沿用舊的完成日，所以取的是「最後一次」進入已完成的時間，並以台灣時間切日。
+    /// 換算實際完成日。只在專案目前處於完成之後的階段才有值；重開回執行中時不沿用舊的完成日，所以取的是「最後一次」進入完成之後階段的時間，並以台灣時間切日。
     /// </summary>
     /// <param name="status">專案目前狀態代碼。</param>
-    /// <param name="lastCompletedAt">最後一次進入已完成的時間；從未完成過為 null。</param>
+    /// <param name="lastCompletedAt">最後一次進入完成之後階段的時間；從未完成過為 null。</param>
     /// <returns>實際完成日；不在完成之後的階段或沒有完成紀錄時為 null。</returns>
     public static DateOnly? CompletedOn(string status, DateTimeOffset? lastCompletedAt) =>
         IsPostCompletion(status) && lastCompletedAt is DateTimeOffset at
@@ -51,5 +57,14 @@ public static class ProjectScheduleRules
         foreach (var status in new[] { ProjectStatuses.Evaluating, ProjectStatuses.Lost, ProjectStatuses.InProgress })
             if (CompletedOn(status, crossDay) is not null)
                 throw new InvalidOperationException($"狀態 {status} 不應顯示實際完成日。");
+
+        var entered = EnteredCompleted.Compile();
+        bool Enters(string? from, string to) => entered(new ProjectStatusHistory { FromStatus = from, ToStatus = to });
+        if (!Enters(ProjectStatuses.InProgress, ProjectStatuses.Completed) || !Enters(ProjectStatuses.InProgress, ProjectStatuses.Closed)
+            || !Enters(ProjectStatuses.InProgress, ProjectStatuses.WarrantyExpired) || !Enters(null, ProjectStatuses.Closed))
+            throw new InvalidOperationException("直接改成已完成、已過保或已結案都應算完成。");
+        if (Enters(ProjectStatuses.Completed, ProjectStatuses.UnderWarranty) || Enters(ProjectStatuses.WarrantyExpired, ProjectStatuses.Closed)
+            || Enters(ProjectStatuses.Completed, ProjectStatuses.InProgress))
+            throw new InvalidOperationException("完成之後階段之間的切換或重開，不應改變實際完成日。");
     }
 }

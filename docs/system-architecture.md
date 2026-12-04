@@ -339,15 +339,18 @@ company scope（公司一律取自 JWT，路由不帶 companyId）
 ✅ /api/clients                                  GET 搜尋（keyword, status, ownerUserId, page, pageSize；只回傳看得到的客戶，依資料範圍與所屬部門）、POST
 ✅ /api/clients/{id}                             GET、PUT（帶 contacts 時整批取代聯絡人）、DELETE（軟刪除；有專案不可刪）
 ✅ /api/projects                                 GET 搜尋、POST（自動編號 P{年}-{4 碼}）
-     搜尋參數：keyword, status（可重複）, dateField(created|start|end), from, to,
+     搜尋參數：keyword, status（可重複）, dateField(created|start|end；start＝下單日、end＝預計完成日), from, to,
               amountField(expected|contract|order), amountMin, amountMax, clientId, ownerUserId,
-              departmentId, mine, page, pageSize, sort（含 orderAmount）, desc
+              departmentId, mine, page, pageSize, sort（含 orderDate、orderAmount）, desc
      回傳另含 statusCounts（套用狀態以外條件的各狀態筆數）、sumExpectedAmount、sumContractAmount、sumOrderAmount（沒有 orders:read 為 null）
      每筆 items 另含 orderAmount／orderTotal（訂單合計未稅／含稅：未取消訂單的加總，與 overview.amounts 同口徑；沒有有效訂單或沒有 orders:read 為 null）。
      訂單合計 ≠ 成交金額（contractAmount＝已接受報價合計）：報價接受但未開訂單、訂單取消時兩者不同；列表「訂單金額」欄、排序與 amountField=order 篩選都用訂單合計，
-     沒有 orders:read 時 orderAmount 排序與 order 篩選會被忽略；沒有有效訂單的專案在 orderAmount 排序時一律排最後
-     每筆 items 另含 orderDate（下單日：有效訂單最早的下單日期，沒有訂單或沒有 orders:read 為 null）與 completedOn（實際完成日，台灣日期：目前處於已完成、保固中、已過保、已結案時，最後一次進入已完成的日期，其餘為 null）；
-     兩者與專案明細 overview.schedule 同口徑（共用 ProjectScheduleRules），以相關子查詢隨列表一次取回、不逐筆查詢；startDate 仍是專案表單的預計開始日，不是下單日
+     沒有 orders:read 時 orderAmount／orderDate 排序、order 金額篩選與 dateField=start 篩選會被忽略；沒有有效訂單的專案在 orderAmount、orderDate 排序時一律排最後
+     每筆 items 另含 orderDate（下單日：有效訂單最早的下單日期，沒有訂單或沒有 orders:read 為 null）與 completedOn（實際完成日，台灣日期：目前處於已完成、保固中、已過保、已結案時，
+     最後一次「從未完成的階段改成上述任一狀態」的日期，完成之後各狀態之間切換不改變；其餘為 null）；
+     兩者與專案明細 overview.schedule 同口徑（共用 ProjectScheduleRules），以相關子查詢隨列表一次取回、不逐筆查詢。
+     工期＝orderDate ～ 預計完成日 endDate（已完成後改顯示 completedOn）；工期起點不再由專案表單填寫，POST／PUT 只收 endDate，
+     舊的 projects.StartDate 欄位保留但不再寫入或回傳
 ✅ /api/projects/{id}                            GET（含 canWrite、nextStatuses、成員、狀態紀錄，以及上方資訊卡的 overview：下單日期、預計／實際完成日、保固彙總、預估含稅與訂單金額、已出貨／已開票／待開發票／多開發票、評估中的報價進度、未成案原因；各塊依對應讀取權限回傳，沒有權限為 null）、PUT、DELETE（僅評估中且沒有報價，或未成案）
 ✅ POST /api/projects/{id}/status                7 種狀態任意切換，lost 必填原因，closed 需 projects:close（保固中、已過保與依保固書自動結案由系統處理）
 ✅ PUT  /api/projects/{id}/members               整批取代成員（需 projects:assign_member）

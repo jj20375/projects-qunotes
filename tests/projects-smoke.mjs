@@ -138,7 +138,7 @@ await step('客戶依所屬部門隔離：本人與部門看自己部門、部�
 await step('業務建立專案：預設自己部門、專案編號格式', async () => {
   const created = await call('POST', '/api/projects', {
     token: sales,
-    body: { name: `A ${suffix} 機房工程`, clientId: salesClientId, startDate: today, expectedAmount: 500000 },
+    body: { name: `A ${suffix} 機房工程`, clientId: salesClientId, endDate: today, expectedAmount: 500000 },
   });
   assert.equal(created.status, 201, JSON.stringify(created.data));
   assert.match(created.data.projectNo, /^P\d{4}-\d{4}$/);
@@ -147,6 +147,8 @@ await step('業務建立專案：預設自己部門、專案編號格式', async
   assert.equal(detail.departmentName, '業務一課');
   assert.equal(detail.myRole, 'owner');
   assert.equal(detail.status, 'evaluating', '新增專案預設為評估中');
+  assert.equal(detail.endDate, today, '預計完成日由表單填寫');
+  assert.equal('startDate' in detail, false, '工期起點改由訂單決定，不再回傳表單的開始日');
   assert.deepEqual(detail.nextStatuses, ['lost', 'in_progress', 'completed', 'under_warranty', 'warranty_expired'], '可改成其他任何狀態；業務沒有結案權限');
 });
 
@@ -198,7 +200,8 @@ await step('業務沒有 assign_member 以外的越權：不能把負責人加�
 await step('搜尋：金額區間、日期區間、狀態多選與狀態計數', async () => {
   assert.deepEqual(names(await search(admin, { amountMin: 1000000 })), ['B']);
   assert.deepEqual(names(await search(admin, { amountMin: 600000, amountMax: 900000 })), ['C']);
-  assert.deepEqual(names(await search(admin, { dateField: 'start', from: today, to: today })), ['A']);
+  assert.deepEqual(names(await search(admin, { dateField: 'end', from: today, to: today })), ['A'], '預計完成日篩選');
+  assert.deepEqual(names(await search(admin, { dateField: 'start', from: today, to: today })), [], '下單日篩選：沒有訂單的專案不會命中');
   assert.deepEqual(names(await search(admin, { dateField: 'created', from: today, to: today })), ['A', 'B', 'C']);
   assert.equal((await call('GET', '/api/projects?from=2026-02-01&to=2026-01-01', { token: admin })).status, 400);
   assert.equal((await call('POST', `/api/projects/${projects.A}/status`, { token: sales, body: { status: 'in_progress' } })).status, 200);

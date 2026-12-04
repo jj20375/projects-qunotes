@@ -276,12 +276,11 @@ export interface ProjectRow {
   departmentId: string | null;
   departmentName: string | null;
   owner: { id: string; displayName: string };
-  /** 預計開始日（專案表單填寫的計畫值，不是實際下單日） */
-  startDate: string | null;
+  /** 預計完成日（工期結束日）；工期起點一律是 orderDate */
   endDate: string | null;
   /** 下單日（YYYY-MM-DD）：有效訂單中最早的下單日期，與專案明細 overview.schedule.orderDate 同口徑；沒有有效訂單或沒有 orders:read 時為 null */
   orderDate: string | null;
-  /** 實際完成日（YYYY-MM-DD，台灣日期）：目前處於已完成之後的階段時最後一次進入「已完成」的日期，與 overview.schedule.completedOn 同口徑；沒有則為 null */
+  /** 實際完成日（YYYY-MM-DD，台灣日期）：目前處於已完成之後的階段時，最後一次從未完成改成已完成／保固中／已過保／已結案的日期，與 overview.schedule.completedOn 同口徑；沒有則為 null */
   completedOn: string | null;
   expectedAmount: number | null;
   contractAmount: number | null;
@@ -326,7 +325,7 @@ export interface ProjectDetail {
   departmentId: string | null;
   departmentName: string | null;
   owner: { id: string; displayName: string };
-  startDate: string | null;
+  /** 預計完成日（工期結束日）；工期起點是 overview.schedule.orderDate */
   endDate: string | null;
   expectedAmount: number | null;
   contractAmount: number | null;
@@ -365,7 +364,7 @@ export type ProjectWarrantyState = 'none' | 'done' | 'not_started' | 'active' | 
  * 每一塊依對應資源的讀取權限決定，沒有權限時為 null。
  */
 export interface ProjectOverview {
-  /** 時程：下單日期（最早有效訂單；沒有 orders:read 為 null）、預計完成日（工期結束日）、實際完成日（最後一次進入已完成，只在完成之後的階段有值） */
+  /** 時程：下單日期（最早有效訂單；沒有 orders:read 為 null）、預計完成日（工期結束日）、實際完成日（最後一次從未完成改成已完成／保固中／已過保／已結案，只在完成之後的階段有值） */
   schedule: { orderDate: string | null; plannedEndDate: string | null; completedOn: string | null };
   /** 保固彙總：張數、最早開始日、最晚到期日、狀態、天數（剩餘、已過期或距開始）、是否有本票已取回；沒有 warranties:read 為 null */
   warranty: {
@@ -392,7 +391,7 @@ export interface ProjectInput {
   clientId: string;
   departmentId?: string | null;
   ownerUserId?: string | null;
-  startDate?: string | null;
+  /** 預計完成日；工期起點由最早的有效訂單決定，不由表單填寫 */
   endDate?: string | null;
   expectedAmount?: number | null;
   contractAmount?: number | null;

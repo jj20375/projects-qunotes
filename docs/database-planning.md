@@ -17,7 +17,7 @@ DDL 草稿見 [database-schema.sql](./database-schema.sql)；實作時以 EF Cor
 
 - `clients`、`projects` 實作 `ISoftDelete`；EF Core 每個 entity 只能有一個 query filter，因此軟刪除條件與公司條件合併為 `CompanyId == 目前公司 && !IsDeleted`。
 - 單號由 `NumberSequenceService` 以 `INSERT … ON DUPLICATE KEY UPDATE CurrentValue = LAST_INSERT_ID(CurrentValue + 1)` 原子遞增（同一連線再 `SELECT LAST_INSERT_ID()`）；專案 `P{年}-{4 碼}` 每年重算，客戶 `C{4 碼}`。取號後寫入失敗會留下跳號，刻意接受。已驗證 8 筆併發建立不重號。
-- 搜尋「建立日」以台灣時間（UTC+8，`BusinessTime`）切日換算成 UTC 區間；開工／完工日是 `DATE` 欄位直接比較。
+- 搜尋「建立日」以台灣時間（UTC+8，`BusinessTime`）切日換算成 UTC 區間；「下單日」取有效訂單最早的 `OrderDate`、「預計完成日」為 `projects.EndDate`，都是 `DATE` 直接比較。`projects.StartDate` 已不再由表單寫入（工期起點改由訂單決定），欄位與索引保留給舊資料。
 - 專案狀態 7 種（`ProjectStatuses`）：評估中 `evaluating`、未成案 `lost`、執行中 `in_progress`、已完成 `completed`、保固中 `under_warranty`、已過保 `warranty_expired`、已結案 `closed`，可隨時手動互相切換（未成案必填原因、改為已結案需 `projects:close`）。系統自動轉換：客戶接受報價時評估中／未成案 → 執行中；未成案又建立、複製或送審報價 → 評估中；保固書依日期與本票推進保固中／已過保／已結案（見 4.5）。每次異動寫 `project_status_histories`；舊代碼 `draft`、`quoting`、`won`、`cancelled` 已由 migration `SimplifyProjectStatuses` 轉換（草稿、報價中→評估中，得標→執行中，已取消→未成案），只留在狀態紀錄裡。
 
 ## 1. 部署與隔離

@@ -24,6 +24,11 @@ import { withBasePath } from '@/shared/utils/base-path';
 const { can } = useMe();
 const canFollowUps = can('followups');
 const canOrders = can('orders');
+const dateFieldOptions = [
+  { value: 'created', label: '建立日' },
+  ...(canOrders ? [{ value: 'start', label: '下單日' }] : []),
+  { value: 'end', label: '預計完成日' },
+];
 const amountFieldOptions = [{ value: 'expected', label: '預估金額' }, ...(canOrders ? [{ value: 'order', label: '訂單金額' }] : [])];
 // 舊網址的 contract（成交金額）選項已移除，改帶訂單金額；沒有訂單權限時退回預估金額。
 function initialAmountField(): 'expected' | 'order' {
@@ -115,7 +120,8 @@ const columns = [
   ...(canOrders ? [col.accessor('orderAmount', { header: '訂單金額', enableSorting: true, meta: { width: 120, align: 'right' } })] : []),
   col.accessor((row) => row.owner.displayName, { id: 'owner', header: '負責人', meta: { width: 100 } }),
   col.accessor('departmentName', { header: '部門', meta: { width: 100 } }),
-  col.accessor('startDate', { header: '工期', enableSorting: true, meta: { width: 190 } }),
+  // 工期以下單日排序；沒有 orders:read 時後端不提供下單日，也就不能排序。
+  col.accessor('orderDate', { header: '工期', enableSorting: canOrders, meta: { width: 190 } }),
 ];
 
 const formOpen = ref(false);
@@ -147,8 +153,8 @@ function onCreated(id: string) {
         </a-col>
         <a-col :xs="24" :md="8">
           <a-input-group compact class="compact">
-            <a-select v-model:value="filters.dateField" style="width: 110px" :options="[{ value: 'created', label: '建立日' }, { value: 'start', label: '開工日' }, { value: 'end', label: '完工日' }]" @change="onFilterChange" />
-            <a-range-picker v-model:value="filters.range" style="width: calc(100% - 110px)" @change="onFilterChange" />
+            <a-select v-model:value="filters.dateField" style="width: 124px" :options="dateFieldOptions" @change="onFilterChange" />
+            <a-range-picker v-model:value="filters.range" style="width: calc(100% - 124px)" @change="onFilterChange" />
           </a-input-group>
         </a-col>
         <a-col v-if="canFollowUps" :xs="24" :md="6">
@@ -215,10 +221,10 @@ function onCreated(id: string) {
             </template>
             <span v-else class="muted">—</span>
           </template>
-          <template v-else-if="columnId === 'startDate'">
-            <!-- 起點一律用下單日；還沒有有效訂單（或沒有 orders:read）時才退回表單的預計開始日。 -->
-            <span v-if="record.orderDate || record.startDate || record.completedOn || record.endDate">
-              {{ record.orderDate ?? record.startDate ?? '?' }} ~ {{ record.completedOn ?? record.endDate ?? '?' }}
+          <template v-else-if="columnId === 'orderDate'">
+            <!-- 起點一律是下單日（最早的有效訂單），表單不再填開始日；終點完成後改用實際完成日。 -->
+            <span v-if="record.orderDate || record.completedOn || record.endDate">
+              {{ record.orderDate ?? '?' }} ~ {{ record.completedOn ?? record.endDate ?? '?' }}
             </span>
             <span v-else class="muted">—</span>
           </template>

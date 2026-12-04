@@ -40,10 +40,7 @@ public sealed record ProjectListItem
     /// <summary>負責業務。</summary>
     public ProjectListOwner Owner { get; init; } = null!;
 
-    /// <summary>預計開始日期（專案表單填寫的計畫值，不是實際下單日）。</summary>
-    public DateOnly? StartDate { get; init; }
-
-    /// <summary>預計完工或截止日期。</summary>
+    /// <summary>預計完成日（工期的結束日）；工期的起點一律是 <see cref="OrderDate"/>，不另外填寫。</summary>
     public DateOnly? EndDate { get; init; }
 
     /// <summary>

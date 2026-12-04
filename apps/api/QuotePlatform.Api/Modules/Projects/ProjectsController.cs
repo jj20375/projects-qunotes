@@ -8,7 +8,7 @@ namespace QuotePlatform.Api.Modules.Projects;
 /// </summary>
 /// <param name="Keyword">關鍵字（專案編號、名稱、客戶名稱或簡稱，以及專案底下訂單的自訂單號；沒有訂單讀取權限時不比對自訂單號）。</param>
 /// <param name="Status">狀態篩選陣列（如 quoting, won, in_progress 等）。</param>
-/// <param name="DateField">日期比對欄位（created、start、end）。</param>
+/// <param name="DateField">日期比對欄位：created（建立日）、start（下單日，最早有效訂單的下單日期，需 orders:read，否則忽略）、end（預計完成日）。</param>
 /// <param name="From">起始日期。</param>
 /// <param name="To">結束日期。</param>
 /// <param name="AmountField">金額篩選欄位（expected 預估、contract 成交、order 訂單合計）；order 在沒有 orders:read 時忽略。</param>
@@ -49,8 +49,7 @@ public sealed record ProjectSearchQuery(
 /// <param name="ClientId">所屬客戶識別碼。</param>
 /// <param name="DepartmentId">所屬部門 ID。</param>
 /// <param name="OwnerUserId">負責業務 ID。</param>
-/// <param name="StartDate">預計開始日期。</param>
-/// <param name="EndDate">預計完工或截止日期。</param>
+/// <param name="EndDate">預計完成日（工期的結束日）；工期起點由最早的有效訂單下單日決定，不由表單填寫。</param>
 /// <param name="ExpectedAmount">預估商機金額。</param>
 /// <param name="ContractAmount">契約未稅金額。</param>
 /// <param name="ContractTotal">契約總金額（含稅）。</param>
@@ -61,7 +60,6 @@ public sealed record ProjectInput(
     Guid? ClientId,
     Guid? DepartmentId,
     Guid? OwnerUserId,
-    DateOnly? StartDate,
     DateOnly? EndDate,
     decimal? ExpectedAmount,
     decimal? ContractAmount,
