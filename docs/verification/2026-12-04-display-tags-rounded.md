@@ -1,6 +1,6 @@
 # 純顯示標籤全圓角：實作與驗證
 
-本批把核准範圍內的純顯示狀態、身分及提醒改為 `border-radius: 999px`，保留原有顏色與業務條件。功能分支是 `tony/display-tags-rounded`，基準為 main `db1c3e043f55f076f7ad317b9d5fd19b1e855e8b`；沒有合併或推送。
+本批把核准範圍內的純顯示狀態、身分及提醒改為 `border-radius: 999px`，保留原有顏色與業務條件。功能分支是 `tony/display-tags-rounded`，基準為 main `db1c3e043f55f076f7ad317b9d5fd19b1e855e8b`；已於 2026-12-04 以 fast-forward 併入 main（commit `7a64ba4`），尚未推送到遠端。
 
 ## 實作範圍
 
@@ -79,9 +79,9 @@
 
 ## 安全回復與交付
 
-本分支保留在目前隔離工作區，沒有推送、沒有合併。需撤回時，對本批實作 commit 使用 `git revert <本批commit>`，可同時回復 opt-in class、共用半徑與三個手寫半徑；不要使用會清掉其他工作的 reset 或 checkout 覆蓋。
+本批已以 fast-forward 併入 main（`7a64ba4`），分支 `tony/display-tags-rounded` 仍保留在隔離工作區；併入時尚未推送到遠端。需撤回時，對本批實作 commit 使用 `git revert 7a64ba4`，可同時回復 opt-in class、共用半徑與三個手寫半徑；不要使用會清掉其他工作的 reset 或 checkout 覆蓋。
 
-自己的 4342 由專用終端啟動，交付前停止並確認沒有 listener；既有 4341（PID 13019）與 API 5280（PID 44370）沒有重啟或停止。截圖和 JSON 留在 ignored backups 供主管覆核；任何後續合併需等協調者另行指示。
+自己的 4342 由專用終端啟動，交付前停止並確認沒有 listener；既有 4341（PID 13019）與 API 5280（PID 44370）沒有重啟或停止。截圖和 JSON 留在 ignored backups 供主管覆核。
 
 ## 原生標籤宣告逐點索引
 
