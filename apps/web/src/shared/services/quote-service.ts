@@ -38,6 +38,11 @@ export interface QuoteItem {
   remark?: string | null;
   /** 議價調整總價時鎖定此列單價，不參與分攤 */
   priceLocked?: boolean;
+  /**
+   * 前端專用：「調整至目標總價」改動前的原單價，只在這次編輯中記住、不送後端；
+   * 沒有被調整過或已手動改過單價時為 undefined。
+   */
+  basePrice?: number | null;
 }
 
 /**
@@ -157,7 +162,7 @@ export interface QuoteDetail extends Required<Omit<QuoteHeader, 'clientId'>> {
   items: QuoteItem[];
   /** 付款條件分期（各期金額加總須等於 paymentBase） */
   paymentSchedule: QuotePaymentTerm[];
-  /** 分期加總基準：單價含稅時為含稅總計，否則為未稅金額 */
+  /** 分期加總基準：單價含稅時為含稅總計，否則為未稅總計 */
   paymentBase: number;
 }
 
@@ -273,7 +278,7 @@ export function updateQuoteApi(id: string, body: QuoteInput): Promise<void> {
   return apiRequest(`/api/quotes/${id}`, { method: 'PUT', body });
 }
 
-/** 「調整至目標總價」的目標口徑：total 含稅總計、net 未稅金額 */
+/** 「調整至目標總價」的目標口徑：total 含稅總計、net 未稅總計 */
 export type QuoteFitBasis = 'total' | 'net';
 
 /** 「調整至目標總價」的方式：discount 整單折讓（品項不動）、allocate 分攤到未鎖定品項 */

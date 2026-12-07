@@ -95,6 +95,36 @@ export function lineAmount(item: CalcItem, digits: number): number {
 }
 
 /**
+ * 計算單一明細列的成本小計（未稅）：數量 × 成本單價，進位方式與後端 `CostTotal` 相同。
+ *
+ * @param item 報價品項明細資料
+ * @param digits 幣別小數位數
+ * @returns 成本小計；不是品項或沒填成本單價時為 null
+ */
+export function lineCost(item: CalcItem & { unitCost?: number | null }, digits: number): number | null {
+  if (item.lineType !== 'item' || item.unitCost === null || item.unitCost === undefined) return null;
+  return roundAway((item.quantity ?? 0) * item.unitCost, digits);
+}
+
+/**
+ * 計算單一明細列的毛利率（未稅）。
+ *
+ * 公式：(未稅小計 − 數量 × 成本單價) ÷ 未稅小計 × 100；成本一律是未稅，所以含稅報價要先把小計還原成未稅。
+ * 只看單列折後金額，不含整張報價單的整筆折扣。
+ *
+ * @param item 報價品項明細資料
+ * @param digits 幣別小數位數
+ * @param taxFactor 單價換成未稅的除數：單價含稅且應稅時為 1 + 稅率 ÷ 100，其餘為 1
+ * @returns 毛利率百分比；不是品項、沒填成本單價或未稅小計不大於 0 時為 null
+ */
+export function lineMarginRate(item: CalcItem & { unitCost?: number | null }, digits: number, taxFactor = 1): number | null {
+  if (item.lineType !== 'item' || item.unitCost === null || item.unitCost === undefined) return null;
+  const net = lineAmount(item, digits) / taxFactor;
+  if (net <= 0) return null;
+  return ((net - (item.quantity ?? 0) * item.unitCost) / net) * 100;
+}
+
+/**
  * 依據品項列表與表頭稅率設定即時試算完整報價金額結構
  *
  * 演算法完全對齊後端 QuoteCalculator 核心服務。

@@ -5,7 +5,7 @@
  * - 新增：/quotes/edit?projectId=…（客戶資料由後端依專案客戶帶入快照）
  * - 既有：/quotes/edit?id=…；只有草稿可編輯，其他狀態依後端回傳的 actions 顯示可用動作。
  */
-import { computed, reactive, ref } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import dayjs, { type Dayjs } from 'dayjs';
 import { message, Modal } from 'ant-design-vue';
 import { useMe } from '@/app/composables/use-me';
@@ -64,7 +64,7 @@ const totals = computed(() =>
     taxRate: header.taxRate,
   }),
 );
-// 分期加總基準與後端 QuotePaymentSchedule.Base 同規則：含稅報價對含稅總計，其餘對未稅金額。
+// 分期加總基準與後端 QuotePaymentSchedule.Base 同規則：含稅報價對含稅總計，其餘對未稅總計。
 const paymentBase = computed(() => (header.taxIncluded ? totals.value.total : totals.value.netAmount));
 
 const fitOpen = ref(false);
@@ -87,11 +87,63 @@ const fitHeader = computed<QuoteHeader>(() => ({
   taxRate: header.taxRate,
 }));
 
+// 「調整至目標總價」的基準：每次試算都從調整前的原價重算，重新套用是取代而不是疊加，也能一鍵回復。
+// 只記在這次編輯中（不存資料庫）：品項原單價放在 item.basePrice，整單折扣原值放在 fitBaseDiscount。
+type DiscountState = { type: QuoteHeader['discountType']; value: number };
+const fitBaseDiscount = ref<DiscountState | null>(null);
+let fitAppliedDiscount: DiscountState | null = null;
+// 套用後若使用者手動改了整單折扣，手動值就是新的原值。
+watch(
+  () => [header.discountType, header.discountValue ?? 0] as const,
+  ([type, value]) => {
+    if (fitBaseDiscount.value && (type !== fitAppliedDiscount?.type || value !== fitAppliedDiscount?.value)) fitBaseDiscount.value = null;
+  },
+);
+const baseItems = computed<QuoteItem[]>(() => items.value.map((item) => ({ ...item, unitPrice: item.basePrice ?? item.unitPrice, basePrice: undefined })));
+const baseHeader = computed<QuoteHeader>(() => ({
+  ...fitHeader.value,
+  discountType: fitBaseDiscount.value?.type ?? header.discountType,
+  discountValue: fitBaseDiscount.value?.value ?? header.discountValue,
+}));
+const fitAdjusted = computed(() => !!fitBaseDiscount.value || items.value.some((item) => item.basePrice !== undefined && item.basePrice !== null));
+const baseTotals = computed(() =>
+  calculate(baseItems.value, {
+    currency: header.currency ?? 'TWD',
+    discountType: baseHeader.value.discountType ?? 'none',
+    discountValue: baseHeader.value.discountValue,
+    taxType: header.taxType ?? 'taxable',
+    taxIncluded: !!header.taxIncluded,
+    taxRate: header.taxRate,
+  }),
+);
+
 function applyFit(value: { items: QuoteItem[]; discountType: QuoteHeader['discountType']; discountValue: number }) {
-  items.value = value.items;
+  const base = baseItems.value;
+  items.value = items.value.map((item, index) => {
+    const original = base[index].unitPrice;
+    const price = value.items[index].unitPrice;
+    return { ...item, unitPrice: price, basePrice: price !== original ? original : undefined };
+  });
+  const baseDiscount: DiscountState = { type: baseHeader.value.discountType, value: baseHeader.value.discountValue ?? 0 };
+  fitAppliedDiscount = { type: value.discountType, value: value.discountValue };
+  fitBaseDiscount.value = baseDiscount.type === value.discountType && baseDiscount.value === value.discountValue ? null : baseDiscount;
   header.discountType = value.discountType;
   header.discountValue = value.discountValue;
   fitOpen.value = false;
+}
+
+const currentState = computed(() => ({ totals: totals.value, discountType: header.discountType ?? 'none', discountValue: header.discountValue ?? 0 }));
+
+/** 把單價與整單折扣還原成「調整至目標總價」之前的狀態。 */
+function restoreFit() {
+  items.value = baseItems.value;
+  if (fitBaseDiscount.value) {
+    header.discountType = fitBaseDiscount.value.type;
+    header.discountValue = fitBaseDiscount.value.value;
+    fitBaseDiscount.value = null;
+  }
+  fitOpen.value = false;
+  message.success('已回復原價，記得按「儲存」');
 }
 
 const headerFields = ['title', 'clientName', 'clientTaxId', 'clientAddress', 'contactName', 'contactPhone', 'contactEmail', 'currency', 'discountType', 'discountValue', 'taxType', 'taxIncluded', 'taxRate', 'paymentTerms', 'deliveryTerms', 'terms', 'note'] as const;
@@ -133,7 +185,7 @@ function payload() {
     validUntil: validUntil?.format('YYYY-MM-DD'),
     // 新報價的客戶快照留空，由後端依專案客戶帶入。
     ...(isNew.value ? { clientName: undefined, clientTaxId: undefined, clientAddress: undefined, contactName: undefined, contactPhone: undefined, contactEmail: undefined } : {}),
-    items: items.value.filter((item) => item.name?.trim()),
+    items: items.value.filter((item) => item.name?.trim()).map(({ basePrice: _basePrice, ...item }) => item),
     // 完全空白的分期列直接略過；填了一半的交給後端回報缺哪一欄。
     paymentSchedule: schedule.value.filter((row) => row.description.trim() || row.percent !== null || row.amount !== null || row.deliveryTerms?.trim()),
   } as Parameters<typeof updateQuoteApi>[1];
@@ -151,7 +203,10 @@ async function save(): Promise<boolean> {
       await updateQuoteApi(quoteId.value!, payload());
       message.success('已儲存');
     }
+    // 存檔後重新載入會換掉明細；同一次編輯中仍要記得調整前的原價，依送出時的順序接回去（列數對不上就放棄）。
+    const basePrices = items.value.filter((item) => item.name?.trim()).map((item) => item.basePrice);
     fillFrom(await getQuoteApi(quoteId.value!));
+    if (basePrices.length === items.value.length) items.value = items.value.map((item, index) => ({ ...item, basePrice: basePrices[index] }));
     return true;
   } catch (error) {
     message.error((error as Error).message);
@@ -216,7 +271,7 @@ async function run(action: QuoteAction) {
     const confirmed = await new Promise<boolean>((resolve) =>
       Modal.confirm({
         title: '確認客戶接受此報價？',
-        content: '專案成交金額會更新為所有已接受報價的合計，評估中或未成案的專案改為「執行中」；同專案其他報價不受影響。',
+        content: '專案的報價單金額會更新為所有已接受報價的合計，專案狀態不會因此改變（簽訂訂單才算執行中）；同專案其他報價不受影響。',
         onOk: () => resolve(true),
         onCancel: () => resolve(false),
       }),
@@ -373,48 +428,28 @@ const primaryActions = computed(() => (quote.value?.actions ?? []).filter((actio
               </a-input-group>
             </a-form-item>
           </a-col>
-          <a-col :span="24">
-            <a-form-item label="付款與交貨條件（分期，一期一筆）">
-              <a-alert v-if="header.paymentTerms || header.deliveryTerms" type="info" show-icon class="legacy-terms">
-                <template #message>
-                  <div v-if="header.paymentTerms" class="legacy-line">
-                    舊版付款條件文字：{{ header.paymentTerms }}
-                    <a v-if="editable" @click="header.paymentTerms = null">清除</a>
-                  </div>
-                  <div v-if="header.deliveryTerms" class="legacy-line">
-                    舊版交貨條件文字：{{ header.deliveryTerms }}
-                    <a v-if="editable" @click="header.deliveryTerms = null">清除</a>
-                  </div>
-                </template>
-                <template v-if="editable" #description>這是改版前整張報價輸入的文字，儲存後仍會保留。請改用下方分期輸入；付款與交貨寫在同一期。</template>
-              </a-alert>
-              <PaymentScheduleEditor v-model="schedule" :base="paymentBase" :base-label="header.taxIncluded ? '含稅總計' : '未稅金額'" :currency="header.currency ?? 'TWD'" :readonly="!editable" />
-            </a-form-item>
-          </a-col>
-          <a-col :span="24">
-            <a-form-item label="備註條款（會印在報價單上，編號自動產生）">
-              <TermsEditor v-model="header.terms" :readonly="!editable" empty-text="沒有條款" />
-            </a-form-item>
-          </a-col>
-          <a-col :span="24"><a-form-item label="內部備註（不印出）"><a-textarea v-model:value="header.note" :rows="2" /></a-form-item></a-col>
         </a-row>
       </a-form>
     </a-card>
 
     <a-card title="報價明細" :bordered="false">
       <template #extra>
-        <a-button v-if="editable" size="small" @click="fitOpen = true">調整至目標總價</a-button>
+        <a-space v-if="editable" :size="8" wrap>
+          <span v-if="fitAdjusted" class="fit-adjusted">已調整：原價 {{ formatMoney(baseTotals.total) }} → {{ formatMoney(totals.total) }}</span>
+          <a-button v-if="fitAdjusted" size="small" @click="restoreFit">回復原價</a-button>
+          <a-button size="small" @click="fitOpen = true">調整至目標總價</a-button>
+        </a-space>
       </template>
-      <QuoteItemsTable v-model="items" :readonly="!editable" :show-cost="showCost" :can-search-products="can('products', 'read')" :currency="header.currency ?? 'TWD'" />
+      <QuoteItemsTable v-model="items" :readonly="!editable" :show-cost="showCost" :can-search-products="can('products', 'read')" :currency="header.currency ?? 'TWD'" :tax-included="!!header.taxIncluded" :tax-type="header.taxType ?? 'taxable'" :tax-rate="header.taxRate ?? 0" />
       <div class="totals">
         <dl>
-          <dt>小計</dt>
+          <dt>品項總計</dt>
           <dd>{{ formatMoney(totals.subtotal) }}</dd>
           <template v-if="totals.discountAmount">
-            <dt>折扣</dt>
+            <dt>整單折扣</dt>
             <dd>−{{ formatMoney(totals.discountAmount) }}</dd>
           </template>
-          <dt>未稅金額</dt>
+          <dt>未稅總計</dt>
           <dd>{{ formatMoney(totals.netAmount) }}</dd>
           <dt>稅額</dt>
           <dd>{{ formatMoney(totals.taxAmount) }}</dd>
@@ -431,23 +466,54 @@ const primaryActions = computed(() => (quote.value?.actions ?? []).filter((actio
       </div>
     </a-card>
 
-    <a-card v-if="quote" title="附件（例如客戶簽回的報價單）" :bordered="false" size="small">
-      <AttachmentList owner-type="quote" :owner-id="quote.id" category="簽回報價單" />
+    <a-card :bordered="false">
+      <template #title>付款與交貨條件 <span class="card-hint">分期，一期一筆；依總計計算</span></template>
+      <a-alert v-if="header.paymentTerms || header.deliveryTerms" type="info" show-icon class="legacy-terms">
+        <template #message>
+          <div v-if="header.paymentTerms" class="legacy-line">
+            舊版付款條件文字：{{ header.paymentTerms }}
+            <a v-if="editable" @click="header.paymentTerms = null">清除</a>
+          </div>
+          <div v-if="header.deliveryTerms" class="legacy-line">
+            舊版交貨條件文字：{{ header.deliveryTerms }}
+            <a v-if="editable" @click="header.deliveryTerms = null">清除</a>
+          </div>
+        </template>
+        <template v-if="editable" #description>這是改版前整張報價輸入的文字，儲存後仍會保留。請改用下方分期輸入；付款與交貨寫在同一期。</template>
+      </a-alert>
+      <PaymentScheduleEditor v-model="schedule" :base="paymentBase" :base-label="header.taxIncluded ? '含稅總計' : '未稅總計'" :currency="header.currency ?? 'TWD'" :readonly="!editable" />
     </a-card>
 
-    <a-card v-if="quote" title="紀錄" :bordered="false" size="small">
-      <a-descriptions :column="{ xs: 1, md: 3 }" size="small">
-        <a-descriptions-item label="建立">{{ quote.createdBy }} · {{ formatDateTime(quote.createdAt) }}</a-descriptions-item>
-        <a-descriptions-item label="送審">{{ quote.submittedBy ?? '—' }} · {{ formatDateTime(quote.submittedAt) }}</a-descriptions-item>
-        <a-descriptions-item label="核准">{{ quote.approvedBy ?? '—' }} · {{ formatDateTime(quote.approvedAt) }}</a-descriptions-item>
-        <a-descriptions-item label="送出">{{ formatDateTime(quote.sentAt) }}</a-descriptions-item>
-        <a-descriptions-item label="客戶接受">{{ formatDateTime(quote.acceptedAt) }}</a-descriptions-item>
-        <a-descriptions-item label="來源">{{ { manual: '手動建立', excel_template: 'Excel 範本匯入', legacy_excel: '舊報價匯入', ocr: '圖像識別', copy: '改版' }[quote.source] ?? quote.source }}</a-descriptions-item>
-      </a-descriptions>
+    <a-card :bordered="false">
+      <template #title>備註條款 <span class="card-hint">會印在報價單上，編號自動產生</span></template>
+      <TermsEditor v-model="header.terms" :readonly="!editable" empty-text="沒有條款" />
     </a-card>
+
+    <div class="bottom-row" :class="{ single: !quote }">
+      <a-card :bordered="false" size="small">
+        <template #title>內部備註 <span class="card-hint">不印出</span></template>
+        <a-textarea v-model:value="header.note" :rows="4" :disabled="!editable" />
+      </a-card>
+
+      <a-card v-if="quote" :bordered="false" size="small">
+        <template #title>附件 <span class="card-hint">例如客戶簽回的報價單</span></template>
+        <AttachmentList owner-type="quote" :owner-id="quote.id" category="簽回報價單" />
+      </a-card>
+
+      <a-card v-if="quote" title="紀錄" :bordered="false" size="small">
+        <a-descriptions :column="1" size="small">
+          <a-descriptions-item label="建立">{{ quote.createdBy }} · {{ formatDateTime(quote.createdAt) }}</a-descriptions-item>
+          <a-descriptions-item label="送審">{{ quote.submittedBy ?? '—' }} · {{ formatDateTime(quote.submittedAt) }}</a-descriptions-item>
+          <a-descriptions-item label="核准">{{ quote.approvedBy ?? '—' }} · {{ formatDateTime(quote.approvedAt) }}</a-descriptions-item>
+          <a-descriptions-item label="送出">{{ formatDateTime(quote.sentAt) }}</a-descriptions-item>
+          <a-descriptions-item label="客戶接受">{{ formatDateTime(quote.acceptedAt) }}</a-descriptions-item>
+          <a-descriptions-item label="來源">{{ { manual: '手動建立', excel_template: 'Excel 範本匯入', legacy_excel: '舊報價匯入', ocr: '圖像識別', copy: '改版' }[quote.source] ?? quote.source }}</a-descriptions-item>
+        </a-descriptions>
+      </a-card>
+    </div>
   </a-space>
 
-  <QuoteFitTotalModal :open="fitOpen" :items="items" :header="fitHeader" :show-cost="showCost" @close="fitOpen = false" @apply="applyFit" />
+  <QuoteFitTotalModal :open="fitOpen" :header="baseHeader" :items="baseItems" :current="currentState" :adjusted="fitAdjusted" :show-cost="showCost" @close="fitOpen = false" @apply="applyFit" @restore="restoreFit" />
   <CreateOrderModal
     v-if="quote"
     :open="createOrderOpen"
@@ -472,6 +538,10 @@ const primaryActions = computed(() => (quote.value?.actions ?? []).filter((actio
 </template>
 
 <style scoped>
+.fit-adjusted {
+  color: #ad4e00;
+  font-size: 12px;
+}
 .head {
   display: flex;
   justify-content: space-between;
@@ -496,6 +566,26 @@ h2 {
 }
 .muted {
   color: #999;
+}
+.card-hint {
+  margin-left: 8px;
+  font-size: 12px;
+  font-weight: 400;
+  color: #999;
+}
+.bottom-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.bottom-row.single {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (max-width: 992px) {
+  .bottom-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .legacy-terms {
   margin-bottom: 8px;

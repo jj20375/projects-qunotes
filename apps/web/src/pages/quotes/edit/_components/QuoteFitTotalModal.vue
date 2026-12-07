@@ -1,20 +1,35 @@
 <script setup lang="ts">
 /**
  * @component QuoteFitTotalModal
- * 議價用「調整至目標總價」：輸入客戶要的含稅總價（或未稅金額），由後端試算整單折讓或分攤到未鎖定品項，
+ * 議價用「調整至目標總價」：輸入客戶要的含稅總價（或未稅總計），由後端試算整單折讓或分攤到未鎖定品項，
  * 預覽調整前後的金額，確認後才寫回編輯中的報價（仍需按「儲存」）。
+ * 傳進來的 items／header 是「調整前的原價」：每次都從原價重算，重新套用會取代上一次調整，不會疊加；
+ * 已調整過時另外對照「目前」金額，並可一鍵回復原價。
  */
 import { computed, ref, watch } from 'vue';
 import { message } from 'ant-design-vue';
 import DataTable from '@/app/components/DataTable.vue';
 import { fitQuoteTotalApi, type QuoteFitBasis, type QuoteFitMode, type QuoteFitResult, type QuoteHeader, type QuoteItem } from '@/shared/services/quote-service';
+import type { QuoteTotals } from '@/shared/utils/quote-calc';
 import { dataColumns } from '@/shared/table/data-table';
 import { formatMoney } from '@/shared/types/business';
 import { calculate, digitsOf, lineAmount } from '@/shared/utils/quote-calc';
 
-const props = defineProps<{ open: boolean; items: QuoteItem[]; header: QuoteHeader; showCost: boolean }>();
+const props = defineProps<{
+  open: boolean;
+  /** 調整前的原價明細（已把先前調整過的單價還原） */
+  items: QuoteItem[];
+  /** 調整前的表頭（整單折扣為原值） */
+  header: QuoteHeader;
+  /** 編輯中目前的合計與整單折扣，用來對照與說明這次會改掉什麼 */
+  current: { totals: QuoteTotals; discountType: QuoteHeader['discountType']; discountValue: number };
+  /** 是否已經套用過調整（有原價可回復） */
+  adjusted: boolean;
+  showCost: boolean;
+}>();
 const emit = defineEmits<{
   close: [];
+  restore: [];
   apply: [value: { items: QuoteItem[]; discountType: QuoteHeader['discountType']; discountValue: number }];
 }>();
 
@@ -73,7 +88,7 @@ async function preview() {
   }
 }
 
-const basisLabel = computed(() => (basis.value === 'total' ? '含稅總計' : '未稅金額'));
+const basisLabel = computed(() => (basis.value === 'total' ? '含稅總計' : '未稅總計'));
 
 type Row = { index: number; no: number; name: string; quantity: number; beforePrice: number; afterPrice: number; beforeAmount: number; afterAmount: number; locked: boolean; belowCost: boolean };
 const rows = computed<Row[]>(() => {
@@ -113,7 +128,7 @@ const columns = [
 const discountNote = computed(() => {
   const value = result.value;
   if (!value?.exact) return '';
-  const changed = value.discountType !== (props.header.discountType ?? 'none') || value.discountValue !== (props.header.discountValue ?? 0);
+  const changed = value.discountType !== (props.current.discountType ?? 'none') || value.discountValue !== props.current.discountValue;
   if (!changed) return '';
   return value.discountType === 'none' ? '整單折扣會改為「無」。' : `整單折扣會改為折讓金額 ${formatMoney(value.discountValue)}。`;
 });
@@ -133,11 +148,43 @@ function apply() {
 
 const moneyFormatter = (value: number | string) => `${value}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 const moneyParser = (value: string) => value.replace(/,/g, '');
+type CompareRow = { label: string; base: string; current: string; after: string; hit?: boolean; muted?: boolean };
+const discountText = (value: number) => (value ? `−${formatMoney(value)}` : '—');
+// 合計對照：原價（調整前）、目前（已套用的上一次調整，只在調整過時顯示）、這次試算後。
+const compareRows = computed<CompareRow[]>(() => {
+  const after = result.value?.totals;
+  if (!after) return [];
+  const now = props.current.totals;
+  const base = before.value;
+  const rows: CompareRow[] = [
+    { label: '品項總計', base: formatMoney(base.subtotal), current: formatMoney(now.subtotal), after: formatMoney(after.subtotal) },
+    { label: '整單折扣', base: discountText(base.discountAmount), current: discountText(now.discountAmount), after: discountText(after.discountAmount) },
+    { label: '未稅總計', base: formatMoney(base.netAmount), current: formatMoney(now.netAmount), after: formatMoney(after.netAmount), hit: basis.value === 'net' },
+    { label: '稅額', base: formatMoney(base.taxAmount), current: formatMoney(now.taxAmount), after: formatMoney(after.taxAmount) },
+    { label: '總計', base: formatMoney(base.total), current: formatMoney(now.total), after: formatMoney(after.total), hit: basis.value === 'total' },
+  ];
+  if (props.showCost && after.costTotal !== null)
+    rows.push({
+      label: '毛利',
+      base: `${formatMoney(base.grossMargin)}${margin(base.grossMargin, base.netAmount)}`,
+      current: `${formatMoney(now.grossMargin)}${margin(now.grossMargin, now.netAmount)}`,
+      after: `${formatMoney(after.grossMargin)}${margin(after.grossMargin, after.netAmount)}`,
+      muted: true,
+    });
+  return rows;
+});
 const margin = (gross: number | null | undefined, net: number) => (gross === null || gross === undefined || !net ? '' : `（${((gross / net) * 100).toFixed(1)}%）`);
 </script>
 
 <template>
-  <a-modal :open="open" title="調整至目標總價" :width="760" ok-text="套用" :ok-button-props="{ disabled: !result?.exact }" @ok="apply" @cancel="emit('close')">
+  <a-modal :open="open" title="調整至目標總價" :width="760" @cancel="emit('close')">
+    <a-alert
+      v-if="adjusted"
+      type="info"
+      show-icon
+      class="based"
+      :message="`已調整過：原價總計 ${formatMoney(before.total)}，目前 ${formatMoney(current.totals.total)}。這次會從原價重新計算，取代上一次的調整。`"
+    />
     <a-form layout="vertical">
       <a-row :gutter="16">
         <a-col :xs="24" :md="10">
@@ -149,7 +196,7 @@ const margin = (gross: number | null | undefined, net: number) => (gross === nul
           <a-form-item label="目標是">
             <a-radio-group v-model:value="basis" :disabled="!taxable">
               <a-radio-button value="total">含稅總計</a-radio-button>
-              <a-radio-button value="net">未稅金額</a-radio-button>
+              <a-radio-button value="net">未稅總計</a-radio-button>
             </a-radio-group>
           </a-form-item>
         </a-col>
@@ -179,17 +226,13 @@ const margin = (gross: number | null | undefined, net: number) => (gross === nul
       </a-alert>
       <template v-else-if="result?.exact && result.totals">
         <!-- 只有幾個合計數字的對照，不是資料表，用 grid 排版。 -->
-        <div class="compare">
-          <span /><span class="head">目前</span><span class="head">調整後</span>
-          <span>小計</span><span>{{ formatMoney(before.subtotal) }}</span><span>{{ formatMoney(result.totals.subtotal) }}</span>
-          <span>折扣</span><span>{{ before.discountAmount ? `−${formatMoney(before.discountAmount)}` : '—' }}</span><span>{{ result.totals.discountAmount ? `−${formatMoney(result.totals.discountAmount)}` : '—' }}</span>
-          <span>未稅金額</span><span>{{ formatMoney(before.netAmount) }}</span><span :class="{ hit: basis === 'net' }">{{ formatMoney(result.totals.netAmount) }}</span>
-          <span>稅額</span><span>{{ formatMoney(before.taxAmount) }}</span><span>{{ formatMoney(result.totals.taxAmount) }}</span>
-          <span>總計</span><span>{{ formatMoney(before.total) }}</span><span :class="{ hit: basis === 'total' }">{{ formatMoney(result.totals.total) }}</span>
-          <template v-if="showCost && result.totals.costTotal !== null">
-            <span>毛利</span>
-            <span class="muted">{{ formatMoney(before.grossMargin) }}{{ margin(before.grossMargin, before.netAmount) }}</span>
-            <span class="muted">{{ formatMoney(result.totals.grossMargin) }}{{ margin(result.totals.grossMargin, result.totals.netAmount) }}</span>
+        <div class="compare" :class="{ three: adjusted }">
+          <span /><span class="head">{{ adjusted ? '原價' : '目前' }}</span><span v-if="adjusted" class="head">目前</span><span class="head">調整後</span>
+          <template v-for="row in compareRows" :key="row.label">
+            <span>{{ row.label }}</span>
+            <span :class="{ muted: row.muted }">{{ row.base }}</span>
+            <span v-if="adjusted" :class="{ muted: row.muted }">{{ row.current }}</span>
+            <span :class="{ hit: row.hit, muted: row.muted }">{{ row.after }}</span>
           </template>
         </div>
         <a-alert v-if="discountNote" type="info" show-icon :message="discountNote" class="gap" />
@@ -214,9 +257,17 @@ const margin = (gross: number | null | undefined, net: number) => (gross === nul
         </template>
       </template>
       <div v-else-if="!target" class="hint">
-        目前未稅 {{ formatMoney(before.netAmount) }}、稅額 {{ formatMoney(before.taxAmount) }}、總計 {{ formatMoney(before.total) }}。輸入目標金額後會自動試算。
+        {{ adjusted ? '原價' : '目前' }}未稅 {{ formatMoney(before.netAmount) }}、稅額 {{ formatMoney(before.taxAmount) }}、總計 {{ formatMoney(before.total) }}。輸入目標金額後會自動試算。
       </div>
     </a-spin>
+    <template #footer>
+      <div class="footer">
+        <a-button v-if="adjusted" danger @click="emit('restore')">回復原價</a-button>
+        <span class="spacer" />
+        <a-button @click="emit('close')">取消</a-button>
+        <a-button type="primary" :disabled="!result?.exact" @click="apply">套用</a-button>
+      </div>
+    </template>
   </a-modal>
 </template>
 
@@ -233,6 +284,28 @@ const margin = (gross: number | null | undefined, net: number) => (gross === nul
 .compare > span:nth-child(3n + 1) {
   text-align: left;
   color: #555;
+}
+.compare.three {
+  grid-template-columns: auto 1fr 1fr 1fr;
+}
+.compare.three > span:nth-child(3n + 1) {
+  text-align: right;
+  color: inherit;
+}
+.compare.three > span:nth-child(4n + 1) {
+  text-align: left;
+  color: #555;
+}
+.based {
+  margin-bottom: 16px;
+}
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.spacer {
+  flex: 1;
 }
 .compare .head {
   color: #888;

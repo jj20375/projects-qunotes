@@ -16,7 +16,7 @@ import { formatMoney } from '@/shared/types/business';
 
 const props = defineProps<{
   modelValue: QuotePaymentTerm[];
-  /** 加總基準金額（單價含稅為含稅總計，否則為未稅金額） */
+  /** 加總基準金額（單價含稅為含稅總計，否則為未稅總計） */
   base: number;
   /** 基準名稱，用在提示文字，例如「含稅總計」 */
   baseLabel: string;
@@ -138,7 +138,7 @@ function move(index: number, offset: -1 | 1) {
         </div>
         </div>
         <a-space wrap class="actions">
-          <a-button size="small" @click="add">新增一期</a-button>
+          <a-button size="small" type="primary" @click="add">新增一期</a-button>
           <span v-if="rows.length" :class="['summary', { bad: diff !== 0 }]">
             合計 {{ formatMoney(sum) }} ／ {{ baseLabel }} {{ formatMoney(base) }}
             <template v-if="diff !== 0">（{{ diff > 0 ? '尚差' : '超出' }} {{ formatMoney(Math.abs(diff)) }}，送審前須調整）</template>

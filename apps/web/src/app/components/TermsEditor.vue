@@ -119,7 +119,7 @@ async function applyPaste(mode: 'replace' | 'append') {
           </div>
         </div>
         <a-space wrap class="term-actions">
-          <a-button size="small" @click="add">新增一條</a-button>
+          <a-button size="small" type="primary" @click="add">新增一條</a-button>
           <a-button size="small" :loading="busy" @click="pasteOpen = true">整段貼上</a-button>
           <span class="muted">可直接貼上整段條列（1. 2.、一、二、、•），會自動拆成一條一條，編號自動產生。</span>
         </a-space>

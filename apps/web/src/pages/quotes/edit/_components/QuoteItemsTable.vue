@@ -4,15 +4,28 @@
  * 報價明細編輯：品項／分段標題／備註列、品名自動完成（品項價目）、即時金額、上下移動。
  * 金額只是即時試算，存檔後以後端重算結果為準。
  * 品項列可「鎖定單價」：議價用「調整至目標總價」分攤時，鎖定的列不會變動。
+ * 欄位順序：售價相關（單價、折扣、小計）→ 備註 → 成本單價、成本小計、毛利率；成本欄位需 view_cost 權限才顯示。
  */
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { LockOutlined, UnlockOutlined } from '@ant-design/icons-vue';
 import type { ProductRow, QuoteItem } from '@/shared/services/quote-service';
 import { searchProductsApi } from '@/shared/services/quote-service';
-import { digitsOf, lineAmount } from '@/shared/utils/quote-calc';
+import { digitsOf, lineAmount, lineCost, lineMarginRate } from '@/shared/utils/quote-calc';
 import { formatMoney } from '@/shared/types/business';
 
-const props = defineProps<{ modelValue: QuoteItem[]; readonly: boolean; showCost: boolean; canSearchProducts: boolean; currency: string }>();
+const props = defineProps<{
+  modelValue: QuoteItem[];
+  readonly: boolean;
+  showCost: boolean;
+  canSearchProducts: boolean;
+  currency: string;
+  /** 單價是否含稅：決定欄位標題寫「含稅」或「未稅」 */
+  taxIncluded: boolean;
+  /** 稅別（taxable、zero、exempt）：只有應稅且單價含稅時，毛利率才需要把小計還原成未稅 */
+  taxType: string;
+  /** 稅率百分比 */
+  taxRate: number;
+}>();
 const emit = defineEmits<{ 'update:modelValue': [value: QuoteItem[]] }>();
 
 const lineTypes = [
@@ -42,7 +55,9 @@ function searchProducts(keyword: string) {
 }
 
 function update(index: number, patch: Partial<QuoteItem>) {
-  const next = props.modelValue.map((item, i) => (i === index ? { ...item, ...patch } : item));
+  // 手動改單價（含選品項帶入）就是新的原價，不再記得「調整至目標總價」之前的單價。
+  const reset = 'unitPrice' in patch ? { basePrice: undefined } : {};
+  const next = props.modelValue.map((item, i) => (i === index ? { ...item, ...patch, ...reset } : item));
   emit('update:modelValue', next);
 }
 
@@ -79,6 +94,21 @@ function move(index: number, offset: number) {
   emit('update:modelValue', next);
 }
 
+const taxLabel = computed(() => (props.taxIncluded ? '含稅' : '未稅'));
+const taxFactor = computed(() => (props.taxIncluded && props.taxType === 'taxable' ? 1 + props.taxRate / 100 : 1));
+
+/** 單列毛利率的顯示文字：沒填成本單價或小計為 0 時顯示「—」。 */
+function marginText(item: QuoteItem): string {
+  const rate = lineMarginRate(item, digitsOf(props.currency), taxFactor.value);
+  return rate === null ? '—' : `${rate.toFixed(1)}%`;
+}
+
+/** 單列成本小計的顯示文字：沒填成本單價時顯示「—」。 */
+function costText(item: QuoteItem): string {
+  const cost = lineCost(item, digitsOf(props.currency));
+  return cost === null ? '—' : formatMoney(cost);
+}
+
 const itemNumber = (index: number) => props.modelValue.slice(0, index + 1).filter((item) => item.lineType === 'item').length;
 </script>
 
@@ -94,11 +124,13 @@ const itemNumber = (index: number) => props.modelValue.slice(0, index + 1).filte
           <th class="spec">規格</th>
           <th class="unit">單位</th>
           <th class="num">數量</th>
-          <th class="num">單價</th>
+          <th class="num">{{ taxLabel }}單價</th>
           <th class="pct">折扣%</th>
-          <th v-if="showCost" class="num">成本</th>
-          <th class="amount">金額</th>
+          <th class="amount">{{ taxLabel }}小計</th>
           <th class="remark">備註</th>
+          <th v-if="showCost" class="num cost">成本單價</th>
+          <th v-if="showCost" class="amount cost">成本小計</th>
+          <th v-if="showCost" class="margin cost">毛利率</th>
           <th v-if="!readonly" class="ops" />
         </tr>
       </thead>
@@ -131,12 +163,14 @@ const itemNumber = (index: number) => props.modelValue.slice(0, index + 1).filte
             <td class="num"><a-input-number :value="item.quantity" size="small" :min="0" :readonly="readonly" @change="(value: unknown) => update(index, { quantity: value as number })" /></td>
             <td class="num"><a-input-number :value="item.unitPrice" size="small" :min="0" :readonly="readonly" @change="(value: unknown) => update(index, { unitPrice: value as number })" /></td>
             <td class="pct"><a-input-number :value="item.discountRate" size="small" :min="0" :max="100" :readonly="readonly" @change="(value: unknown) => update(index, { discountRate: value as number })" /></td>
-            <td v-if="showCost" class="num"><a-input-number :value="item.unitCost" size="small" :min="0" :readonly="readonly" @change="(value: unknown) => update(index, { unitCost: value as number | null })" /></td>
             <td class="amount">{{ formatMoney(lineAmount(item, digitsOf(currency))) }}</td>
             <td class="remark"><a-input :value="item.remark" size="small" :readonly="readonly" @change="(e: Event) => update(index, { remark: (e.target as HTMLInputElement).value })" /></td>
+            <td v-if="showCost" class="num cost"><a-input-number :value="item.unitCost" size="small" :min="0" :readonly="readonly" @change="(value: unknown) => update(index, { unitCost: value as number | null })" /></td>
+            <td v-if="showCost" class="amount">{{ costText(item) }}</td>
+            <td v-if="showCost" class="margin cost" :class="{ negative: (lineMarginRate(item, digitsOf(currency), taxFactor) ?? 0) < 0 }">{{ marginText(item) }}</td>
           </template>
           <template v-else>
-            <td :colspan="showCost ? 10 : 9">
+            <td :colspan="showCost ? 12 : 9">
               <a-input
                 :value="item.name"
                 size="small"
@@ -165,13 +199,13 @@ const itemNumber = (index: number) => props.modelValue.slice(0, index + 1).filte
           </td>
         </tr>
         <tr v-if="!modelValue.length">
-          <td :colspan="13" class="empty">尚無明細</td>
+          <td :colspan="15" class="empty">尚無明細</td>
         </tr>
       </tbody>
     </table>
   </div>
   <a-space v-if="!readonly" class="add">
-    <a-button @click="add('item')">新增品項</a-button>
+    <a-button type="primary" @click="add('item')">新增品項</a-button>
     <a-button @click="add('section')">新增分段標題</a-button>
     <a-button @click="add('note')">新增備註列</a-button>
   </a-space>
@@ -193,7 +227,7 @@ const itemNumber = (index: number) => props.modelValue.slice(0, index + 1).filte
 }
 .items {
   width: 100%;
-  min-width: 1080px;
+  min-width: 1280px;
   border-collapse: collapse;
   font-size: 13px;
 }
@@ -253,6 +287,19 @@ const itemNumber = (index: number) => props.modelValue.slice(0, index + 1).filte
 }
 .remark {
   width: 140px;
+}
+/* 成本相關欄位集中在備註之後，用淡底色和售價欄位區隔，也提醒這組資料需要成本權限。 */
+.items th.cost {
+  background: #f1f7ee;
+}
+.margin {
+  width: 76px;
+  text-align: right !important;
+  font-variant-numeric: tabular-nums;
+  color: #389e0d;
+}
+.margin.negative {
+  color: #cf1322;
 }
 .ops {
   width: 128px;
