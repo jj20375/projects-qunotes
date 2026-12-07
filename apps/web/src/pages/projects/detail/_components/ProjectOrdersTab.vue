@@ -75,7 +75,6 @@ const columns = [
   col.accessor('orderDate', { header: '訂單日期', meta: { width: 110 } }),
   col.accessor('quoteNo', { header: '來源報價', meta: { width: 160 } }),
   col.accessor('total', { header: '含稅合計', meta: { width: 120, align: 'right' } }),
-  col.accessor('shippedAmount', { header: '已出貨／付款基準', meta: { width: 190, align: 'right' } }),
   col.accessor('status', { header: '狀態', meta: { width: 90 } }),
   col.accessor('attachmentCount', { header: '附件', meta: { width: 60 } }),
   col.display({ id: 'ops', header: '', meta: { width: 110 } }),
@@ -94,17 +93,13 @@ const columns = [
     size="small"
     :loading="orders.isFetching.value"
     :pagination="{ page: paging.page, pageSize: paging.pageSize, total: orders.data.value?.total ?? 0, showSizeChanger: true, showTotal: (t: number) => `共 ${t} 筆` }"
-    :scroll-x="1060"
+    :scroll-x="870"
     @change="onTableChange"
   >
     <template #cell="{ columnId, record }">
       <template v-if="columnId === 'orderNo'"><a @click="viewOrderId = record.id">{{ record.orderNo }}</a></template>
       <template v-else-if="columnId === 'customerPoNo'">{{ record.customerPoNo || '—' }}</template>
       <template v-else-if="columnId === 'total'">{{ formatMoney(record.total) }}</template>
-      <template v-else-if="columnId === 'shippedAmount'">
-        <span class="nowrap">{{ formatMoney(record.shippedAmount) }} ／ {{ formatMoney(record.paymentBase) }}</span>
-        <span class="muted nowrap">（{{ record.taxIncluded ? '含稅' : '未稅' }}）</span>
-      </template>
       <template v-else-if="columnId === 'quoteNo'">
         <a v-if="record.quoteId" @click="previewQuoteId = record.quoteId">{{ record.quoteNo }}</a>
       </template>
@@ -136,10 +131,5 @@ const columns = [
 }
 .muted {
   color: #8c8c8c;
-}
-/* 欄寬不夠時整段一起換行：金額一行、稅別標示（含稅／未稅）整組掉到下一行，不會在標示中間被切開。 */
-.nowrap {
-  display: inline-block;
-  white-space: nowrap;
 }
 </style>
