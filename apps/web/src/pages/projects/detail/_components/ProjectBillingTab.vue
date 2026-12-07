@@ -137,8 +137,7 @@ const invoicePercent = computed(() => Math.min(invoiceRatio.value, 100));
 
 const orderStatusLabels: Record<OrderStatus, [string, string]> = {
   received: ['已接單', 'blue'],
-  in_progress: ['處理中', 'processing'],
-  delivered: ['已交貨', 'green'],
+  delivered: ['已出貨', 'green'],
   cancelled: ['已取消', 'default'],
 };
 
@@ -414,7 +413,7 @@ const vars = computed(() => ({
               </div>
             </header>
             <div class="terms-subhint">
-              金額基準：{{ selectedOrder.taxIncluded ? '含稅' : '未稅' }} · 點擊期別可篩選右側出貨單
+              <span class="nowrap">金額基準：{{ selectedOrder.taxIncluded ? '含稅' : '未稅' }}</span> · 點擊期別可篩選右側出貨單
             </div>
 
             <DataTable
@@ -449,7 +448,7 @@ const vars = computed(() => ({
               </template>
               <template v-if="paymentSchedule.length" #footer>
                 <tr>
-                  <td colspan="2">合計（{{ selectedOrder.taxIncluded ? '含稅' : '未稅' }}）</td>
+                  <td colspan="2"><span class="nowrap">合計（{{ selectedOrder.taxIncluded ? '含稅' : '未稅' }}）</span></td>
                   <td style="text-align: right">{{ formatMoney(selectedOrder.paymentBase) }}</td>
                   <td style="text-align: right">
                     <span v-if="totalRemaining > 0" class="muted-text">餘 {{ formatMoney(totalRemaining) }}</span>
@@ -579,6 +578,7 @@ const vars = computed(() => ({
   color: #ad4e00;
 }
 .kpi-sub {
+  white-space: nowrap;
   margin-top: 2px;
   font-size: 11px;
   color: #737373;
@@ -763,6 +763,7 @@ const vars = computed(() => ({
   font-weight: 600;
 }
 .ws-meta {
+  white-space: nowrap;
   font-size: 12px;
   color: var(--bt-muted);
   font-variant-numeric: tabular-nums;
@@ -827,6 +828,10 @@ const vars = computed(() => ({
   color: var(--bt-muted);
   font-size: 11px;
 }
+/* 稅別基準與金額成組不拆行，空間不夠時整段移到下一行。 */
+.nowrap {
+  white-space: nowrap;
+}
 .terms-subhint {
   margin: 6px 0 10px;
   font-size: 12px;
@@ -863,6 +868,7 @@ const vars = computed(() => ({
   font-variant-numeric: tabular-nums;
 }
 .sub-meta {
+  white-space: nowrap;
   font-size: 11px;
   color: var(--bt-muted);
   margin-top: 2px;

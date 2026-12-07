@@ -89,7 +89,7 @@ flowchart LR
 3. 輸入明細：可從 `products` 價目表自動完成，支援分段標題、小計列、備註列。
 4. 存檔時後端重算小計、折扣、稅額、總計與毛利。付款條件為條列分期（`quote_payment_terms`）：每期一段說明加上比例或金額，金額由後端依總價換算；加總基準跟隨單價模式（含稅對含稅總計、未稅對未稅金額），草稿可暫存不平衡，送審時加總必須等於基準。每一期另有選填的交貨條件（多行文字），付款與交貨一期一筆（1:1）；舊報價整張的付款、交貨條件文字保留並唯讀顯示。
 5. 草稿 → 送審（具 `quotes:approve` 的人核准）→ 匯出 PDF（存成檔案並更新 `LastPdfFileId`）→ 標記已送出 → 已接受／已拒絕。
-6. 已接受時專案狀態改為 `won`，並把專案成交金額回寫為「所有已接受報價」的合計。一個專案可以有多份定案（已接受）報價，同專案其他報價（不同 `QuoteNo`）不受影響，也不會被自動改為 `superseded`；不再採用的報價需由業務自行標示拒絕。
+6. 客戶接受報價不會改專案狀態（簽訂訂單才算真正執行，由人工變更為執行中），並把專案報價單金額回寫為「所有已接受報價」的合計。一個專案可以有多份定案（已接受）報價，同專案其他報價（不同 `QuoteNo`）不受影響，也不會被自動改為 `superseded`；不再採用的報價需由業務自行標示拒絕。
 7. 已送出的報價要修改時，只能「改版」：複製出 `RevisionNo + 1` 的新草稿，舊版標示 `superseded`。
 
 #### 6.1.1 調整至目標總價（議價）
@@ -344,7 +344,7 @@ company scope（公司一律取自 JWT，路由不帶 companyId）
               departmentId, mine, page, pageSize, sort（含 orderDate、orderAmount）, desc
      回傳另含 statusCounts（套用狀態以外條件的各狀態筆數）、sumExpectedAmount、sumContractAmount、sumOrderAmount（沒有 orders:read 為 null）
      每筆 items 另含 orderAmount／orderTotal（訂單合計未稅／含稅：未取消訂單的加總，與 overview.amounts 同口徑；沒有有效訂單或沒有 orders:read 為 null）。
-     訂單合計 ≠ 成交金額（contractAmount＝已接受報價合計）：報價接受但未開訂單、訂單取消時兩者不同；列表「訂單金額」欄、排序與 amountField=order 篩選都用訂單合計，
+     訂單合計 ≠ 報價單金額（contractAmount＝已接受報價合計）：報價接受但未開訂單、訂單取消時兩者不同；列表「訂單金額」欄、排序與 amountField=order 篩選都用訂單合計，
      沒有 orders:read 時 orderAmount／orderDate 排序、order 金額篩選與 dateField=start 篩選會被忽略；沒有有效訂單的專案在 orderAmount、orderDate 排序時一律排最後
      每筆 items 另含 orderDate（下單日：有效訂單最早的下單日期，沒有訂單或沒有 orders:read 為 null）與 completedOn（實際完成日，台灣日期：目前處於已完成、保固中、已過保、已結案時，
      最後一次「從未完成的階段改成上述任一狀態」的日期，完成之後各狀態之間切換不改變；其餘為 null）；

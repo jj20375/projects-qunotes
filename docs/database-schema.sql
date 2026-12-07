@@ -392,7 +392,7 @@ CREATE TABLE projects (
   ContractTotal   DECIMAL(18,2) NULL COMMENT '成交含稅總額',
   Currency        CHAR(3)       NOT NULL DEFAULT 'TWD' COMMENT '計價幣別代碼（預設 TWD）',
   Description     TEXT          NULL COMMENT '專案說明或目標描述',
-  WonAt           DATETIME(6)   NULL COMMENT '成交時間（第一次進入執行中，通常是客戶接受報價）；戰情室成交率以此計算',
+  WonAt           DATETIME(6)   NULL COMMENT '成交時間（第一次進入執行中）；戰情室成交率以此計算',
   ClosedAt        DATETIME(6)   NULL COMMENT '結案時間戳記',
   LastFollowUpAt  DATETIME(6)   NULL COMMENT '最新一筆跟進紀錄的建立時間（UTC）；由跟進紀錄重算',
   NextFollowUpOn  DATE          NULL COMMENT '下次聯絡日（台灣日期）；所有待處理跟進紀錄中最早的約定日期，沒有待處理時為 NULL',
@@ -671,7 +671,7 @@ CREATE TABLE project_orders (
   Total           DECIMAL(18,2) NOT NULL DEFAULT 0 COMMENT '含稅訂單總額',
   PaymentBase     DECIMAL(18,2) NOT NULL DEFAULT 0 COMMENT '付款條件各期金額加總的基準（含稅報價為含稅總額，否則為未稅總額）',
   Terms           TEXT          NULL COMMENT '備註條款（報價快照，一條一行）',
-  Status          VARCHAR(20)   NOT NULL DEFAULT 'received' COMMENT '訂單狀態 received / in_progress / delivered / cancelled',
+  Status          VARCHAR(20)   NOT NULL DEFAULT 'received' COMMENT '訂單狀態 received / delivered / cancelled',
   Note            TEXT          NULL COMMENT '備註',
   CreatedBy       CHAR(36)      NOT NULL COMMENT '建立者使用者識別碼',
   CreatedAt       DATETIME(6)   NOT NULL COMMENT '建立時間戳記（UTC）',
@@ -685,7 +685,7 @@ CREATE TABLE project_orders (
   UNIQUE KEY IX_project_orders_CompanyId_ActiveQuoteId (CompanyId, ActiveQuoteId),
   CONSTRAINT FK_project_orders_projects FOREIGN KEY (ProjectId) REFERENCES projects (Id) ON DELETE RESTRICT,
   CONSTRAINT FK_project_orders_quotes FOREIGN KEY (QuoteId) REFERENCES quotes (Id) ON DELETE SET NULL,
-  CONSTRAINT CK_project_orders_Status CHECK (Status IN ('received', 'in_progress', 'delivered', 'cancelled'))
+  CONSTRAINT CK_project_orders_Status CHECK (Status IN ('received', 'delivered', 'cancelled'))
 ) ENGINE=InnoDB COMMENT='客戶訂單；由定案報價產生並完整複製報價快照，明細與付款條件鎖定';
 
 -- 訂單明細與付款條件：自報價複製後鎖定（ReplaceOrdersWithQuoteOrders）。

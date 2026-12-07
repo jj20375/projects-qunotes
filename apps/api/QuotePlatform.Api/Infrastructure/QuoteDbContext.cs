@@ -299,7 +299,7 @@ public sealed class QuoteDbContext(DbContextOptions<QuoteDbContext> options, Com
             entity.Property(value => value.Total).HasPrecision(18, 2).HasComment("含稅訂單總額");
             entity.Property(value => value.PaymentBase).HasPrecision(18, 2).HasComment("付款條件各期金額加總的基準（含稅報價為含稅總額，否則為未稅總額）");
             entity.Property(value => value.Terms).HasColumnType("text").HasComment("備註條款（報價快照，一條一行）");
-            entity.Property(value => value.Status).HasMaxLength(20).IsRequired().HasComment("訂單狀態 received / in_progress / delivered / cancelled");
+            entity.Property(value => value.Status).HasMaxLength(20).IsRequired().HasComment("訂單狀態 received / delivered / cancelled");
             entity.Property(value => value.Note).HasColumnType("text").HasComment("備註");
             entity.HasIndex(value => new { value.CompanyId, value.ProjectId });
             entity.HasIndex(value => new { value.CompanyId, value.OrderDate });
@@ -822,7 +822,7 @@ public sealed class QuoteDbContext(DbContextOptions<QuoteDbContext> options, Com
             entity.Property(value => value.Name).HasMaxLength(200).IsRequired();
             entity.Property(value => value.Status).HasMaxLength(20).IsRequired()
                 .HasComment("專案狀態：evaluating 評估中、lost 未成案、in_progress 執行中、completed 已完成、under_warranty 保固中、warranty_expired 已過保、closed 已結案");
-            entity.Property(value => value.WonAt).HasComment("成交時間（第一次進入執行中，通常是客戶接受報價）；戰情室成交率以此計算");
+            entity.Property(value => value.WonAt).HasComment("成交時間（第一次進入執行中）；戰情室成交率以此計算");
             entity.Property(value => value.ExpectedAmount).HasPrecision(18, 2);
             entity.Property(value => value.ContractAmount).HasPrecision(18, 2);
             entity.Property(value => value.ContractTotal).HasPrecision(18, 2);

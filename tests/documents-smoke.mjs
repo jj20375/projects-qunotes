@@ -130,6 +130,7 @@ await step('訂單：從定案報價產生並完整複製（明細、金額、�
   assert.equal(created.status, 201, JSON.stringify(created.data));
   orderId = created.data.id;
   orderNo = created.data.orderNo;
+  assert.equal((await call('PUT', `/api/orders/${orderId}`, { token: sales, body: { orderDate: '2026-10-29', status: 'in_progress' } })).status, 400, '訂單沒有「處理中」狀態，只有已接單、已出貨、已取消');
   assert.match(orderNo, /^O\d{6}-\d{4}$/, '訂單編號由系統產生');
   assert.equal((await call('POST', `/api/quotes/${acceptedQuoteId}/order`, { token: sales, body: { orderDate: '2026-10-30' } })).status, 409, '同一份報價不能有兩張有效訂單');
 
@@ -188,6 +189,8 @@ await step('保固書：不需訂單、系統自動編號、起訖日與本票�
   assert.equal((await post({ subject: '主機', startDate: '2026-10-01', endDate: '2026-10-29', promissoryNoteReturnedOn: '2026-10-29' })).status, 400, '沒附本票不能填取回日');
   assert.equal((await post({ subject: '主機', startDate: '2026-10-01', endDate: '2026-10-29', hasPromissoryNote: true, promissoryNoteReturnedOn: taipeiDate(1) })).status, 400, '取回日不可晚於今天');
   assert.equal((await post({ subject: '主機', startDate: '2026-10-01', endDate: '2026-10-29', hasPromissoryNote: true, promissoryNoteAmount: -1 })).status, 400, '本票金額不可為負');
+  assert.equal((await call('GET', `/api/projects/${projectId}`, { token: sales })).data.status, 'evaluating', '客戶接受報價、簽訂訂單都不會自動改專案狀態');
+  assert.equal((await call('POST', `/api/projects/${projectId}/status`, { token: sales, body: { status: 'in_progress' } })).status, 200);
   const created = await post({ subject: '伺服器保固', startDate: '2025-11-01', endDate: taipeiDate(30), hasPromissoryNote: true, promissoryNoteAmount: 50000 });
   assert.equal(created.status, 201, JSON.stringify(created.data));
   assert.match(created.data.warrantyNo, /^W\d{6}-\d{4}$/, '編號由系統產生');

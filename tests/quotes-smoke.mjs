@@ -203,7 +203,7 @@ await step('複製報價單：同專案新草稿（新單號、版次 0、內容
 });
 
 let revisionId;
-await step('改版送審後舊版作廢；客戶接受回寫專案成交金額並轉為得標', async () => {
+await step('改版送審後舊版作廢；客戶接受回寫專案報價單金額，專案狀態維持原樣', async () => {
   revisionId = (await call('POST', `/api/quotes/${quoteId}/revise`, { token: sales })).data.id;
   await call('PUT', `/api/quotes/${revisionId}`, { token: sales, body: { discountType: 'amount', discountValue: 600, items } });
   await call('POST', `/api/quotes/${revisionId}/submit`, { token: sales });
@@ -213,11 +213,11 @@ await step('改版送審後舊版作廢；客戶接受回寫專案成交金額�
   assert.equal((await call('POST', `/api/quotes/${revisionId}/reject`, { token: sales, body: {} })).status, 400, '拒絕需原因');
   assert.equal((await call('POST', `/api/quotes/${revisionId}/accept`, { token: sales })).status, 200);
   const project = (await call('GET', `/api/projects/${projectId}`, { token: sales })).data;
-  assert.equal(project.status, 'in_progress', '客戶接受報價後專案改為執行中');
-  assert.ok(project.wonAt, '記錄成交時間');
+  assert.equal(project.status, 'evaluating', '客戶接受報價不改專案狀態，簽訂訂單才算執行中');
+  assert.equal(project.wonAt, null, '還沒進入執行中，不記成交時間');
+  assert.ok(!project.history.some((row) => /客戶接受報價/.test(row.reason ?? '')), '接受報價不寫專案狀態紀錄');
   assert.equal(project.contractAmount, 3400);
   assert.equal(project.contractTotal, 3570);
-  assert.match(project.history[0].reason, /客戶接受報價 Q\d{6}-\d{4}-R2/);
   const revisions = (await call('GET', `/api/quotes/${revisionId}`, { token: sales })).data.revisions;
   assert.deepEqual(revisions.map((r) => r.status), ['superseded', 'accepted']);
   // 搜尋可以直接輸入畫面上含版次的單號（例：Q202611-0012-R2）
@@ -225,7 +225,7 @@ await step('改版送審後舊版作廢；客戶接受回寫專案成交金額�
   const byLabel = (await call('GET', `/api/quotes?keyword=${encodeURIComponent(`${quoteNo}-R2`)}&latestOnly=false`, { token: sales })).data;
   assert.deepEqual(byLabel.items.map((row) => row.id), [revisionId]);
   assert.equal((await call('GET', `/api/quotes?keyword=${encodeURIComponent(`${quoteNo}-R9`)}&latestOnly=false`, { token: sales })).data.total, 0);
-  // 一個專案可以有多份定案報價：另一份報價（不同單號）接受後，成交金額為兩份合計。
+  // 一個專案可以有多份定案報價：另一份報價（不同單號）接受後，報價單金額為兩份合計。
   const sendOut = async (quoteId) => {
     await call('POST', `/api/quotes/${quoteId}/submit`, { token: sales });
     await call('POST', `/api/quotes/${quoteId}/approve`, { token: manager });
@@ -239,8 +239,8 @@ await step('改版送審後舊版作廢；客戶接受回寫專案成交金額�
   assert.equal(second.status, 200, JSON.stringify(second.data));
   const anotherQuote = (await call('GET', `/api/quotes/${another}`, { token: sales })).data;
   const combined = (await call('GET', `/api/projects/${projectId}`, { token: sales })).data;
-  assert.equal(combined.contractAmount, Math.round((3400 + anotherQuote.netAmount) * 100) / 100, '成交金額為所有已接受報價的未稅合計');
-  assert.equal(combined.contractTotal, Math.round((3570 + anotherQuote.total) * 100) / 100, '含稅成交金額為所有已接受報價的合計');
+  assert.equal(combined.contractAmount, Math.round((3400 + anotherQuote.netAmount) * 100) / 100, '報價單金額為所有已接受報價的未稅合計');
+  assert.equal(combined.contractTotal, Math.round((3570 + anotherQuote.total) * 100) / 100, '含稅報價單金額為所有已接受報價的合計');
   assert.equal((await call('GET', `/api/quotes/${revisionId}`, { token: sales })).data.status, 'accepted', '先前的定案報價不受影響');
   assert.equal((await call('GET', `/api/quotes/${stillOpen}`, { token: sales })).data.status, 'sent', '其他進行中的報價不會被自動作廢');
   const profit = (await call('GET', `/api/projects/${projectId}/profit`, { token: admin })).data;

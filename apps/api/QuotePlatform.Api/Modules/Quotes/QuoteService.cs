@@ -11,7 +11,7 @@ namespace QuotePlatform.Api.Modules.Quotes;
 /// <remarks>
 /// 流程：草稿 → 送審 → 核准（或退回草稿）→ 已送出 → 客戶接受／拒絕。送審後內容鎖定，要修改只能改版。
 /// 改版時舊版 IsLatest=false 但狀態不變；新版送審時舊版才標為 superseded，刪除尚未送審的新版會把舊版恢復為最新。
-/// 客戶接受時：專案成交金額回寫為所有已接受報價的合計，評估中／未成案的專案改為執行中；同專案其他報價不受影響。
+/// 客戶接受時：專案報價單金額回寫為所有已接受報價的合計，專案狀態不變（簽訂訂單才算執行中）；同專案其他報價不受影響。
 /// 一個專案可以有多份定案（已接受）報價；訂單必須掛在其中一份定案報價下，出貨單、發票再掛在訂單下，保固書直接掛在專案下。
 /// </remarks>
 public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService access, ClientAccessService clientAccess, NumberSequenceService numbers, AuditService audit)
@@ -362,11 +362,7 @@ public sealed partial class QuoteService(QuoteDbContext db, ProjectAccessService
         await QuoteContractRules.ApplyAcceptedTotalsAsync(db, project, quote, cancellationToken);
         project.UpdatedBy = scope.UserId;
         project.UpdatedAt = DateTimeOffset.UtcNow;
-        // 客戶接受即成交：還在評估中或未成案的專案進入執行中；已在執行或後續階段的不動。
-        if (project.Status is ProjectStatuses.Evaluating or ProjectStatuses.Lost)
-        {
-            ChangeProjectStatus(project, ProjectStatuses.InProgress, $"客戶接受報價 {quote.QuoteNo}-R{quote.RevisionNo}", scope.UserId);
-        }
+        // 客戶接受報價不改專案狀態：簽訂訂單才算真正進入執行，狀態由人工或後續流程決定。
     }
 
     private void ChangeProjectStatus(Project project, string status, string reason, Guid userId)

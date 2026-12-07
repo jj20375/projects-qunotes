@@ -242,7 +242,7 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
                 project.ContractAmount = quote.NetAmount;
                 project.ContractTotal = quote.Total;
                 project.WonAt = quote.AcceptedAt;
-                ChangeStatus(project, ProjectStatuses.InProgress, $"客戶接受報價 {quote.QuoteNo}-R{quote.RevisionNo}", quote.AcceptedAt!.Value, owner);
+                ChangeStatus(project, ProjectStatuses.InProgress, $"簽訂訂單（依報價 {quote.QuoteNo}-R{quote.RevisionNo}）", quote.AcceptedAt!.Value, owner);
                 await AddFulfilmentAsync(deal, project, client, quote, owner, cancellationToken);
             }
             else if (quote.Status == QuoteStatuses.Rejected)
@@ -269,7 +269,7 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
         var orderNo = await numbers.NextAsync(companyId, "order", $"O{orderDate:yyyyMM}-", orderDate.ToString("yyyyMM"), OrderRules.NumberDigits, cancellationToken);
         var order = OrderRules.FromQuote(quote, orderNo, orderDate, owner);
         order.CustomerPoNo = $"PO-{client.Code}-{orderDate:yyMMdd}";
-        order.Status = deal.Status == ProjectStatuses.InProgress ? "in_progress" : "delivered";
+        order.Status = deal.Status == ProjectStatuses.InProgress ? "received" : "delivered";
         order.Note = deal.OrderNote;
         order.CreatedAt = At(orderDate, 16);
         db.ProjectOrders.Add(order);
@@ -284,7 +284,7 @@ public sealed class ShowcaseSeeder(QuoteDbContext db, CompanyProvisioner provisi
             _ => 0,
         };
         var completedOn = Clip(orderDate.AddDays(deal.DurationDays));
-        // 客戶接受報價時已進入執行中，這裡只補後續階段。
+        // 簽訂訂單時已進入執行中，這裡只補後續階段。
         if (stages >= 2) ChangeStatus(project, ProjectStatuses.Completed, "完工驗收", At(completedOn, 17), owner);
         // 保固書附保固本票。已結案的案子：保固已到期的，代表到期後一週取回本票、系統自動結案；
         // 保固還沒到期的，視為人工結案（款項收齊），這張保固書不附本票，避免出現「提前取回本票」這種不自然的資料。

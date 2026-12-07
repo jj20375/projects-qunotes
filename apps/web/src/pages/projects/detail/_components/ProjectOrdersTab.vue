@@ -33,8 +33,7 @@ function onTableChange(change: TableChange) {
 
 const statusLabels: Record<OrderStatus, [string, string]> = {
   received: ['已接單', 'blue'],
-  in_progress: ['處理中', 'processing'],
-  delivered: ['已交貨', 'green'],
+  delivered: ['已出貨', 'green'],
   cancelled: ['已取消', 'default'],
 };
 
@@ -103,8 +102,8 @@ const columns = [
       <template v-else-if="columnId === 'customerPoNo'">{{ record.customerPoNo || '—' }}</template>
       <template v-else-if="columnId === 'total'">{{ formatMoney(record.total) }}</template>
       <template v-else-if="columnId === 'shippedAmount'">
-        {{ formatMoney(record.shippedAmount) }} ／ {{ formatMoney(record.paymentBase) }}
-        <span class="muted">（{{ record.taxIncluded ? '含稅' : '未稅' }}）</span>
+        <span class="nowrap">{{ formatMoney(record.shippedAmount) }} ／ {{ formatMoney(record.paymentBase) }}</span>
+        <span class="muted nowrap">（{{ record.taxIncluded ? '含稅' : '未稅' }}）</span>
       </template>
       <template v-else-if="columnId === 'quoteNo'">
         <a v-if="record.quoteId" @click="previewQuoteId = record.quoteId">{{ record.quoteNo }}</a>
@@ -137,5 +136,10 @@ const columns = [
 }
 .muted {
   color: #8c8c8c;
+}
+/* 欄寬不夠時整段一起換行：金額一行、稅別標示（含稅／未稅）整組掉到下一行，不會在標示中間被切開。 */
+.nowrap {
+  display: inline-block;
+  white-space: nowrap;
 }
 </style>

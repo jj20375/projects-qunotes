@@ -170,7 +170,7 @@ public sealed class ProjectOrder : ICompanyOwned, ISoftDelete
     /// <summary>備註條款（報價快照，一條一行）。</summary>
     public string? Terms { get; set; }
 
-    /// <summary>訂單處理狀態：received（已接單）／in_progress（處理中）／delivered（已交貨）／cancelled（已取消）。</summary>
+    /// <summary>訂單狀態：received（已接單）／delivered（已出貨）／cancelled（已取消）。</summary>
     public string Status { get; set; } = "received";
 
     /// <summary>備註說明。</summary>

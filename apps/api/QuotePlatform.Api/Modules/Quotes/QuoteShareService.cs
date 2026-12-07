@@ -387,20 +387,7 @@ public sealed class QuoteShareService(
             await QuoteContractRules.ApplyAcceptedTotalsAsync(db, project, quote, cancellationToken);
             project.UpdatedBy = link.CreatedBy;
             project.UpdatedAt = now;
-            // 與報價頁按「客戶接受」相同：評估中或未成案的專案進入執行中。
-            if (project.Status is ProjectStatuses.Evaluating or ProjectStatuses.Lost)
-            {
-                db.ProjectStatusHistories.Add(new ProjectStatusHistory
-                {
-                    ProjectId = project.Id,
-                    FromStatus = project.Status,
-                    ToStatus = ProjectStatuses.InProgress,
-                    Reason = $"客戶線上簽回接受報價 {(quote.RevisionNo > 0 ? $"{quote.QuoteNo}-R{quote.RevisionNo}" : quote.QuoteNo)}（{responderName}）",
-                    ChangedBy = link.CreatedBy,
-                });
-                project.Status = ProjectStatuses.InProgress;
-                project.WonAt ??= now;
-            }
+            // 與報價頁按「客戶接受」相同：不改專案狀態，簽訂訂單才算真正進入執行。
         }
         else
         {

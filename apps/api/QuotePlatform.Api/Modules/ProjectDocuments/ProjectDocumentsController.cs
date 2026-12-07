@@ -16,7 +16,7 @@ public sealed record CreateOrderInput(DateOnly? OrderDate, string? CustomerPoNo,
 /// </summary>
 /// <param name="OrderDate">訂單日期。</param>
 /// <param name="CustomerPoNo">自訂單號（可填客戶 PO 或自行編列的號碼），選填。</param>
-/// <param name="Status">訂單狀態（received 已接單、in_progress 處理中、delivered 已交貨、cancelled 已取消）。</param>
+/// <param name="Status">訂單狀態（received 已接單、delivered 已出貨、cancelled 已取消）。</param>
 /// <param name="Note">內部備註說明。</param>
 public sealed record OrderInput(DateOnly? OrderDate, string? CustomerPoNo, string? Status, string? Note);
 

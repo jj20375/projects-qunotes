@@ -11,7 +11,7 @@ namespace QuotePlatform.Api.Modules.ProjectDocuments;
 public sealed class OrderService(QuoteDbContext db, ProjectAccessService access, ProjectDocumentService documents, NumberSequenceService numbers, AuditService audit)
 {
     /// <summary>合法的訂單狀態。</summary>
-    public static readonly string[] Statuses = ["received", "in_progress", "delivered", "cancelled"];
+    public static readonly string[] Statuses = ["received", "delivered", "cancelled"];
 
     private sealed record OrderInvoiceRollup(decimal Total, int Count, decimal Net);
 

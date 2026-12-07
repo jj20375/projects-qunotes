@@ -1228,7 +1228,7 @@ namespace QuotePlatform.Api.Migrations
 
                     b.Property<DateTimeOffset?>("WonAt")
                         .HasColumnType("datetime(6)")
-                        .HasComment("成交時間（第一次進入執行中，通常是客戶接受報價）；戰情室成交率以此計算");
+                        .HasComment("成交時間（第一次進入執行中）；戰情室成交率以此計算");
 
                     b.HasKey("Id");
 
@@ -1749,7 +1749,7 @@ namespace QuotePlatform.Api.Migrations
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("varchar(20)")
-                        .HasComment("訂單狀態 received / in_progress / delivered / cancelled");
+                        .HasComment("訂單狀態 received / delivered / cancelled");
 
                     b.Property<decimal>("Subtotal")
                         .HasPrecision(18, 2)

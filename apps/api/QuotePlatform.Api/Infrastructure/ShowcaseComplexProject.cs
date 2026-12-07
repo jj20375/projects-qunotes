@@ -112,7 +112,7 @@ public sealed class ShowcaseComplexProject(QuoteDbContext db, CompanyContext com
         project.ContractAmount = main.NetAmount + extra.NetAmount;
         project.ContractTotal = main.Total + extra.Total;
         project.WonAt = main.AcceptedAt;
-        ChangeStatus(project, ProjectStatuses.InProgress, $"客戶接受報價 {main.QuoteNo}", main.AcceptedAt!.Value);
+        ChangeStatus(project, ProjectStatuses.InProgress, $"簽訂訂單（依報價 {main.QuoteNo}）", main.AcceptedAt!.Value);
 
         var order1 = await AddOrderAsync(main, T(-46), "示範：開票超過已出貨", cancellationToken);
         var order2 = await AddOrderAsync(extra, T(-37), "示範：已出貨尚未開票", cancellationToken);
@@ -266,7 +266,7 @@ public sealed class ShowcaseComplexProject(QuoteDbContext db, CompanyContext com
         project.ContractAmount = main.NetAmount + extra.NetAmount;
         project.ContractTotal = main.Total + extra.Total;
         project.WonAt = main.AcceptedAt;
-        ChangeStatus(project, ProjectStatuses.InProgress, $"客戶接受報價 {main.QuoteNo}-R1", main.AcceptedAt!.Value);
+        ChangeStatus(project, ProjectStatuses.InProgress, $"簽訂訂單（依報價 {main.QuoteNo}-R1）", main.AcceptedAt!.Value);
         return (main, extra);
     }
 
@@ -385,7 +385,7 @@ public sealed class ShowcaseComplexProject(QuoteDbContext db, CompanyContext com
         var orderNo = await numbers.NextAsync(companyId, "order", $"O{orderDate:yyyyMM}-", orderDate.ToString("yyyyMM"), OrderRules.NumberDigits, cancellationToken);
         var order = OrderRules.FromQuote(quote, orderNo, orderDate, owner);
         order.CustomerPoNo = $"PO-{client.Code}-{orderDate:yyMMdd}";
-        order.Status = "in_progress";
+        order.Status = "received";
         order.Note = note;
         order.CreatedAt = At(orderDate, 16);
         order.UpdatedAt = order.CreatedAt;

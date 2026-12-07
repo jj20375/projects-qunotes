@@ -109,6 +109,8 @@ await step('準備：定案報價、訂單（含去年同月與已取消）、�
   await ok(call('PUT', `/api/orders/${cancelled}`, { token: admin, body: { orderDate: today, status: 'cancelled' } }));
   const p2Order = await order(p2Quote, today);
   await order(await accept(p3, admin, 7000), today);
+  // 客戶接受報價與簽訂訂單都不會自動改專案狀態：成交（執行中）由人工變更，成交率才會算進來。
+  for (const project of [p1, p2, p3]) await ok(call('POST', `/api/projects/${project}/status`, { token: admin, body: { status: 'in_progress' } }));
 
   await invoice(p1, p1Order, `DA-${n}`, 80000);
   await invoice(p2, p2Order, `DB-${n}`, 20000);

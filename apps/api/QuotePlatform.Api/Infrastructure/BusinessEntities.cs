@@ -189,7 +189,7 @@ public sealed class Project : ICompanyOwned, ISoftDelete
     /// <summary>專案說明或目標描述。</summary>
     public string? Description { get; set; }
 
-    /// <summary>專案成交時間（第一次進入執行中，通常是客戶接受報價）；戰情室成交率以此計算。</summary>
+    /// <summary>專案成交時間（第一次進入執行中）；戰情室成交率以此計算。</summary>
     public DateTimeOffset? WonAt { get; set; }
 
     /// <summary>專案結案確認時間戳記。</summary>
@@ -300,7 +300,7 @@ public sealed class NumberSequence : ICompanyOwned
 
 /// <summary>
 /// 專案狀態（7 種，可隨時手動變更）。
-/// 系統自動轉換：客戶接受報價 → 執行中；未成案又開始報價 → 評估中；保固書依日期與本票推進保固中／已過保／已結案（見 WarrantyProjectSync）。
+/// 系統自動轉換：未成案又開始報價 → 評估中；保固書依日期與本票推進保固中／已過保／已結案（見 WarrantyProjectSync）。
 /// 舊資料的草稿、報價中、得標、已取消已由 migration 轉換；只會留在狀態紀錄裡，前端保留它們的顯示名稱。
 /// </summary>
 public static class ProjectStatuses
@@ -311,7 +311,7 @@ public static class ProjectStatuses
     /// <summary>未成案：客戶婉拒、未得標或專案放棄；必填原因。之後又開始報價會自動回到評估中。</summary>
     public const string Lost = "lost";
 
-    /// <summary>執行中：客戶接受報價後進行採購、備料、出貨等履約作業。</summary>
+    /// <summary>執行中：簽訂訂單後進行採購、備料、出貨等履約作業；客戶接受報價不會自動轉入，由人工變更。</summary>
     public const string InProgress = "in_progress";
 
     /// <summary>已完成：交付驗收完成。</summary>

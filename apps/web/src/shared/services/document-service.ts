@@ -11,8 +11,8 @@
 import { apiRequest } from '@/shared/api/http-client';
 import { withBasePath } from '@/shared/utils/base-path';
 
-/** 訂單狀態：received（已接單）、in_progress（處理中）、delivered（已交貨）、cancelled（已取消） */
-export type OrderStatus = 'received' | 'in_progress' | 'delivered' | 'cancelled';
+/** 訂單狀態：received（已接單）、delivered（已出貨）、cancelled（已取消） */
+export type OrderStatus = 'received' | 'delivered' | 'cancelled';
 
 /**
  * 訂單列表資料（由定案報價產生）

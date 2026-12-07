@@ -19,7 +19,7 @@ const project = computed(() => props.lookup?.project);
 const previewQuoteId = ref<string | null>(null);
 
 const typeLabels: Record<string, string> = { duplicate: '二聯式', triplicate: '三聯式', e_invoice: '電子發票' };
-const orderStatusLabels: Record<string, string> = { received: '已收單', in_progress: '執行中', delivered: '已交貨', cancelled: '已取消' };
+const orderStatusLabels: Record<string, string> = { received: '已接單', delivered: '已出貨', cancelled: '已取消' };
 const sameProject = computed(() => !!project.value && project.value.id === props.currentProjectId);
 </script>
 
