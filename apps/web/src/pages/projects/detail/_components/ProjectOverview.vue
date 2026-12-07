@@ -125,7 +125,7 @@ const vars = computed(() => ({
         <div class="money">
           <div class="money-row head"><span>類型</span><span>未稅</span><span>含稅</span></div>
           <div class="money-row"><span>預估金額</span><span>{{ formatMoney(p.expectedAmount) }}</span><span>{{ formatMoney(o.amounts.expectedTotal) }}</span></div>
-          <div class="money-row"><span>成交金額</span><span>{{ formatMoney(p.contractAmount) }}</span><span>{{ formatMoney(p.contractTotal) }}</span></div>
+          <div class="money-row"><span>報價單金額</span><span>{{ formatMoney(p.contractAmount) }}</span><span>{{ formatMoney(p.contractTotal) }}</span></div>
           <div v-if="o.amounts.orderTotal !== null" class="money-row highlight">
             <span>訂單金額</span><span>{{ formatMoney(o.amounts.orderAmount) }}</span><span>{{ formatMoney(o.amounts.orderTotal) }}</span>
           </div>

@@ -51,8 +51,8 @@ public sealed record ProjectSearchQuery(
 /// <param name="OwnerUserId">負責業務 ID。</param>
 /// <param name="EndDate">預計完成日（工期的結束日）；工期起點由最早的有效訂單下單日決定，不由表單填寫。</param>
 /// <param name="ExpectedAmount">預估商機金額。</param>
-/// <param name="ContractAmount">契約未稅金額。</param>
-/// <param name="ContractTotal">契約總金額（含稅）。</param>
+/// <param name="ContractAmount">報價單金額（未稅，已接受報價單合計，可手動調整）。</param>
+/// <param name="ContractTotal">報價單金額（含稅）。</param>
 /// <param name="Description">專案詳細說明與需求摘要。</param>
 /// <param name="Members">專案參與成員清單。</param>
 public sealed record ProjectInput(

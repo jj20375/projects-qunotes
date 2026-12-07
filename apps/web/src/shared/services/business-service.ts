@@ -285,7 +285,7 @@ export interface ProjectRow {
   expectedAmount: number | null;
   contractAmount: number | null;
   contractTotal: number | null;
-  /** 訂單合計（未稅）：未取消訂單的金額加總，與 overview.amounts.orderAmount 同口徑；不是成交金額。沒有有效訂單或沒有 orders:read 時為 null */
+  /** 訂單合計（未稅）：未取消訂單的金額加總，與 overview.amounts.orderAmount 同口徑；不是報價單金額。沒有有效訂單或沒有 orders:read 時為 null */
   orderAmount: number | null;
   /** 訂單合計（含稅）；沒有有效訂單或沒有 orders:read 時為 null */
   orderTotal: number | null;

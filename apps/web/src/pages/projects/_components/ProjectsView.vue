@@ -30,7 +30,7 @@ const dateFieldOptions = [
   { value: 'end', label: '預計完成日' },
 ];
 const amountFieldOptions = [{ value: 'expected', label: '預估金額' }, ...(canOrders ? [{ value: 'order', label: '訂單金額' }] : [])];
-// 舊網址的 contract（成交金額）選項已移除，改帶訂單金額；沒有訂單權限時退回預估金額。
+// 舊網址的 contract（報價單金額）選項已移除，改帶訂單金額；沒有訂單權限時退回預估金額。
 function initialAmountField(): 'expected' | 'order' {
   const value = initial.get('amountField');
   return canOrders && (value === 'order' || value === 'contract') ? 'order' : 'expected';
@@ -116,7 +116,7 @@ const columns = [
   ...(canFollowUps ? [col.accessor('nextFollowUpOn', { header: '下次聯絡', enableSorting: true, meta: { width: 120 } })] : []),
   // 金額排在負責人前：1440px 寬的畫面不必水平捲動就看得到。
   col.accessor('expectedAmount', { header: '預估金額', enableSorting: true, meta: { width: 120, align: 'right' } }),
-  // 訂單金額是未取消訂單的合計，不是成交金額（已接受報價合計）；報價接受但未開訂單、訂單取消時兩者不同。
+  // 訂單金額是未取消訂單的合計，不是報價單金額（已接受報價合計）；報價接受但未開訂單、訂單取消時兩者不同。
   ...(canOrders ? [col.accessor('orderAmount', { header: '訂單金額', enableSorting: true, meta: { width: 120, align: 'right' } })] : []),
   col.accessor((row) => row.owner.displayName, { id: 'owner', header: '負責人', meta: { width: 100 } }),
   col.accessor('departmentName', { header: '部門', meta: { width: 100 } }),

@@ -58,15 +58,15 @@ public sealed record ProjectListItem
     /// <summary>預估商機金額（未稅）。</summary>
     public decimal? ExpectedAmount { get; init; }
 
-    /// <summary>契約未稅金額。</summary>
+    /// <summary>報價單金額（未稅）：所有已接受報價單的合計，欄位沿用 ContractAmount 名稱。</summary>
     public decimal? ContractAmount { get; init; }
 
-    /// <summary>契約總金額（含稅）。</summary>
+    /// <summary>報價單金額（含稅）：所有已接受報價單的合計。</summary>
     public decimal? ContractTotal { get; init; }
 
     /// <summary>
     /// 訂單合計（未稅）：未取消訂單的 <c>Amount</c> 加總，與專案明細 overview 的 <c>amounts.orderAmount</c> 同口徑。
-    /// 和成交金額（已接受報價合計）不同：報價接受但還沒開訂單、訂單被取消時兩者會有差距。沒有有效訂單或沒有 orders:read 時為 null。
+    /// 和報價單金額（已接受報價合計）不同：報價接受但還沒開訂單、訂單被取消時兩者會有差距。沒有有效訂單或沒有 orders:read 時為 null。
     /// </summary>
     public decimal? OrderAmount { get; init; }
 

@@ -236,12 +236,12 @@ const moneyParser = (value: string) => value.replace(/,/g, '');
           </a-col>
           <template v-if="isEdit">
             <a-col :xs="24" :sm="12" :md="6">
-              <a-form-item label="成交金額（未稅）" extra="報價接受後自動帶入，也可手動調整">
+              <a-form-item label="報價單金額（未稅）" extra="已接受報價單的合計，接受後自動帶入，也可手動調整">
                 <a-input-number v-model:value="form.contractAmount" :min="0" :precision="0" :formatter="moneyFormatter" :parser="moneyParser" style="width: 100%" />
               </a-form-item>
             </a-col>
             <a-col :xs="24" :sm="12" :md="6">
-              <a-form-item label="成交金額（含稅）">
+              <a-form-item label="報價單金額（含稅）">
                 <a-input-number v-model:value="form.contractTotal" :min="0" :precision="0" :formatter="moneyFormatter" :parser="moneyParser" style="width: 100%" />
               </a-form-item>
             </a-col>
