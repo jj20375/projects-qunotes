@@ -101,9 +101,9 @@ async function downloadPdf() {
         </DataTable>
 
         <div class="totals">
-          <div><span>小計</span>{{ formatMoney(q.subtotal) }}</div>
-          <div v-if="q.discountAmount"><span>折扣</span>-{{ formatMoney(q.discountAmount) }}</div>
-          <div><span>未稅金額</span>{{ formatMoney(q.netAmount) }}</div>
+          <div><span>品項總計</span>{{ formatMoney(q.subtotal) }}</div>
+          <div v-if="q.discountAmount"><span>整單折扣</span>-{{ formatMoney(q.discountAmount) }}</div>
+          <div><span>未稅總計</span>{{ formatMoney(q.netAmount) }}</div>
           <div><span>稅額</span>{{ formatMoney(q.taxAmount) }}</div>
           <div class="total"><span>總計</span>{{ formatMoney(q.total) }}</div>
         </div>

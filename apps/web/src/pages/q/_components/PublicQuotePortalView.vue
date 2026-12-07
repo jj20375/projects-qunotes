@@ -302,13 +302,13 @@ function submitRespond() {
 
             <div class="totals-row">
               <dl class="totals-dl">
-                <dt>小計</dt>
+                <dt>品項總計</dt>
                 <dd>{{ formatMoney(quote.subtotal) }}</dd>
                 <template v-if="quote.discountAmount > 0">
-                  <dt>整單折讓</dt>
+                  <dt>整單折扣</dt>
                   <dd>-{{ formatMoney(quote.discountAmount) }}</dd>
                 </template>
-                <dt>未稅金額</dt>
+                <dt>未稅總計</dt>
                 <dd>{{ formatMoney(quote.netAmount) }}</dd>
                 <dt>稅額（{{ taxTypeLabels[quote.taxType] ?? quote.taxType }} {{ quote.taxRate }}%）</dt>
                 <dd>{{ formatMoney(quote.taxAmount) }}</dd>
