@@ -21,7 +21,8 @@
  * - 欄位用 `dataColumns<T>()` 建立（shared/table/data-table.ts）；`enableSorting: true` 的欄位可點表頭排序。
  * - `#cell`：沒有輸出內容的欄位會自動顯示欄位值（或欄位定義的 `cell` 格式化）。
  * - `#expanded`：有這個 slot 時，每列左邊出現展開鈕，展開後在下方顯示內容。
- * - `get-sub-rows`：樹狀資料（部門、報價版本）；樹狀的展開鈕在第一欄。
+ * - `get-sub-rows`：樹狀資料（部門、報價版本）；樹狀的展開鈕在第一欄。子列與父列共用同一組欄位，所以子列的內容能與表頭對齊。
+ * - `row-class`：依列資料回傳額外的 class（例如子列的底色），樣式由呼叫端用 `:deep()` 定義。
  * - `client-page-size`：只給「已完整載入的小型預覽」（匯入檔預覽）在前端切頁；一般列表不可使用。
  * - `v-model:selected-keys`：勾選列。有這個 prop 時左邊出現勾選欄，值是列的 row-key；換頁時由頁面保留已勾選的 key，
  *   所以可以跨頁勾選。`row-selectable` 決定哪些列不能勾（例如已經在專案裡的人）。
@@ -72,6 +73,8 @@ const props = withDefaults(
     activeKey?: string | null;
     /** 整列可點擊選取（排除列內連結、按鈕與浮層點擊）。 */
     rowClickable?: boolean;
+    /** 依列資料回傳額外加在 `<tr>` 上的 class。 */
+    rowClass?: (row: T) => string | undefined;
   }>(),
   { rowKey: 'id' as never, size: 'middle', pagination: false, emptyText: '沒有資料', activeKey: undefined, rowClickable: false },
 );
@@ -270,6 +273,7 @@ const sortLabel = (order: false | 'asc' | 'desc') => (order === 'asc' ? 'ascendi
                   'dt-row-selected': selectedSet.has(row.id),
                   'dt-row-active': activeKey != null && row.id === String(activeKey),
                   'dt-row-clickable': !!rowClickable,
+                  [rowClass?.(row.original as T) ?? '']: !!rowClass?.(row.original as T),
                 }"
                 @click="onRowClick($event, row.original as T)"
               >

@@ -36,8 +36,7 @@ const previewShipmentId = ref<string | null>(null);
 
 const statusLabels: Record<OrderStatus, [string, string]> = {
   received: ['已接單', 'blue'],
-  in_progress: ['處理中', 'processing'],
-  delivered: ['已交貨', 'green'],
+  delivered: ['已出貨', 'green'],
   cancelled: ['已取消', 'default'],
 };
 const sameProject = computed(() => !!o.value && o.value.project.id === props.currentProjectId);
@@ -68,16 +67,78 @@ const itemColumns = [
   itemCol.accessor('amount', { header: '金額', meta: { width: 110, align: 'right' } }),
 ];
 
-const termCol = dataColumns<OrderPaymentTerm>();
-const termColumns = [
-  termCol.accessor('number', { header: '期', meta: { width: 44, align: 'center' } }),
-  termCol.accessor('description', { header: '付款條件' }),
+type TermShipment = OrderPaymentTerm['shipments'][number];
+// 付款條件與其出貨單合成一棵樹：出貨單是子列，與表頭欄位對齊（單號在付款條件欄、狀態在比例欄、金額在已出貨欄）。
+interface TermRow {
+  id: string;
+  kind: 'term' | 'shipment' | 'empty';
+  number: number | null;
+  description: string;
+  percentText: string;
+  deliveryTerms: string;
+  amount: number | null;
+  allocated: number | null;
+  remaining: number | null;
+  line?: TermShipment;
+  /** 同一張出貨單也分配到的其他期別，例如「第二期」 */
+  alsoCovers?: string;
+  subRows?: TermRow[];
+}
+
+const termCol = dataColumns<TermRow>();
+// 付款金額的基準跟隨訂單單價模式（含稅訂單是含稅金額），所以欄位標題用 baseLabel，不寫死「未稅」。
+const termColumns = computed(() => [
+  termCol.accessor('number', { header: '期', meta: { width: 56 } }),
+  termCol.accessor('description', { header: '付款條件', meta: { width: 150 } }),
+  termCol.accessor('percentText', { header: '比例', meta: { width: 76 } }),
   termCol.accessor('deliveryTerms', { header: '交貨條件' }),
-  termCol.accessor('amount', { header: '金額', meta: { width: 100, align: 'right' } }),
-  termCol.accessor('allocated', { header: '已出貨', meta: { width: 100, align: 'right' } }),
-  termCol.accessor('shipmentCount', { header: '出貨單', meta: { width: 70, align: 'center' } }),
-  termCol.accessor('remaining', { header: '餘額', meta: { width: 100, align: 'right' } }),
-];
+  termCol.accessor('amount', { header: `金額（${baseLabel.value}）`, meta: { width: 110, align: 'right' } }),
+  termCol.accessor('allocated', { header: '已出貨', meta: { width: 90, align: 'right' } }),
+  termCol.accessor('remaining', { header: '餘額', meta: { width: 90, align: 'right' } }),
+]);
+
+/** 分期比例顯示：用比例輸入的期別直接顯示輸入值；用金額輸入的期別，依付款基準總額換算。 */
+function termPercentText(term: OrderPaymentTerm): string {
+  if (term.inputMode === 'percent' && term.percent !== null) return `${term.percent}%`;
+  const base = o.value ? (o.value.taxIncluded ? o.value.total : o.value.amount) : 0;
+  return base > 0 ? `${Number(((term.amount / base) * 100).toFixed(2))}%` : '—';
+}
+
+const termRows = computed<TermRow[]>(() => {
+  const schedule = o.value?.paymentSchedule ?? [];
+  return schedule.map((term) => {
+    const children: TermRow[] = term.shipments.length
+      ? term.shipments.map((line) => ({
+          id: `${term.id}:${line.shipmentId}`,
+          kind: 'shipment' as const,
+          number: null,
+          description: line.shipmentNo,
+          percentText: '',
+          deliveryTerms: line.shipDate,
+          amount: null,
+          allocated: line.amount,
+          remaining: null,
+          line,
+          alsoCovers: schedule
+            .filter((other) => other.id !== term.id && other.shipments.some((value) => value.shipmentId === line.shipmentId))
+            .map((other) => other.description)
+            .join('、'),
+        }))
+      : [{ id: `${term.id}:empty`, kind: 'empty' as const, number: null, description: '這一期還沒有出貨單', percentText: '', deliveryTerms: '', amount: null, allocated: null, remaining: null }];
+    return {
+      id: term.id,
+      kind: 'term' as const,
+      number: term.number,
+      description: term.description,
+      percentText: termPercentText(term),
+      deliveryTerms: term.deliveryTerms ?? '',
+      amount: term.amount,
+      allocated: term.allocated,
+      remaining: term.remaining,
+      subRows: children,
+    };
+  });
+});
 
 const shipmentStatusLabels: Record<string, [string, string]> = {
   shipped: ['已出貨', 'blue'],
@@ -184,37 +245,45 @@ async function saveHeader() {
         </DataTable>
 
         <div class="totals">
-          <div><span>小計</span>{{ formatMoney(o.subtotal) }}</div>
-          <div v-if="o.discountAmount"><span>折扣</span>-{{ formatMoney(o.discountAmount) }}</div>
-          <div><span>未稅金額</span>{{ formatMoney(o.amount) }}</div>
-          <div><span>稅額</span>{{ formatMoney(o.taxAmount) }}</div>
+          <div><span>品項總計</span>{{ formatMoney(o.subtotal) }}</div>
+          <div v-if="o.discountAmount"><span>整單折扣</span>-{{ formatMoney(o.discountAmount) }}</div>
+          <div><span>未稅總計</span>{{ formatMoney(o.amount) }}</div>
+          <div><span>{{ o.taxType === 'taxable' ? `稅額（${o.taxRate}%）` : '稅額' }}</span>{{ formatMoney(o.taxAmount) }}</div>
           <div class="total"><span>總計（{{ o.currency }}）</span>{{ formatMoney(o.total) }}</div>
         </div>
 
-        <h4 class="section">付款與交貨條件（金額為{{ baseLabel }}，出貨單依此分配）</h4>
-        <DataTable :data="o.paymentSchedule" :columns="termColumns" row-key="id" size="small" :scroll-x="760" empty-text="沒有付款條件">
+        <h4 class="section">付款與交貨條件</h4>
+        <DataTable
+          :data="termRows"
+          :columns="termColumns"
+          row-key="id"
+          size="small"
+          :scroll-x="720"
+          :get-sub-rows="(row: TermRow) => row.subRows"
+          :row-class="(row: TermRow) => (row.kind === 'term' ? undefined : 'term-sub')"
+          default-expand-all
+          empty-text="沒有付款條件"
+        >
           <template #cell="{ columnId, record }">
-            <template v-if="columnId === 'description'">
-              {{ record.description }}<span v-if="record.inputMode === 'percent' && record.percent !== null" class="muted"> {{ record.percent }}%</span>
+            <template v-if="record.kind === 'term'">
+              <strong v-if="columnId === 'description' || columnId === 'amount'">{{ columnId === 'amount' ? formatMoney(record.amount ?? 0) : record.description }}</strong>
+              <template v-else-if="columnId === 'deliveryTerms'"><span class="pre">{{ record.deliveryTerms || '—' }}</span></template>
+              <template v-else-if="columnId === 'allocated'">{{ formatMoney(record.allocated ?? 0) }}</template>
+              <span v-else-if="columnId === 'remaining'" :class="{ done: record.remaining === 0 }">{{ formatMoney(record.remaining ?? 0) }}</span>
             </template>
-            <template v-else-if="columnId === 'deliveryTerms'"><span class="pre">{{ record.deliveryTerms || '—' }}</span></template>
-            <template v-else-if="columnId === 'amount' || columnId === 'allocated'">{{ formatMoney(record[columnId as 'amount']) }}</template>
-            <template v-else-if="columnId === 'shipmentCount'">{{ record.shipmentCount }} 張</template>
-            <template v-else-if="columnId === 'remaining'">
-              <span :class="{ done: record.remaining === 0 }">{{ formatMoney(record.remaining) }}</span>
+            <template v-else-if="record.kind === 'empty'">
+              <span v-if="columnId === 'description'" class="muted">{{ record.description }}</span>
             </template>
-          </template>
-          <!-- 展開看這一期分給了哪幾張出貨單；已取消的列出但不佔額度。 -->
-          <template #expanded="{ record }">
-            <div v-if="record.shipments.length" class="term-shipments">
-              <div v-for="line in record.shipments" :key="line.shipmentId" class="term-shipment" :class="{ muted: !line.counted }">
-                <a class="ship-no" @click="previewShipmentId = line.shipmentId">{{ line.shipmentNo }}</a>
-                <span>{{ line.shipDate }}</span>
-                <a-tag class="app-display-tag" :color="shipmentStatusLabels[line.status]?.[1]">{{ shipmentStatusLabels[line.status]?.[0] ?? line.status }}</a-tag>
-                <span class="amt">{{ formatMoney(line.amount) }}<span v-if="!line.counted">（不佔額度）</span></span>
-              </div>
-            </div>
-            <span v-else class="muted">這一期還沒有出貨單</span>
+            <template v-else-if="record.line">
+              <a v-if="columnId === 'description'" class="ship-no" @click="previewShipmentId = record.line.shipmentId">{{ record.line.shipmentNo }}</a>
+              <a-tag v-else-if="columnId === 'percentText'" class="app-display-tag" :color="shipmentStatusLabels[record.line.status]?.[1]">{{ shipmentStatusLabels[record.line.status]?.[0] ?? record.line.status }}</a-tag>
+              <span v-else-if="columnId === 'deliveryTerms'" class="muted">
+                {{ record.line.shipDate }}
+                <span v-if="record.alsoCovers" class="also">同張單也含 {{ record.alsoCovers }}</span>
+                <span v-if="!record.line.counted" class="also">（不佔額度）</span>
+              </span>
+              <span v-else-if="columnId === 'allocated'" :class="{ muted: !record.line.counted }">{{ formatMoney(record.line.amount) }}</span>
+            </template>
           </template>
         </DataTable>
 
@@ -223,7 +292,7 @@ async function saveHeader() {
           <TermsEditor :model-value="o.terms" readonly />
         </template>
 
-        <h4 class="section">訂單底下</h4>
+        <h4 class="section">出貨與發票</h4>
         <a-descriptions :column="2" size="small" bordered>
           <a-descriptions-item label="發票">{{ o.invoiceCount }} 張（{{ formatMoney(o.invoicedAmount) }}）</a-descriptions-item>
           <a-descriptions-item label="尚未開立">
@@ -255,6 +324,9 @@ async function saveHeader() {
 .muted {
   color: #8c8c8c;
 }
+.head .muted {
+  margin-top: 8px;
+}
 .gap {
   margin-top: 16px;
 }
@@ -265,20 +337,16 @@ async function saveHeader() {
 .pre {
   white-space: pre-wrap;
 }
-.term-shipments {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+.ship-no {
+  cursor: pointer;
+  white-space: nowrap;
 }
-.term-shipment {
-  display: grid;
-  grid-template-columns: 160px 110px 80px 1fr;
-  align-items: center;
-  font-size: 13px;
+.also {
+  margin-left: 8px;
 }
-.term-shipment .amt {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
+/* 子列（出貨單）用淡底色與付款期別區隔，欄位與表頭對齊。 */
+:deep(tr.term-sub > td) {
+  background: #fafafa;
 }
 .done {
   color: #8c8c8c;
