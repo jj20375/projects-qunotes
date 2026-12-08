@@ -160,6 +160,7 @@ public sealed class ProjectExpenseService(QuoteDbContext db, ProjectAccessServic
         var summary = ProjectProfitRules.ComputeProfit(
             basis,
             baselineQuotes.Sum(value => value.NetAmount),
+            activeOrders.Count == 0 ? null : activeOrders.Sum(value => value.Amount),
             baselineQuotes.Sum(value => value.CostTotal ?? 0m),
             shippedRevenue,
             invoicedSalesAmount,
@@ -233,10 +234,10 @@ public sealed class ProjectExpenseService(QuoteDbContext db, ProjectAccessServic
             {
                 summary.Basis,
                 summary.EstimatedRevenue,
+                summary.OrderRevenue,
                 summary.EstimatedCost,
                 summary.EstimatedProfit,
                 summary.EstimatedMarginRate,
-                summary.ContractRevenue,
                 summary.ShippedRevenue,
                 summary.InvoicedRevenue,
                 summary.ActualCost,

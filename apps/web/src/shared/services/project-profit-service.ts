@@ -46,18 +46,18 @@ export interface ProfitBaselineQuote {
 
 /** 專案損益彙總指標 */
 export interface ProjectProfitSummary {
-  /** 預估基準：accepted（所有定案報價合計）／latest_quote（最新有效報價）／none（無報價） */
+  /** 預估成本基準：accepted（所有定案報價合計）／latest_quote（最新有效報價）／none（無報價） */
   basis: 'accepted' | 'latest_quote' | 'none';
-  /** 預估未稅收入 */
+  /** 基準報價的未稅金額合計（僅供參考，不參與毛利計算） */
   estimatedRevenue: number;
+  /** 訂單收入：未取消訂單的未稅合計；沒有訂單時為 null */
+  orderRevenue: number | null;
   /** 預估成本 */
   estimatedCost: number;
-  /** 預估毛利額 */
-  estimatedProfit: number;
+  /** 預估毛利額（訂單收入 − 預估成本）；沒有訂單時為 null */
+  estimatedProfit: number | null;
   /** 預估毛利率（%） */
   estimatedMarginRate: number | null;
-  /** 合約收入基準（所有定案報價未稅額合計；未定案時為已出貨未稅收入） */
-  contractRevenue: number;
   /** 未取消出貨單認列之未稅收入合計 */
   shippedRevenue: number;
   /** 已開票未稅收入（供與已出貨收入核對） */
@@ -66,8 +66,8 @@ export interface ProjectProfitSummary {
   actualCost: number;
   /** 實際含稅成本支出合計 */
   actualCostTaxIncluded: number;
-  /** 實際毛利額 */
-  actualProfit: number;
+  /** 實際毛利額（訂單收入 − 實際成本）；沒有訂單時為 null */
+  actualProfit: number | null;
   /** 實際毛利率（%） */
   actualMarginRate: number | null;
   /** 已出貨實質損益（已出貨未稅收入 − 實際成本） */

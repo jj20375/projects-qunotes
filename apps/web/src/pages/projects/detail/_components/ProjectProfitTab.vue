@@ -3,6 +3,9 @@
  * @component ProjectProfitTab
  * 專案「成本與損益」分頁：呈現預估毛利 vs. 實際毛利、成本執行率超支警示、各類別支出統計，
  * 並以共用 DataTable 提供成本支出的新增、編輯、刪除與後端篩選排序分頁。
+ * 預估毛利＝訂單收入 − 預估成本、實際毛利＝訂單收入 − 實際成本；訂單收入是未取消訂單的未稅合計，還沒有訂單時收入與毛利都顯示「--」。
+ * 類別篩選只用上方的類別卡片（點一下篩選、再點一下取消），不另設下拉選單。
+ * 不顯示「已出貨實質損益」：出貨未完成時成本已花、收入未入帳會被誤讀為虧損，出貨完成後又與實際毛利重複。
  */
 import { computed, reactive, ref, watch } from 'vue';
 import dayjs, { type Dayjs } from 'dayjs';
@@ -70,8 +73,13 @@ const marginDiff = computed(() => {
   return Math.round((s.actualMarginRate - s.estimatedMarginRate) * 10) / 10;
 });
 
+// 沒有訂單時訂單收入與毛利都不計算，以「--」表示。
+function moneyOrDash(value: number | null): string {
+  return value === null ? '--' : formatMoney(value);
+}
+
 function formatRate(rate: number | null | undefined): string {
-  return rate === null || rate === undefined ? '—' : `${rate.toFixed(1)}%`;
+  return rate === null || rate === undefined ? '--' : `${rate.toFixed(1)}%`;
 }
 
 function toggleCategory(category: ExpenseCategory) {
@@ -250,13 +258,13 @@ function confirmDelete(row: ProjectExpenseRow) {
     <div class="kpi-grid">
       <div class="kpi-card">
         <div class="kpi-label">預估毛利（未稅）</div>
-        <div class="kpi-value">{{ formatMoney(summary.estimatedProfit) }}</div>
+        <div class="kpi-value" :class="{ negative: (summary.estimatedProfit ?? 0) < 0 }">{{ moneyOrDash(summary.estimatedProfit) }}</div>
         <ul class="kpi-list">
           <li><span class="k">毛利率</span><strong class="v">{{ formatRate(summary.estimatedMarginRate) }}</strong></li>
-          <li><span class="k">預估收入</span><span class="v">{{ formatMoney(summary.estimatedRevenue) }}</span></li>
+          <li><span class="k">訂單收入</span><span class="v">{{ moneyOrDash(summary.orderRevenue) }}</span></li>
           <li><span class="k">預估成本</span><span class="v">{{ formatMoney(summary.estimatedCost) }}</span></li>
           <li class="basis">
-            <span class="k">計算依據</span>
+            <span class="k">預估成本依據</span>
             <span class="v">{{ basisLabel.title }}</span>
             <div v-if="basisLabel.quotes.length" class="quote-nos">
               <span v-for="no in basisLabel.quotes" :key="no" class="quote-no">{{ no }}</span>
@@ -265,10 +273,10 @@ function confirmDelete(row: ProjectExpenseRow) {
         </ul>
       </div>
 
-      <div class="kpi-card" :class="{ warn: summary.actualProfit < 0 }">
+      <div class="kpi-card" :class="{ warn: (summary.actualProfit ?? 0) < 0 }">
         <div class="kpi-label">實際毛利（未稅）</div>
-        <div class="kpi-value" :class="{ negative: summary.actualProfit < 0 }">
-          {{ formatMoney(summary.actualProfit) }}
+        <div class="kpi-value" :class="{ negative: (summary.actualProfit ?? 0) < 0 }">
+          {{ moneyOrDash(summary.actualProfit) }}
         </div>
         <ul class="kpi-list">
           <li>
@@ -280,7 +288,7 @@ function confirmDelete(row: ProjectExpenseRow) {
               </a-tag>
             </span>
           </li>
-          <li><span class="k">{{ summary.basis === 'accepted' ? '定案收入' : '已出貨收入' }}</span><span class="v">{{ formatMoney(summary.contractRevenue) }}</span></li>
+          <li><span class="k">訂單收入</span><span class="v">{{ moneyOrDash(summary.orderRevenue) }}</span></li>
           <li><span class="k">實際成本</span><span class="v">{{ formatMoney(summary.actualCost) }}</span></li>
           <li v-if="summary.estimatedCost > 0">
             <span class="k">與預估成本相比</span>
@@ -311,17 +319,6 @@ function confirmDelete(row: ProjectExpenseRow) {
         </ul>
       </div>
 
-      <div class="kpi-card">
-        <div class="kpi-label">已出貨實質損益</div>
-        <div class="kpi-value" :class="{ negative: summary.shippedProfit < 0 }">
-          {{ formatMoney(summary.shippedProfit) }}
-        </div>
-        <ul class="kpi-list">
-          <li><span class="k">已出貨入帳（未稅）</span><span class="v">{{ formatMoney(summary.shippedRevenue) }}</span></li>
-          <li><span class="k">實際成本</span><span class="v">{{ formatMoney(summary.actualCost) }}</span></li>
-          <li><span class="k">已開票核對（未稅）</span><span class="v">{{ formatMoney(summary.invoicedRevenue) }}</span></li>
-        </ul>
-      </div>
     </div>
 
     <div class="category-strip">
@@ -331,6 +328,7 @@ function confirmDelete(row: ProjectExpenseRow) {
         type="button"
         class="category-pill"
         :class="{ active: query.category === item.category }"
+        :title="query.category === item.category ? '再點一次顯示全部類別' : '只看這個類別的支出'"
         @click="toggleCategory(item.category)"
       >
         <a-tag :color="EXPENSE_CATEGORY_COLORS[item.category]" style="margin: 0">
@@ -343,16 +341,6 @@ function confirmDelete(row: ProjectExpenseRow) {
 
     <div class="toolbar">
       <a-space wrap>
-        <a-select
-          v-model:value="query.category"
-          style="width: 140px"
-          @change="query.page = 1"
-        >
-          <a-select-option value="">全部類別</a-select-option>
-          <a-select-option v-for="(label, key) in EXPENSE_CATEGORY_LABELS" :key="key" :value="key">
-            {{ label }}
-          </a-select-option>
-        </a-select>
         <a-input-search
           v-model:value="searchInput"
           placeholder="搜尋摘要、廠商、發票號碼或備註"
@@ -492,15 +480,10 @@ function confirmDelete(row: ProjectExpenseRow) {
 }
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
-@media (max-width: 1100px) {
-  .kpi-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@media (max-width: 600px) {
+@media (max-width: 900px) {
   .kpi-grid {
     grid-template-columns: 1fr;
   }

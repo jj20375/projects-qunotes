@@ -247,6 +247,8 @@ await step('改版送審後舊版作廢；客戶接受回寫專案報價單金�
   assert.equal(profit.summary.basis, 'accepted');
   assert.deepEqual(profit.baselineQuotes.map((quote) => quote.id).sort(), [revisionId, another].sort(), '損益基準為所有定案報價');
   assert.equal(profit.summary.estimatedRevenue, combined.contractAmount, '預估收入等於定案報價合計');
+  assert.equal(profit.summary.orderRevenue, null, '還沒有訂單時沒有訂單收入');
+  assert.equal(profit.summary.estimatedProfit, null, '還沒有訂單時不計算毛利');
 });
 
 await step('付款條件分期：金額由後端換算、尾差補最後一期、送審前須等於總價、改版與客戶頁沿用', async () => {

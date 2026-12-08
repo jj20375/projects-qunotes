@@ -732,6 +732,10 @@ await step('出貨／發票請款整合：期別與訂單過濾、1對多附件�
   const profit = (await call('GET', `/api/projects/${projectId}/profit`, { token: admin })).data;
   assert.equal(profit.summary.shippedRevenue, row1.shippedAmount + row2.shippedAmount, '專案損益的已出貨入帳收入依未取消出貨單計算');
   assert.equal(profit.summary.shippedProfit, profit.summary.shippedRevenue - profit.summary.actualCost);
+  const orderAmount = (await call('GET', `/api/projects/${projectId}`, { token: admin })).data.overview.amounts.orderAmount;
+  assert.equal(profit.summary.orderRevenue, orderAmount, '損益的訂單收入＝未取消訂單的未稅合計，與專案總覽一致');
+  assert.equal(profit.summary.actualProfit, Math.round((orderAmount - profit.summary.actualCost) * 100) / 100, '實際毛利以訂單收入計算');
+  assert.equal(profit.summary.estimatedProfit, Math.round((orderAmount - profit.summary.estimatedCost) * 100) / 100, '預估毛利以訂單收入計算');
 
   // 3. 訂單取消後，禁止把底下原本已取消的出貨單改回 shipped
   const tempShip = (await call('POST', `/api/projects/${projectId}/shipments`, {
