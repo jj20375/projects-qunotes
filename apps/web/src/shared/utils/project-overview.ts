@@ -131,3 +131,18 @@ export function quoteProgressTag(progress: ProjectOverview['quoteProgress']): { 
   const color = progress.status === 'pending_approval' ? 'orange' : progress.status === 'approved' ? 'blue' : 'default';
   return { title, tag: { text: quoteStatusLabel(progress.status), color } };
 }
+
+/**
+ * 待開發票區塊的狀態 tag。
+ *
+ * 「已全部開票」必須建立在「有出貨」之上：沒有出貨也沒有開票時 pending 也是 0，
+ * 若只看 pending 會誤報已全部開票；開票超過出貨時另有「多開發票」提示，不再貼已全部開票。
+ *
+ * @param billing 出貨與開票彙總
+ * @returns 要顯示的 tag；沒有出貨（或開票異常）時為 null，表示不顯示 tag
+ */
+export function billingTag(billing: NonNullable<ProjectOverview['billing']>): OverviewTag | null {
+  if (billing.pending > 0) return { text: '待開發票', color: 'orange' };
+  if (billing.shipped > 0 && billing.overInvoiced === 0) return { text: '已全部開票', color: 'default' };
+  return null;
+}

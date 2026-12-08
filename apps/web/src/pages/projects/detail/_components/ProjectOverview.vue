@@ -15,7 +15,7 @@ import { formatMoney, projectStatusLabel } from '@/shared/types/business';
 import ProjectTag from '@/app/components/ProjectTag.vue';
 import ReminderTag from '@/app/components/ReminderTag.vue';
 import { useMe } from '@/app/composables/use-me';
-import { durationDays, followUpTag, plannedEndTag, quoteProgressTag, warrantyTag } from '@/shared/utils/project-overview';
+import { billingTag, durationDays, followUpTag, plannedEndTag, quoteProgressTag, warrantyTag } from '@/shared/utils/project-overview';
 
 const props = defineProps<{ project: ProjectDetail }>();
 const emit = defineEmits<{ status: [target: string]; edit: []; delete: [] }>();
@@ -28,6 +28,7 @@ const wTag = computed(() => warrantyTag(o.value.warranty, p.value.status));
 const nextTag = computed(() => followUpTag(p.value.nextFollowUpOn, p.value.status));
 const quote = computed(() => quoteProgressTag(o.value.quoteProgress));
 // 待開發票只在成交之後的階段有意義；評估中、未成案不顯示。
+const billingStateTag = computed(() => (o.value.billing ? billingTag(o.value.billing) : null));
 const showBilling = computed(() => !!o.value.billing && !['evaluating', 'lost'].includes(p.value.status));
 // 沒有 followups:read 時 pendingFollowUps 為 null，下次行程整塊不顯示。
 const showNext = computed(() => p.value.pendingFollowUps !== null);
@@ -166,7 +167,7 @@ const vars = computed(() => ({
           <div v-if="showBilling && o.billing" class="box column">
             <div class="box-head">
               <span class="amount" :class="{ zero: o.billing.pending === 0 }"><FileTextOutlined /> {{ formatMoney(o.billing.pending) }}</span>
-              <a-tag :color="o.billing.pending > 0 ? 'orange' : 'default'" class="tag app-display-tag">{{ o.billing.pending > 0 ? '待開發票' : '已全部開票' }}</a-tag>
+              <a-tag v-if="billingStateTag" :color="billingStateTag.color" class="tag app-display-tag">{{ billingStateTag.text }}</a-tag>
             </div>
             <div class="box-head small">
               <span class="nowrap">已出貨 {{ formatMoney(o.billing.shipped) }}</span>
