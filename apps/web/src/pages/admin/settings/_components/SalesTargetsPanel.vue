@@ -4,7 +4,7 @@
  * 業績目標設定面板（公司參數頁分頁）：維護全公司、各部門與各業務之會計年度 Q1～Q4 未稅業績目標，自動加總年度目標。
  */
 import { computed, reactive, ref, watch } from 'vue';
-import { message } from 'ant-design-vue';
+import { message, theme } from 'ant-design-vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import DataTable from '@/app/components/DataTable.vue';
 import { dataColumns } from '@/shared/table/data-table';
@@ -24,6 +24,10 @@ const currentYear = new Date().getFullYear();
 const year = ref<number>(currentYear);
 const metric = ref<DashboardMetric>(DASHBOARD_METRICS[0].value);
 const saving = ref(false);
+
+// 選中的指標用系統主色標示，比預設的白底更醒目。
+const { token } = theme.useToken();
+const segmentedVars = computed(() => ({ '--seg-primary': token.value.colorPrimary }));
 
 const yearOptions = [-1, 0, 1, 2].map((offset) => ({ value: currentYear + offset, label: `${currentYear + offset} 年度` }));
 const metricOptions = DASHBOARD_METRICS;
@@ -56,7 +60,18 @@ watch(
     Object.assign(companyRow, { q1: value.company.q1, q2: value.company.q2, q3: value.company.q3, q4: value.company.q4 });
     const deptById = new Map(value.departments.map((dept) => [dept.targetId, dept]));
     const depth = (parentId: string | null): number => (parentId && deptById.has(parentId) ? depth(deptById.get(parentId)!.parentId) + 1 : 0);
-    departmentRows.value = value.departments.map((dept) => ({
+    // 後端的 SortOrder 是「同層」順序，平鋪排序會讓各部門的下層交錯；這裡依樹狀展開（上層後緊接自己的下層），與部門頁一致。
+    // 上層部門停用（不在清單內）時，該部門當作最上層。
+    const childrenOf = (parentId: string | null) =>
+      value.departments.filter((dept) => (dept.parentId && deptById.has(dept.parentId) ? dept.parentId : null) === parentId);
+    const ordered: typeof value.departments = [];
+    const walk = (parentId: string | null) =>
+      childrenOf(parentId).forEach((dept) => {
+        ordered.push(dept);
+        walk(dept.targetId);
+      });
+    walk(null);
+    departmentRows.value = ordered.map((dept) => ({
       rowKey: `department:${dept.targetId}`,
       scopeType: 'department',
       targetId: dept.targetId,
@@ -71,7 +86,7 @@ watch(
       scopeType: 'user',
       targetId: user.targetId,
       label: user.name,
-      subtitle: user.departmentName ? `${user.departmentName} · ${user.account}` : user.account,
+      subtitle: user.departmentName,
       q1: user.q1,
       q2: user.q2,
       q3: user.q3,
@@ -126,7 +141,7 @@ async function save() {
       <div class="toolbar">
         <a-space wrap>
           <a-select v-model:value="year" :options="yearOptions" style="width: 130px" />
-          <a-segmented v-model:value="metric" :options="metricOptions" />
+          <a-segmented v-model:value="metric" :options="metricOptions" class="metric-switch" :style="segmentedVars" />
           <span class="hint">
             金額以未稅為準；四季填 0 表示不設目標。會計年度自 {{ query.data.value?.fiscalYearStartMonth ?? 1 }} 月起算。
           </span>
@@ -193,5 +208,10 @@ async function save() {
 .hint {
   color: #8c8c8c;
   font-size: 12px;
+}
+.metric-switch :deep(.ant-segmented-item-selected),
+.metric-switch :deep(.ant-segmented-thumb) {
+  background: var(--seg-primary);
+  color: #fff;
 }
 </style>
