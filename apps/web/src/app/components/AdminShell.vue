@@ -20,6 +20,7 @@ import type { Me, MenuNode, ScopeOption } from '@/shared/types/auth';
 import { DATA_SCOPE_LABELS, meetsRequirement } from '@/shared/types/permissions';
 import NotificationBell from '@/app/components/NotificationBell.vue';
 import ProfileModal from '@/app/components/ProfileModal.vue';
+import ChangePasswordModal from '@/app/components/ChangePasswordModal.vue';
 import { ME_KEY } from '@/app/composables/use-me';
 import { startPresence } from '@/app/composables/use-presence';
 import { withBasePath } from '@/shared/utils/base-path';
@@ -38,6 +39,7 @@ let scopeSearchTimer: ReturnType<typeof setTimeout> | undefined;
 const forbidden = ref(false);
 const switching = ref(false);
 const profileOpen = ref(false);
+const passwordOpen = ref(false);
 provide(ME_KEY, me);
 
 const menuItems = computed<ItemType[]>(() => {
@@ -189,6 +191,7 @@ async function logout() {
                   <a-menu-item v-if="me.scope.kind === 'company'" disabled>資料範圍：{{ DATA_SCOPE_LABELS[me.scope.dataScope] }}</a-menu-item>
                   <a-menu-divider />
                   <a-menu-item @click="profileOpen = true">個人資訊與權限</a-menu-item>
+                  <a-menu-item v-if="!me.scope.isImpersonating" @click="passwordOpen = true">修改密碼</a-menu-item>
                   <a-menu-item @click="logout">登出</a-menu-item>
                 </a-menu>
               </template>
@@ -196,6 +199,7 @@ async function logout() {
           </a-space>
         </a-layout-header>
         <ProfileModal :open="profileOpen" :me="me" @close="profileOpen = false" />
+        <ChangePasswordModal :open="passwordOpen" @close="passwordOpen = false" />
         <a-alert
           v-if="me.scope.isImpersonating"
           type="warning"

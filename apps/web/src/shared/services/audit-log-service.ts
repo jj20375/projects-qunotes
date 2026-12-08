@@ -135,6 +135,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   impersonate: '平台代為進入',
   replace_permissions: '覆寫角色權限',
   reset_password: '重設密碼',
+  change_password: '修改自己的密碼',
   refresh_token_reuse_detected: '偵測 Token 重用異常',
   submit: '送審',
   approve: '核准',

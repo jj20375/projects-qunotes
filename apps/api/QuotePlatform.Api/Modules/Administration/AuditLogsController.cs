@@ -67,6 +67,7 @@ public static class AuditLogRules
     [
         "replace_permissions",
         "reset_password",
+        "change_password",
         "refresh_token_reuse_detected",
         "impersonate",
         "grant_permission",

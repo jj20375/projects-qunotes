@@ -91,6 +91,8 @@
 | company | `dashboard` | `/` | `view_amount`：檢視金額、`view_all_staff`：檢視全員排行 |
 | company | `office` | `/office` | — |
 
+`reset_password` 是管理者替他人重設密碼；登入者修改自己的密碼不需要任何權限，由頁首使用者選單「修改密碼」呼叫 `POST /api/auth/change-password`（需輸入目前密碼）。因此不要為了讓員工改自己的密碼而授予 `company.users` 的 `reset_password`，那會連帶開放整個帳號與成員模組。
+
 `/` Dashboard 不要求權限即可進入，但沒有 `dashboard:read` 時只顯示歡迎頁。
 
 `/office` 虛擬辦公室只用 `office:read`：同公司成員都能進入任何部門的辦公室，不套資料範圍（辦公室不含業務資料）；hub 連線時亦檢查此權限。

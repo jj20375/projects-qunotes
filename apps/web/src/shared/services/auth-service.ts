@@ -55,6 +55,20 @@ export async function logoutApi(): Promise<void> {
 }
 
 /**
+ * 登入者自行修改密碼
+ *
+ * 不需要「帳號與成員」權限，但必須輸入目前密碼。成功後後端會讓所有裝置的登入失效，
+ * 因此這裡一併清除本機 access token，呼叫端應導回登入頁。
+ *
+ * @param body 目前密碼與新密碼（新密碼至少 8 碼且不可與目前密碼相同）
+ * @returns Promise<void>
+ */
+export async function changePasswordApi(body: { currentPassword: string; newPassword: string }): Promise<void> {
+  await apiRequest('/api/auth/change-password', { method: 'POST', body });
+  storeAccessToken(null);
+}
+
+/**
  * 取得當前已驗證使用者之個人資料、當前工作範圍與有效權限
  *
  * @returns 傳回當前登入者之完整資訊物件

@@ -121,6 +121,27 @@ public sealed class AuthController(IdentityService identity, LoginCaptchaService
         return WithSession(await identity.SelectScopeAsync(scope, request, Request.Cookies[RefreshCookieName], ClientIp, UserAgent, cancellationToken));
     }
 
+    /// <summary>
+    /// 登入者自行修改密碼（不需帳號與成員權限）；成功後所有裝置的登入都會失效，需重新登入。
+    /// 同一帳號 15 分鐘內最多嘗試 5 次，避免以此端點猜測目前密碼。
+    /// </summary>
+    /// <param name="request">目前密碼與新密碼。</param>
+    /// <param name="cancellationToken">非同步取消權杖。</param>
+    /// <returns>成功傳回 204 並清除 Refresh Token Cookie。</returns>
+    [HttpPost("change-password")]
+    public async Task<IActionResult> ChangePassword(ChangePasswordRequest request, CancellationToken cancellationToken)
+    {
+        if (!RequestScope.TryRead(User, out var scope)) return Unauthorized();
+        if (!rateGate.TryPass($"change-password:user:{scope.UserId}", 5, TimeSpan.FromMinutes(15)))
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { message = "嘗試次數過多，請 15 分鐘後再試。" });
+        }
+        var result = await identity.ChangePasswordAsync(scope, request, cancellationToken);
+        if (result.Value is null) return StatusCode(result.Status, new { message = result.Message });
+        Response.Cookies.Delete(RefreshCookieName, CookieOptions(DateTimeOffset.UnixEpoch));
+        return NoContent();
+    }
+
     private ActionResult WithSession(ServiceResult<IssuedSession> result)
     {
         if (result.Value is not IssuedSession session) return StatusCode(result.Status, new { message = result.Message });

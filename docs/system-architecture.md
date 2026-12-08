@@ -317,6 +317,9 @@ flowchart LR
      若仍遇到 401（例如權限版本 AuthVersion 變動）才換發後重送一次，refresh 也失敗就導回登入頁。平台管理員的模擬身分換發後仍是同一間公司。
 ✅ GET  /api/auth/me | menu | scopes              scopes 可帶 keyword、limit（見 7.0）
 ✅ POST /api/auth/scopes/select
+✅ POST /api/auth/change-password               登入者自行修改密碼（不需 company.users 權限）：驗證目前密碼、新密碼至少 8 碼且不可相同；
+     成功後 AuthVersion 遞增、撤銷全部 refresh token 並寫入 audit `change_password`，所有裝置需重新登入。
+     模擬進入公司時回 403；同一帳號 15 分鐘最多 5 次。前端入口在頁首使用者選單「修改密碼」。
 
 platform scope
 ✅ /api/platform/companies                        GET（keyword、page、pageSize）、POST（開通）、PATCH /{id}
@@ -547,7 +550,7 @@ npm run dev:web:lan          # 同上，但監聽 0.0.0.0，讓區網其他裝�
 - 驗證：
   - `npm run build:api`：0 警告
   - `npm run test:api`：權限目錄與權限計算規則 self-test（不需資料庫）
-  - `npm run test:smoke`：API 端對端 17 項（登入、refresh 輪替與重用偵測、平台切換公司、公司隔離、個人權限、防越權、AuthVersion 失效、部門移動、停用公司）。需以 `Quote__LoginCaptchaEnabled=false` 啟動 API，且會在資料庫留下測試資料（`t-*` 公司、`sales-*` 帳號、`custom-*` 角色）。
+  - `npm run test:smoke`：API 端對端 24 項（登入、refresh 輪替與重用偵測、自行修改密碼、平台切換公司、公司隔離、個人權限、防越權、AuthVersion 失效、部門移動、停用公司）。需以 `Quote__LoginCaptchaEnabled=false` 啟動 API，且會在資料庫留下測試資料（`t-*` 公司、`sales-*` 帳號、`custom-*` 角色）。
   - `npm run test:smoke:projects`：第二階段 16 項（客戶與聯絡人、資料範圍 own／department_tree／company、viewer 成員只能讀、狀態／時間／金額搜尋、狀態流程、刪除規則、8 筆併發建立不重號、公司隔離）。前置條件同上，會留下 `UI`／時間戳記命名的測試客戶與專案。
   - `npm run test:smoke:roles`：角色 × 部門矩陣 9 項。在獨立的測試部門樹（總部→甲課／乙課、稽核）裡，驗證業務、業務主管、會計、唯讀、公司管理員與「本部門」自訂角色各自看得到的客戶、專案、報價與訂單，唯讀與會計的寫入限制，個別資料範圍覆寫與成員換部門。前置條件同上，會留下以執行代號命名的測試部門、客戶與專案，測試帳號結束時停用。
   - `npm run test:smoke:quotes`：第三階段 16 項（計算與含稅反推、客戶快照、送審／退回／核准／送出／接受／拒絕、改版與版次、接受回寫專案、PDF／Excel 匯出、Excel 往返匯入、對照設定匯入、資料範圍、品項成本可見性、客戶 Excel 匯出入、未得標專案重新報價回到報價中、以客戶簡稱搜尋報價）。

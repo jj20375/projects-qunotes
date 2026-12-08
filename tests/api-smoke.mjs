@@ -118,6 +118,9 @@ await step('平台帳號不能直接讀公司資料，切換公司後才可以�
   const me = (await call('GET', '/api/auth/me', { token: switched.data.accessToken })).data;
   assert.equal(me.scope.isImpersonating, true);
   assert.ok((await call('GET', '/api/admin/users', { token: switched.data.accessToken })).data.total >= 3);
+  // 模擬進入公司時不能改密碼，避免誤以為改到該公司的帳號。
+  const impersonatedChange = await call('POST', '/api/auth/change-password', { token: switched.data.accessToken, body: { currentPassword: seedPassword, newPassword: `${seedPassword}-x` } });
+  assert.equal(impersonatedChange.status, 403);
 });
 
 await step('refresh token 輪替；舊 token 重用會撤銷整組', async () => {
@@ -166,6 +169,34 @@ await step('公司管理員建立業務帳號', async () => {
   });
   assert.equal(created.status, 201, JSON.stringify(created.data));
   memberId = created.data.membershipId;
+});
+
+await step('沒有帳號與成員權限的使用者可自行修改密碼，成功後舊登入全部失效', async () => {
+  const roles = (await call('GET', '/api/admin/roles', { token: demoAdmin.token })).data;
+  const departments = (await call('GET', '/api/admin/departments', { token: demoAdmin.token })).data;
+  const account = `pw-${suffix}`;
+  const created = await call('POST', '/api/admin/users', {
+    token: demoAdmin.token,
+    body: { account, displayName: '改密碼測試', password: seedPassword, departmentId: departments.find((d) => d.code === 'SALES-1').id, roleId: roles.find((r) => r.code === 'viewer').id },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const session = await login(account);
+  assert.equal((await call('GET', '/api/admin/users', { token: session.token })).status, 403, '檢視者沒有帳號與成員權限');
+
+  const change = (body) => call('POST', '/api/auth/change-password', { token: session.token, body });
+  const newPassword = `${seedPassword}-new`;
+  assert.equal((await change({ currentPassword: 'wrong-password', newPassword })).status, 400);
+  assert.equal((await change({ currentPassword: seedPassword, newPassword: 'short' })).status, 400);
+  assert.equal((await change({ currentPassword: seedPassword, newPassword: seedPassword })).status, 400);
+  assert.equal((await change({ currentPassword: seedPassword, newPassword })).status, 204);
+
+  assert.equal((await call('GET', '/api/auth/me', { token: session.token })).status, 401, 'AuthVersion 遞增後舊 access token 失效');
+  assert.equal((await call('POST', '/api/auth/refresh', { cookie: session.cookie })).status, 401, '舊 refresh token 已撤銷');
+  assert.equal((await call('POST', '/api/auth/login', { body: { account, password: seedPassword } })).status, 401);
+  await login(account, newPassword);
+
+  const logs = (await call('GET', '/api/admin/audit-logs?action=change_password&pageSize=50', { token: demoAdmin.token })).data;
+  assert.ok(logs.items.some((log) => log.action === 'change_password'), '修改密碼寫入稽核紀錄');
 });
 
 await step('列表搜尋、分頁由後端處理：成員、公司、系統帳號、通訊錄、工作範圍', async () => {
@@ -404,7 +435,7 @@ await step('停用公司後該公司成員 token 立即失效', async () => {
 });
 
 await step('清理：停用這次建立的測試帳號（不讓公司通訊錄與成員下拉堆滿測試帳號）', async () => {
-  for (const account of [memberAccount]) {
+  for (const account of [memberAccount, `pw-${suffix}`]) {
     const found = (await call('GET', `/api/admin/users?keyword=${account}`, { token: demoAdmin.token })).data.items.find((user) => user.account === account);
     if (found) assert.equal((await call('PATCH', `/api/admin/users/${found.membershipId}`, { token: demoAdmin.token, body: { isActive: false } })).status, 200, account);
   }

@@ -22,6 +22,13 @@ public sealed record LoginRequest(string? Account, string? Password, string? Cap
 public sealed record SelectScopeRequest(string? ScopeKind, Guid? CompanyId);
 
 /// <summary>
+/// 登入者自行修改密碼請求契約。
+/// </summary>
+/// <param name="CurrentPassword">目前使用中的密碼，用來確認是本人操作。</param>
+/// <param name="NewPassword">新密碼，需符合密碼長度規則且不可與目前密碼相同。</param>
+public sealed record ChangePasswordRequest(string? CurrentPassword, string? NewPassword);
+
+/// <summary>
 /// 驗證成功後簽發之 Access Token 封包。
 /// </summary>
 /// <param name="AccessToken">經 HMAC-SHA256 簽署完成之 JWT 緊湊字串。</param>
@@ -148,6 +155,37 @@ public sealed class IdentityService(
         if (stored is null || stored.RevokedAt is not null) return;
         stored.RevokedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// 登入者自行修改密碼；不需要「帳號與成員」權限，但必須驗證目前密碼。
+    /// 成功後遞增 AuthVersion 並撤銷所有 refresh token，所有裝置都需重新登入。
+    /// </summary>
+    /// <param name="scope">已驗證 JWT 解析出的請求範圍。</param>
+    /// <param name="request">目前密碼與新密碼。</param>
+    /// <param name="cancellationToken">非同步取消權杖。</param>
+    /// <returns>成功傳回 204；目前密碼錯誤或新密碼不合規則傳回 400；模擬登入中傳回 403。</returns>
+    public async Task<ServiceResult<Empty>> ChangePasswordAsync(RequestScope scope, ChangePasswordRequest request, CancellationToken cancellationToken)
+    {
+        // 平台管理員模擬進入公司時，token 的使用者仍是管理員本人，但操作情境容易誤會成改到該公司的帳號。
+        if (scope.IsImpersonating) return ServiceResult<Empty>.Forbidden("模擬進入公司時不能修改密碼，請先切回平台。");
+        if (string.IsNullOrEmpty(request.CurrentPassword)) return ServiceResult<Empty>.BadRequest("請輸入目前密碼。");
+        if (PasswordRules.Validate(request.NewPassword) is string passwordError) return ServiceResult<Empty>.BadRequest(passwordError);
+
+        var user = await db.Users.SingleAsync(value => value.Id == scope.UserId, cancellationToken);
+        if (!PasswordRules.Verify(user, request.CurrentPassword)) return ServiceResult<Empty>.BadRequest("目前密碼不正確。");
+        if (PasswordRules.Verify(user, request.NewPassword!)) return ServiceResult<Empty>.BadRequest("新密碼不可與目前密碼相同。");
+
+        var now = DateTimeOffset.UtcNow;
+        user.PasswordHash = PasswordRules.Hash(user, request.NewPassword!);
+        user.AuthVersion++;
+        user.FailedLoginCount = 0;
+        user.LockedUntil = null;
+        user.UpdatedAt = now;
+        foreach (var token in await db.RefreshTokens.Where(value => value.UserId == user.Id && value.RevokedAt == null).ToListAsync(cancellationToken)) token.RevokedAt = now;
+        audit.Add(scope.CompanyId, user.Id, "user", user.Id, "change_password");
+        await db.SaveChangesAsync(cancellationToken);
+        return ServiceResult<Empty>.Ok(Empty.Value);
     }
 
     /// <summary>
