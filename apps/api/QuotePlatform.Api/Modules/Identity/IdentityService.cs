@@ -237,9 +237,29 @@ public sealed class IdentityService(
                 isImpersonating = scope.IsImpersonating,
                 isRootAdmin = company is not null && scope.MembershipId is not null && company.RootAdminMembershipId == scope.MembershipId,
             },
-            grants = scope.Grants.OrderBy(value => value.Code, StringComparer.Ordinal).Select(value => new { code = value.Code, actions = value.Actions, options = value.Options }),
+            grants = scope.Grants
+                .OrderBy(value => CatalogOrder.TryGetValue(value.Code, out var index) ? index : int.MaxValue)
+                .ThenBy(value => value.Code, StringComparer.Ordinal)
+                .Select(value =>
+                {
+                    var definition = PermissionCatalog.Definitions.FirstOrDefault(item => item.Code == value.Code);
+                    return new
+                    {
+                        code = value.Code,
+                        name = definition?.Name ?? value.Code,
+                        actions = value.Actions,
+                        options = value.Options,
+                        // 與 options 同順序的中文名稱，供個人資訊顯示；權限判斷仍只看 options 的代碼。
+                        optionNames = value.Options.Select(option => definition?.SubFeatures.FirstOrDefault(item => item.Key == option).Name ?? option),
+                    };
+                }),
         };
     }
+
+    // 有效權限依權限目錄的定義順序排列（與角色權限頁一致），不用代碼字母序。
+    private static readonly Dictionary<string, int> CatalogOrder = PermissionCatalog.Definitions
+        .Select((definition, index) => (definition.Code, index))
+        .ToDictionary(value => value.Code, value => value.index, StringComparer.Ordinal);
 
     /// <summary>依目前 scope 的 read grants 組出選單樹；群組節點只在底下有可見項目時出現。</summary>
     public async Task<IReadOnlyList<MenuNode>> ListMenuAsync(RequestScope scope, CancellationToken cancellationToken)

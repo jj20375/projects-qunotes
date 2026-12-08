@@ -86,16 +86,18 @@ function toggleOption(code: string, option: string, checked: boolean) {
                 @change="(event: { target: { checked: boolean } }) => update(node.code, { [fieldOf[action]]: event.target.checked })"
               />
             </td>
-            <td class="options">
-              <a-checkbox
-                v-for="feature in node.subFeatures"
-                :key="feature.key"
-                :checked="current(node.code).options.includes(feature.key)"
-                :disabled="disabled || (!current(node.code).options.includes(feature.key) && !allowedOption(node.code, feature.key))"
-                @change="(event: { target: { checked: boolean } }) => toggleOption(node.code, feature.key, event.target.checked)"
-              >
-                {{ feature.name }}
-              </a-checkbox>
+            <td>
+              <div class="options">
+                <a-checkbox
+                  v-for="feature in node.subFeatures"
+                  :key="feature.key"
+                  :checked="current(node.code).options.includes(feature.key)"
+                  :disabled="disabled || (!current(node.code).options.includes(feature.key) && !allowedOption(node.code, feature.key))"
+                  @change="(event: { target: { checked: boolean } }) => toggleOption(node.code, feature.key, event.target.checked)"
+                >
+                  {{ feature.name }}
+                </a-checkbox>
+              </div>
             </td>
           </template>
         </tr>
@@ -136,6 +138,7 @@ function toggleOption(code: string, option: string, checked: boolean) {
   background: #f7f9fc;
   font-weight: 600;
 }
+/* flex 放在格子裡面的 div：td 本身設成 flex 會脫離表格排版，底線就和同列其他格對不齊。 */
 .matrix .options {
   display: flex;
   flex-wrap: wrap;

@@ -41,6 +41,10 @@ export interface PermissionGrant {
   actions: PermissionAction[];
   /** 授予之子功能或細部權限選項鍵值清單 */
   options: string[];
+  /** 資源中文名稱；只有 /api/auth/me 會回傳，供個人資訊顯示 */
+  name?: string;
+  /** 與 options 同順序的子功能中文名稱；只有 /api/auth/me 會回傳 */
+  optionNames?: string[];
 }
 
 /**

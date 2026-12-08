@@ -52,11 +52,12 @@ const grantColumns = [
         <a-collapse-panel key="grants" :header="`我的有效權限（${me.grants.length} 項）`">
           <DataTable :data="me.grants" :columns="grantColumns" row-key="code" size="small" :scroll-x="560" :scroll-y="320">
             <template #cell="{ columnId, record }">
-              <template v-if="columnId === 'actions'">
+              <template v-if="columnId === 'code'">{{ record.name ?? record.code }}</template>
+              <template v-else-if="columnId === 'actions'">
                 <a-tag class="app-display-tag" v-for="action in record.actions" :key="action">{{ ACTION_LABELS[action] }}</a-tag>
               </template>
               <template v-else-if="columnId === 'options'">
-                <a-tag class="app-display-tag" v-for="option in record.options" :key="option" color="blue">{{ option }}</a-tag>
+                <a-tag class="app-display-tag" v-for="(option, index) in record.options" :key="option" color="blue">{{ record.optionNames?.[index] ?? option }}</a-tag>
               </template>
             </template>
           </DataTable>

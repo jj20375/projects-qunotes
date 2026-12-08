@@ -62,6 +62,9 @@ await step('admin 登入為 platform scope，選單只有平台功能', async ()
   const me = (await call('GET', '/api/auth/me', { token: admin.token })).data;
   assert.equal(me.scope.kind, 'platform');
   assert.ok(hasOption(me, 'platform.companies', 'switch_company'));
+  const companies = me.grants.find((grant) => grant.code === 'platform.companies');
+  assert.equal(companies.name, '公司管理', '有效權限帶中文資源名稱');
+  assert.equal(companies.optionNames[companies.options.indexOf('switch_company')], '切換公司', '子功能帶中文名稱且與 options 同順序');
   const menu = (await call('GET', '/api/auth/menu', { token: admin.token })).data;
   assert.deepEqual(menu.map((node) => node.code), ['platform.system_manager']);
 });
