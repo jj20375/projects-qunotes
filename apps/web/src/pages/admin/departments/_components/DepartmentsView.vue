@@ -104,7 +104,7 @@ const columns = [
         <a-tree-select v-model:value="form.parentId" :tree-data="treeSelectData" tree-default-expand-all />
       </a-form-item>
       <a-form-item label="名稱" required><a-input v-model:value="form.name" /></a-form-item>
-      <a-form-item label="代碼"><a-input v-model:value="form.code" /></a-form-item>
+      <a-form-item label="代碼" extra="選填，給使用者辨識用（例如對應人事或會計系統的部門編號）；同公司不可重複，系統功能不會用到。"><a-input v-model:value="form.code" placeholder="例如 S01" /></a-form-item>
       <a-form-item label="排序"><a-input-number v-model:value="form.sortOrder" :min="0" /></a-form-item>
       <a-form-item v-if="editing && editing.parentId" label="啟用"><a-switch v-model:checked="form.isActive" /></a-form-item>
     </a-form>
