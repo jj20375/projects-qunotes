@@ -3,7 +3,8 @@
  * @component ProjectFollowUpsTab
  * 專案的跟進紀錄：上方列出這個專案全部的待處理事項（可一鍵標為完成），下方時間軸。
  * 時間軸每筆左側顯示約定日期與時間（不是記錄時間），右側只顯示對象，不顯示撰寫人。
- * 有約定日期的紀錄是待辦（待處理／已完成），沒有日期的只是單純記錄。
+ * 有約定日期的紀錄是待辦（待處理／已完成），沒有日期的只是單純記錄（日期欄顯示「-」）。
+ * 時間軸由後端依約定日期由晚到早排序，日期越晚越上面，沒有日期的排最後。
  * 搜尋、類型與狀態篩選、分頁都由後端處理；「載入更多」向 API 取下一頁。
  * 寫入後以後端回傳的專案跟進狀態更新專案明細快取，頂部資訊與卡片一起更新。
  */
@@ -210,7 +211,7 @@ function search() {
         <span class="rail"><span class="node"><component :is="typeIcons[row.type] ?? FileTextOutlined" /></span></span>
         <div class="when">
           <div v-if="row.nextFollowUpOn" class="time">{{ followUpWhen(row.nextFollowUpOn, row.nextFollowUpTime) }}</div>
-          <div v-else class="time none">未約定</div>
+          <div v-else class="time none">-</div>
           <span class="type-tag">{{ followUpTypeLabel(row.type) }}</span>
         </div>
         <div class="main">

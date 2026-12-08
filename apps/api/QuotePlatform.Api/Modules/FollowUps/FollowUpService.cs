@@ -43,7 +43,7 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
                 || (value.ContactName != null && value.ContactName.Contains(keyword)));
         }
         var total = await rows.CountAsync(cancellationToken);
-        var items = await ToItems(rows.LatestFirst().Skip(query.Skip).Take(query.PageSizeValue)).ToListAsync(cancellationToken);
+        var items = await ToItems(rows.ScheduleLatestFirst().Skip(query.Skip).Take(query.PageSizeValue)).ToListAsync(cancellationToken);
         var writable = project.Project.Status != ProjectStatuses.Closed;
         return ServiceResult<object>.Ok(new
         {
@@ -114,7 +114,7 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
         // 依約定日期排序時，沒有約定日期的不論升降冪都排最後，同一天再依記錄時間新到舊。
         var sorted = (query.Sort == "nextFollowUpOn", query.Desc ?? true) switch
         {
-            (true, true) => rows.OrderBy(value => value.NextFollowUpOn == null).ThenByDescending(value => value.NextFollowUpOn).ThenByDescending(value => value.NextFollowUpTime).ThenByDescending(value => value.CreatedAt).ThenByDescending(value => value.Id),
+            (true, true) => rows.ScheduleLatestFirst(),
             (true, false) => rows.OrderBy(value => value.NextFollowUpOn == null).ThenBy(value => value.NextFollowUpOn).ThenBy(value => value.NextFollowUpTime).ThenByDescending(value => value.CreatedAt).ThenByDescending(value => value.Id),
             (false, false) => rows.OrderBy(value => value.CreatedAt).ThenBy(value => value.Id),
             _ => rows.LatestFirst(),
@@ -291,7 +291,7 @@ public sealed class FollowUpService(QuoteDbContext db, ProjectAccessService acce
         if (project is null) return ServiceResult<object>.NotFound("找不到跟進紀錄。");
         if (Denied(scope, project, "update") is { } denied) return denied;
         if (row.Status != FollowUpStatuses.Done) return ServiceResult<object>.BadRequest("這筆待辦還沒有完成。");
-        if (row.NextFollowUpOn is null) return ServiceResult<object>.BadRequest("沒有約定日期的紀錄只是單純記錄；請先編輯並填入約定日期。");
+        if (row.NextFollowUpOn is null) return ServiceResult<object>.BadRequest("沒有行程日期的紀錄只是單純記錄；請先編輯並填入行程日期。");
 
         row.Status = FollowUpStatuses.Pending;
         row.CompletedAt = null;

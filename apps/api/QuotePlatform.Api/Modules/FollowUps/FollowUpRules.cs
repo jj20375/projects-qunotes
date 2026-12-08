@@ -92,6 +92,18 @@ public static class FollowUpQueryExtensions
         rows.OrderByDescending(value => value.CreatedAt).ThenByDescending(value => value.Id);
 
     /// <summary>
+    /// 依約定（行程）日期由晚到早排序：日期越晚越上面，沒有約定日期的排最後；同一天再比時間與記錄時間。
+    /// </summary>
+    /// <param name="rows">跟進紀錄查詢。</param>
+    /// <returns>排序後的查詢。</returns>
+    public static IOrderedQueryable<ProjectFollowUp> ScheduleLatestFirst(this IQueryable<ProjectFollowUp> rows) =>
+        rows.OrderBy(value => value.NextFollowUpOn == null)
+            .ThenByDescending(value => value.NextFollowUpOn)
+            .ThenByDescending(value => value.NextFollowUpTime)
+            .ThenByDescending(value => value.CreatedAt)
+            .ThenByDescending(value => value.Id);
+
+    /// <summary>
     /// 還需要跟進的專案：有下次聯絡日（至少一筆待處理），且專案狀態不是未成案、已結案。
     /// </summary>
     /// <param name="projects">專案查詢。</param>

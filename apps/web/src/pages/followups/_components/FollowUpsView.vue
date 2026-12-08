@@ -89,15 +89,14 @@ function isOpen(row: FollowUpRow) {
 const sorting = computed<SortingState>(() => [{ id: paging.sort, desc: paging.desc }]);
 const col = dataColumns<FollowUpRow>();
 const columns = [
-  col.accessor('createdAt', { header: '記錄時間', enableSorting: true, meta: { width: 140 } }),
-  col.accessor('type', { header: '類型', meta: { width: 80 } }),
-  col.accessor((row) => row.project?.name ?? '', { id: 'project', header: '專案', meta: { width: 220 } }),
-  col.accessor('clientName', { header: '客戶', meta: { width: 160 } }),
-  col.accessor('contactName', { header: '對象', meta: { width: 100 } }),
-  col.accessor('summary', { header: '主旨' }),
-  col.accessor('nextFollowUpOn', { header: '約定日期', enableSorting: true, meta: { width: 150 } }),
+  col.accessor('nextFollowUpOn', { header: '行程日期', enableSorting: true, meta: { width: 150 } }),
   col.accessor('status', { header: '狀態', meta: { width: 90 } }),
+  col.accessor('summary', { header: '主旨' }),
+  col.accessor('type', { header: '類型', meta: { width: 80 } }),
+  col.accessor((row) => row.project?.name ?? '', { id: 'project', header: '專案／客戶', meta: { width: 240 } }),
+  col.accessor('contactName', { header: '對象', meta: { width: 100 } }),
   col.accessor((row) => row.createdBy.displayName ?? '', { id: 'createdBy', header: '撰寫人', meta: { width: 100 } }),
+  col.accessor('createdAt', { header: '記錄時間', enableSorting: true, meta: { width: 140 } }),
 ];
 </script>
 
@@ -105,19 +104,19 @@ const columns = [
   <a-space direction="vertical" :size="16" style="width: 100%">
     <a-card :bordered="false" :body-style="{ paddingBottom: '8px' }">
       <a-row :gutter="[12, 12]">
-        <a-col :xs="24" :md="8">
+        <a-col :xs="24" :md="6">
           <a-input-search v-model:value="keywordInput" placeholder="主旨、內容、對象、專案、客戶名稱或簡稱" allow-clear @search="search" />
         </a-col>
-        <a-col :xs="24" :md="4">
+        <a-col :xs="12" :md="3">
           <a-select v-model:value="filters.type" :options="FOLLOW_UP_TYPES" allow-clear placeholder="全部類型" style="width: 100%" @change="onFilterChange" />
         </a-col>
-        <a-col :xs="24" :md="4">
+        <a-col :xs="12" :md="3">
           <a-select v-model:value="filters.status" :options="FOLLOW_UP_STATUSES" allow-clear placeholder="全部狀態" style="width: 100%" @change="onFilterChange" />
         </a-col>
-        <a-col :xs="24" :md="4">
+        <a-col :xs="12" :md="3">
           <UserSelect v-model:value="filters.createdBy" allow-clear placeholder="撰寫人" @change="onFilterChange" />
         </a-col>
-        <a-col v-if="canFilterDepartment" :xs="24" :md="4">
+        <a-col v-if="canFilterDepartment" :xs="12" :md="3">
           <a-tree-select
             v-model:value="filters.departmentId"
             :tree-data="departmentTree"
@@ -128,7 +127,7 @@ const columns = [
             @change="onFilterChange"
           />
         </a-col>
-        <a-col :xs="24" :md="4">
+        <a-col :xs="24" :md="6">
           <a-range-picker v-model:value="filters.range" :placeholder="['記錄日期起', '記錄日期迄']" style="width: 100%" @change="onFilterChange" />
         </a-col>
         <a-col :span="24" class="bar">
@@ -157,7 +156,7 @@ const columns = [
         :loading="list.isFetching.value"
         :pagination="{ page: paging.page, pageSize: paging.pageSize, total: list.data.value?.total ?? 0, showSizeChanger: true }"
         :sorting="sorting"
-        :scroll-x="1300"
+        :scroll-x="1180"
         @change="onTableChange"
       >
         <template #cell="{ columnId, record }">
@@ -166,7 +165,9 @@ const columns = [
           <template v-else-if="columnId === 'project'">
             <a v-if="record.project" :href="withBasePath(`/projects/detail?id=${record.project.id}&tab=followups`)">{{ record.project.projectNo }} {{ record.project.name }}</a>
             <span v-else class="muted">—</span>
+            <div v-if="record.clientName" class="sub">{{ record.clientName }}</div>
           </template>
+          <template v-else-if="columnId === 'contactName'">{{ record.contactName || '—' }}</template>
           <template v-else-if="columnId === 'nextFollowUpOn'">
             <span v-if="record.nextFollowUpOn" :class="['due', isOpen(record) ? followUpDue(record.nextFollowUpOn, record.project?.status).state : 'inactive']">
               {{ followUpWhen(record.nextFollowUpOn, record.nextFollowUpTime) }}
@@ -178,7 +179,7 @@ const columns = [
               <a-tag class="app-display-tag" v-if="record.status === 'pending'" color="blue">待處理</a-tag>
               <a-tag class="app-display-tag" v-else color="green">已完成</a-tag>
             </template>
-            <span v-else class="muted" title="沒有約定日期，只是單純記錄">記錄</span>
+            <a-tag v-else class="app-display-tag" title="沒有行程日期，只是單純記錄">紀錄</a-tag>
           </template>
         </template>
         <template #expanded="{ record }">
@@ -201,7 +202,7 @@ const columns = [
 .muted {
   color: #888;
 }
-/* 約定日期帶時間時不換行，日期與時間才不會被拆成兩行。 */
+/* 行程日期帶時間時不換行，日期與時間才不會被拆成兩行。 */
 .due {
   white-space: nowrap;
 }
@@ -214,5 +215,10 @@ const columns = [
 }
 .content {
   white-space: pre-wrap;
+}
+.sub {
+  margin-top: 2px;
+  font-size: 12px;
+  color: #8c8c8c;
 }
 </style>

@@ -251,7 +251,7 @@ flowchart LR
 - **專案的下次聯絡**：`projects.NextFollowUpOn` 是所有待處理紀錄中**最早**的約定日期、`projects.LastFollowUpAt` 是最新建立的一筆，兩者是重算的快取，只由 `FollowUpService` 在同一交易內以單一 `ExecuteUpdateAsync`（UPDATE + 子查詢）寫入；寫入前先鎖住專案列，同專案的寫入會排隊序列化，不會死結也不會算出過期狀態。專案明細另外回傳 `pendingFollowUps`（待處理筆數）與 `nextAction`（最早那筆待處理的主旨，也就是要做的事）。刪除一筆只影響它自己：待辦與通知隨它消失，其他待處理不動。
 - **完成與重新開啟**：`POST /api/followups/{id}/complete` 把待處理標為已完成（本來就不是待處理回 400）；`POST /api/followups/{id}/reopen` 把已完成開回待處理（沒有約定日期的單純記錄不能開）。新增紀錄時可帶 `completeIds`，在同一個交易裡順便把同專案的其他待處理標為完成（需要修改權限；任何一個 id 不存在或已完成就整筆拒絕，新紀錄也不寫入）。完成按鈕放在專案頁（待處理卡片、時間軸）、首頁今日待辦與鈴鐺，已結案的專案不能完成。取代原本的「不用跟進」（`dismiss-next` 已移除；舊資料的「不用跟進」轉成已完成）。
 - 待跟進不含未成案、已結案的專案（日期保留）；逾期以台灣時間的今天為準。
-- API：`GET /api/followups`（跨專案總表）、`GET|POST /api/projects/{id}/followups`（列表可用 `status=pending|done` 篩選，回傳另含全部待處理的 `pending`，不受篩選與分頁影響）、`GET /api/projects/{id}/followups/contacts`（以專案範圍授權，因客戶依客戶部門判斷可見範圍）、`PUT|DELETE /api/followups/{id}`、`POST /api/followups/{id}/complete|reopen`；總表也支援 `status`；專案列表支援 `followUp=pending|overdue|none` 與 `sort=nextFollowUpOn|lastFollowUpAt`。沒有 `followups:read` 時專案的跟進欄位為 null，篩選與排序被忽略。
+- API：`GET /api/followups`（跨專案總表）、`GET|POST /api/projects/{id}/followups`（列表依約定日期由晚到早排序、沒有日期的排最後，可用 `status=pending|done` 篩選，回傳另含全部待處理的 `pending`，不受篩選與分頁影響）、`GET /api/projects/{id}/followups/contacts`（以專案範圍授權，因客戶依客戶部門判斷可見範圍）、`PUT|DELETE /api/followups/{id}`、`POST /api/followups/{id}/complete|reopen`；總表也支援 `status`；專案列表支援 `followUp=pending|overdue|none` 與 `sort=nextFollowUpOn|lastFollowUpAt`。沒有 `followups:read` 時專案的跟進欄位為 null，篩選與排序被忽略。
 - 前端：專案詳細頁「跟進紀錄」頁籤（`tab=followups` 可直接開啟；上方列出全部待處理並可一鍵完成，時間軸顯示待處理與已完成標籤）、專案列表「下次聯絡」欄與跟進狀態篩選、`/followups` 總表頁（含狀態欄與篩選）。
 - 既有角色的 `followups` 由 Seeder 一次性補上，部署此版本時必須執行一次 Seeder（見 `docs/permissions-and-data-scope.md`）。
 

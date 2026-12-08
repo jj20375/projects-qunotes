@@ -184,7 +184,7 @@ await step('多筆待處理：一件一件完成，下次聯絡跟著換；全�
   // 單純記錄沒有約定日期，不能當待辦。
   const log = await reopen(salesA, rLog);
   assert.equal(log.status, 400);
-  assert.match(log.data.message, /沒有約定日期/);
+  assert.match(log.data.message, /沒有行程日期/);
   assert.equal((await complete(salesA, rLog)).status, 400, '單純記錄本來就不是待處理');
 });
 
@@ -274,10 +274,10 @@ await step('輸入檢查：約定日期選填；別的客戶的聯絡人、空�
   await bad(base({ type: 'fax' }), '請選擇跟進類型。');
 });
 
-await step('專案內列表：最新一筆在前、待處理清單、狀態與關鍵字、類型、分頁與 total', async () => {
+await step('專案內列表：約定日期越晚越前面、待處理清單、狀態與關鍵字、類型、分頁與 total', async () => {
   const all = await ok(call('GET', `/api/projects/${pA}/followups`, { token: salesA }));
   assert.equal(all.total, 4);
-  assert.deepEqual(all.items.map((value) => value.id), [r2, rLog, r1, r0], '依記錄時間新到舊');
+  assert.deepEqual(all.items.map((value) => value.id), [r2, r0, r1, rLog], '依約定日期由晚到早，沒有日期的排最後');
   assert.deepEqual(all.pending.map((value) => value.id), [r1, r0, r2], '待處理依約定日期由近到遠');
   assert.equal(all.canCreate, true);
   assert.equal(all.project.nextFollowUpOn, taipeiDate(5));
@@ -292,7 +292,7 @@ await step('專案內列表：最新一筆在前、待處理清單、狀態與�
   assert.equal(byType.total, 1);
   const paged = await ok(call('GET', `/api/projects/${pA}/followups?page=2&pageSize=1`, { token: salesA }));
   assert.equal(paged.total, 4);
-  assert.deepEqual(paged.items.map((value) => value.id), [rLog]);
+  assert.deepEqual(paged.items.map((value) => value.id), [r0]);
   assert.equal((await call('GET', `/api/projects/${pA}/followups?type=fax`, { token: salesA })).status, 400);
   assert.equal((await call('GET', `/api/projects/${pA}/followups?status=bogus`, { token: salesA })).status, 400);
 });

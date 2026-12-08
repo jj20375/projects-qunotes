@@ -1,9 +1,9 @@
 <script setup lang="ts">
 /**
  * @component ProjectFollowUpFormModal
- * 新增／編輯一筆跟進紀錄。主旨寫約好要做的事，紀錄只有一個時間點：約定日期與時間（都選填，時間要先有日期；記錄時間由系統自動帶入）。
- * 有約定日期就是待辦（待處理，到期提醒，直到標為完成）；沒有日期只是單純記錄，不提醒。
- * 新增時列出這個專案目前的待處理事項，可以順便勾選標為已完成（與新紀錄同一個交易）。
+ * 新增／編輯一筆跟進紀錄。主旨寫約好要做的事，紀錄只有一個時間點：行程日期與時間（都選填，時間要先有日期；記錄時間由系統自動帶入）。
+ * 有行程日期就是待辦（待處理，到期提醒，直到標為完成）；沒有日期只是單純記錄，不提醒。
+ * 新增時列出這個專案目前的待處理事項（逾期、今天到期的會標示），可以順便勾選標為已完成（與新紀錄同一個交易）。
  * 對象可從專案客戶的聯絡人選（由後端依關鍵字搜尋），也可直接輸入姓名。
  * 前端檢查只是提示，最終以 API 的驗證為準。
  */
@@ -21,6 +21,8 @@ import {
   type FollowUpProjectState,
   type FollowUpType,
 } from '@/shared/services/followup-service';
+import ReminderTag from '@/app/components/ReminderTag.vue';
+import { followUpTag } from '@/shared/utils/project-overview';
 
 const props = defineProps<{ open: boolean; projectId: string; record: FollowUp | null; pending: FollowUp[] }>();
 const emit = defineEmits<{ close: []; saved: [state: FollowUpProjectState] }>();
@@ -131,6 +133,12 @@ function disabledNext(day: Dayjs) {
 // 只有新增時才能順便完成別筆；編輯自己這筆時它本身不在選項裡，也不會出現。
 const completable = computed(() => (props.record ? [] : props.pending));
 
+// 只標示需要注意的：逾期與今天到期；其他待辦不加標籤，避免一排都是標籤。
+function dueTag(item: FollowUp) {
+  const tag = followUpTag(item.nextFollowUpOn, '');
+  return tag.variant === 'overdue' || tag.variant === 'today' ? tag : null;
+}
+
 async function save() {
   if (!form.summary.trim()) {
     message.warning('請輸入主旨');
@@ -170,9 +178,9 @@ async function save() {
       </a-form-item>
       <a-row :gutter="12">
         <a-col :xs="24" :sm="12">
-          <a-form-item label="約定日期" extra="有填日期就是待辦，到期會提醒；時間選填。不填日期就只是單純記錄">
+          <a-form-item label="行程日期" extra="日期、時間選填；有填日期會列為待辦並於到期提醒，沒填則是一般紀錄。">
             <div class="when">
-              <a-date-picker v-model:value="form.nextFollowUpOn" :disabled-date="disabledNext" placeholder="約好的日期" class="when-date" />
+              <a-date-picker v-model:value="form.nextFollowUpOn" :disabled-date="disabledNext" placeholder="選擇日期" class="when-date" />
               <a-time-picker v-model:value="form.nextFollowUpTime" format="HH:mm" :disabled="!form.nextFollowUpOn" placeholder="時間" class="when-time" />
             </div>
             <a-space wrap :size="4" class="quick">
@@ -201,11 +209,17 @@ async function save() {
       <a-form-item label="內容">
         <a-textarea v-model:value="form.content" :maxlength="4000" show-count :auto-size="{ minRows: 3, maxRows: 10 }" placeholder="談話重點、客戶需求等細節" />
       </a-form-item>
-      <a-form-item v-if="completable.length" label="順便標為已完成" extra="這次記錄的就是下面哪一件事做完了，勾選後會一起標為已完成。">
+      <div v-if="completable.length" class="complete-box">
+        <div class="complete-title">順便標為已完成</div>
+        <div class="complete-hint">勾選的待辦，會在儲存時一併標為已完成。</div>
         <a-checkbox-group v-model:value="form.completeIds" class="completable">
-          <a-checkbox v-for="item in completable" :key="item.id" :value="item.id">{{ followUpWhen(item.nextFollowUpOn, item.nextFollowUpTime) }}　{{ item.summary }}</a-checkbox>
+          <a-checkbox v-for="item in completable" :key="item.id" :value="item.id" class="complete-item">
+            <span class="complete-when">{{ followUpWhen(item.nextFollowUpOn, item.nextFollowUpTime) }}</span>
+            <span class="complete-summary">{{ item.summary }}</span>
+            <ReminderTag v-if="dueTag(item)" :variant="dueTag(item)!.variant">{{ dueTag(item)!.text }}</ReminderTag>
+          </a-checkbox>
         </a-checkbox-group>
-      </a-form-item>
+      </div>
     </a-form>
   </a-modal>
 </template>
@@ -226,12 +240,49 @@ async function save() {
 .quick {
   margin-top: 6px;
 }
+.complete-box {
+  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+.complete-title {
+  font-weight: 500;
+}
+.complete-hint {
+  margin: 2px 0 10px;
+  font-size: 12px;
+  color: #8c8c8c;
+}
 .completable {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+  width: 100%;
 }
 .completable :deep(.ant-checkbox-wrapper) {
   margin-inline-start: 0;
+}
+/* 勾選框後面的文字拉滿整列：日期固定寬、主旨可伸縮、逾期標籤靠右。 */
+.complete-item :deep(.ant-checkbox + span) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+}
+.complete-item {
+  width: 100%;
+}
+.complete-when {
+  flex: 0 0 132px;
+  font-variant-numeric: tabular-nums;
+  color: #595959;
+}
+.complete-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

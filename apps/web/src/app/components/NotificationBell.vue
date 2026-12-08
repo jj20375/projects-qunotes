@@ -91,7 +91,7 @@ function itemTitle(item: NotificationItem): string {
             <div v-if="item.followUpSubject" class="subject">{{ item.followUpSubject }}</div>
             <div class="meta">
               <template v-if="item.type === 'followup_due'">
-                {{ item.project?.clientName }} ・ 約定 {{ item.dueOn }}
+                {{ item.project?.clientName }} ・ 行程 {{ item.dueOn }}
                 <a-tag color="red" class="tag app-display-tag">{{ statusText(item) }}</a-tag>
                 <a-button v-if="canComplete && item.followUpId" size="small" type="link" class="done" :loading="complete.isPending.value && complete.variables.value === item.followUpId" @click.stop="complete.mutate(item.followUpId)">完成</a-button>
               </template>

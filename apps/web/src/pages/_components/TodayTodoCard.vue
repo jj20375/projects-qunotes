@@ -69,7 +69,7 @@ async function complete(row: FollowUpTodoRow) {
 
 const col = dataColumns<FollowUpTodoRow>();
 const columns = [
-  col.accessor('nextFollowUpOn', { header: '約定日期', meta: { width: 150 } }),
+  col.accessor('nextFollowUpOn', { header: '行程日期', meta: { width: 150 } }),
   col.accessor('nextAction', { header: '要做的事' }),
   col.accessor('name', { header: '專案' }),
   col.accessor('clientName', { header: '客戶', meta: { width: 140 } }),
