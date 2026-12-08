@@ -242,6 +242,13 @@ const growthText = computed(() => {
 
 <template>
   <a-space direction="vertical" :size="16" style="width: 100%">
+    <!-- 待核准報價是待辦，放在篩選列上方；篩選列緊貼在它控制的指標與圖表正上方。 -->
+    <PendingApprovalsCard
+      v-if="data && canApproveQuotes && (data.pendingApprovalsCount ?? 0) > 0"
+      :department-id="filters.departmentId"
+      :owner-user-id="filters.ownerUserId"
+    />
+
     <a-card :bordered="false" :body-style="{ padding: '12px 16px' }">
       <div class="filters">
         <a-space wrap>
@@ -278,12 +285,6 @@ const growthText = computed(() => {
     <a-skeleton v-else-if="!data" active />
     <template v-else>
       <a-alert v-if="!data.canViewAmount" type="info" show-icon message="您沒有檢視金額的權限，以下只顯示案件數。" />
-
-      <PendingApprovalsCard
-        v-if="canApproveQuotes && (data.pendingApprovalsCount ?? 0) > 0"
-        :department-id="filters.departmentId"
-        :owner-user-id="filters.ownerUserId"
-      />
 
       <div class="kpis">
         <template v-if="data.canViewAmount">
