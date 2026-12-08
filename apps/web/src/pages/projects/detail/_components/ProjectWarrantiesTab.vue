@@ -67,7 +67,8 @@ function open(row: Warranty | null) {
     form,
     row
       ? { ...row, period: [dayjs(row.startDate), dayjs(row.endDate)], returnedOn: row.promissoryNoteReturnedOn ? dayjs(row.promissoryNoteReturnedOn) : null }
-      : { period: [dayjs(), dayjs().add(1, 'year').subtract(1, 'day')], hasPromissoryNote: false, returnedOn: null },
+      : // 新增時預設勾選附保固本票；不需要的人再取消勾選。
+        { period: [dayjs(), dayjs().add(1, 'year').subtract(1, 'day')], hasPromissoryNote: true, returnedOn: null },
   );
   formOpen.value = true;
 }
