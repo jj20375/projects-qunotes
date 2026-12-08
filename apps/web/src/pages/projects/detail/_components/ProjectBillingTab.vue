@@ -113,7 +113,7 @@ function termState(term: OrderPaymentTerm): { text: string; color: string } {
   if (term.remaining > 0) return { text: `餘 ${formatMoney(term.remaining)}`, color: 'blue' };
   const activeLines = term.shipments.filter((line) => line.counted);
   const allDelivered = activeLines.length > 0 && activeLines.every((line) => line.status === 'delivered');
-  return allDelivered ? { text: '已簽收完畢', color: 'green' } : { text: '已出齊', color: 'cyan' };
+  return allDelivered ? { text: '已簽收', color: 'green' } : { text: '已出齊', color: 'cyan' };
 }
 
 const summary = computed(() => ordersQuery.data.value?.billingSummary);
@@ -211,7 +211,6 @@ const vars = computed(() => ({
             <div class="kpi-label">已出貨金額</div>
             <div class="kpi-val">NT$ {{ formatMoney(shippedTotal) }}</div>
             <div class="kpi-sub">未稅 NT$ {{ formatMoney(shippedNet) }}</div>
-            <div class="kpi-sub">依未取消出貨單認列入帳（含稅）</div>
           </div>
         </div>
 
@@ -221,7 +220,6 @@ const vars = computed(() => ({
             <div class="kpi-label">已開票金額</div>
             <div class="kpi-val">NT$ {{ formatMoney(invoicedTotal) }}</div>
             <div class="kpi-sub">未稅 NT$ {{ formatMoney(invoicedNet) }}</div>
-            <div class="kpi-sub">對應已出貨金額核對開票</div>
           </div>
         </div>
 
@@ -321,21 +319,18 @@ const vars = computed(() => ({
               <span class="num" :class="{ cancelled: record.status === 'cancelled' }">
                 NT$ {{ formatMoney(record.total) }}
               </span>
-              <div v-if="record.status === 'cancelled'" class="sub-meta">不計入總額</div>
             </template>
 
             <template v-else-if="columnId === 'shippedTotal'">
               <span class="num" :class="{ 'green-text strong': record.shippedTotal > 0 }">
                 NT$ {{ formatMoney(record.shippedTotal) }}
               </span>
-              <div class="sub-meta">未稅 {{ formatMoney(record.shippedNet) }}</div>
             </template>
 
             <template v-else-if="columnId === 'invoicedAmount'">
               <span class="num" :class="{ 'blue-text strong': (record.invoicedAmount ?? 0) > 0 }">
                 NT$ {{ formatMoney(record.invoicedAmount ?? 0) }}
               </span>
-              <div class="sub-meta">未稅 {{ formatMoney(record.invoicedNet ?? 0) }}</div>
               <div v-if="(record.overInvoicedAmount ?? 0) > 0" class="err-sub">多開 {{ formatMoney(record.overInvoicedAmount ?? 0) }}</div>
             </template>
 
@@ -558,8 +553,9 @@ const vars = computed(() => ({
   min-width: 0;
 }
 .kpi-label {
-  font-size: 12px;
-  color: #595959;
+  font-size: 14px;
+  font-weight: 500;
+  color: #1f2937;
 }
 .kpi-val {
   font-size: 20px;
@@ -568,13 +564,16 @@ const vars = computed(() => ({
   font-variant-numeric: tabular-nums;
   color: #1f2937;
 }
-.green .kpi-val {
+.green .kpi-val,
+.green .kpi-label {
   color: #237804;
 }
-.blue .kpi-val {
+.blue .kpi-val,
+.blue .kpi-label {
   color: #0958d9;
 }
-.amber .kpi-val {
+.amber .kpi-val,
+.amber .kpi-label {
   color: #ad4e00;
 }
 .kpi-sub {

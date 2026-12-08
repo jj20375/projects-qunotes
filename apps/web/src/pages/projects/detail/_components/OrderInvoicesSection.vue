@@ -149,8 +149,8 @@ const columns = computed(() => [
   ...(props.allProjectMode ? [col.accessor('orderNo', { header: '對應訂單', meta: { width: 130 } })] : []),
   col.accessor('salesAmount', { header: '未稅金額', meta: { width: 120, align: 'right' } }),
   col.accessor('totalAmount', { header: '含稅金額', meta: { width: 120, align: 'right' } }),
-  col.display({ id: 'attachments', header: '附件', meta: { width: 185 } }),
-  col.display({ id: 'ops', header: '操作', meta: { width: 110, align: 'right' } }),
+  col.display({ id: 'attachments', header: '附件', meta: { width: 185, align: 'center' } }),
+  col.display({ id: 'ops', header: '操作', meta: { width: 110, align: 'center' } }),
 ]);
 
 const sectionTitle = computed(() => {

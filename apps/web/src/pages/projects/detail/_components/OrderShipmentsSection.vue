@@ -112,10 +112,10 @@ const col = dataColumns<Shipment>();
 const columns = [
   col.accessor('shipmentNo', { header: '出貨單號', meta: { width: 135 } }),
   col.accessor('shipDate', { header: '出貨日期 (營收月)', meta: { width: 130 } }),
+  col.accessor('status', { header: '狀態', meta: { width: 86 } }),
   col.accessor('netAmount', { header: '未稅金額', meta: { width: 110, align: 'right' } }),
   col.accessor('totalAmount', { header: '含稅金額', meta: { width: 110, align: 'right' } }),
-  col.accessor('status', { header: '狀態', meta: { width: 86 } }),
-  col.display({ id: 'attachments', header: '附件', meta: { width: 175 } }),
+  col.display({ id: 'attachments', header: '附件', meta: { width: 175, align: 'center' } }),
   col.display({ id: 'ops', header: '操作', meta: { width: 76, align: 'center' } }),
 ];
 
