@@ -316,6 +316,7 @@ const vars = computed(() => ({
                       </span>
                       <span class="num">
                         <a-input-number
+                          v-if="term.available > 0"
                           v-model:value="amounts[term.id]"
                           :min="0"
                           style="width: 100%"
