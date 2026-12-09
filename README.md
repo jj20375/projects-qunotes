@@ -58,6 +58,7 @@ npm run dev:web         # http://127.0.0.1:4341
 - [AGENTS.md](./AGENTS.md)：開發與代理人總則
 - [docs/system-architecture.md](./docs/system-architecture.md)：系統架構、主要流程、API、開發階段
 - [docs/permissions-and-data-scope.md](./docs/permissions-and-data-scope.md)：身分、權限、個人權限與資料範圍
+- [docs/user-manual/README.md](./docs/user-manual/README.md)：系統使用手冊（含截圖）；專案明細的金額與名詞對照見 [project-amounts.md](./docs/user-manual/project-amounts.md)
 - [docs/showcase-demo.md](./docs/showcase-demo.md)：對客戶展示的帳號、資料與展示流程；`npm run demo:reset` 重置
 - [docs/database-planning.md](./docs/database-planning.md)：資料庫規劃與 ER 圖
 - [docs/database-schema.sql](./docs/database-schema.sql)：MariaDB DDL 草稿
