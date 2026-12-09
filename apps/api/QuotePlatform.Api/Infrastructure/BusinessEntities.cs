@@ -10,7 +10,7 @@ public interface ISoftDelete
     DateTimeOffset? DeletedAt { get; set; }
 }
 
-/// <summary>客戶（報價對象，由美達特的商家機制轉化）；不登入系統。</summary>
+/// <summary>客戶（報價對象）；不登入系統。</summary>
 public sealed class Client : ICompanyOwned, ISoftDelete
 {
     /// <summary>客戶唯一識別碼。</summary>

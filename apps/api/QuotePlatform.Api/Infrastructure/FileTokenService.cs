@@ -9,7 +9,7 @@ namespace QuotePlatform.Api.Infrastructure;
 public sealed record FileTokenPayload(string Kind, Guid FileId, string StorageKey, long FileSize, string ContentType, string FileName, bool Inline, long ExpiresAtUnix);
 
 /// <summary>
-/// 簽發 file-server 的上傳／下載 token：<c>base64(JSON).hex(HMAC-SHA256)</c>（與美達特 media-server 相同格式）。
+/// 簽發 file-server 的上傳／下載 token：<c>base64(JSON).hex(HMAC-SHA256)</c>，格式須與 file-server 的 <c>token.mjs</c> 一致。
 /// </summary>
 /// <remarks>
 /// file-server 不連資料庫，能存取哪個檔案完全由這裡簽入的 fileId 與 storageKey 決定；

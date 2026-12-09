@@ -22,14 +22,14 @@ DDL 草稿見 [database-schema.sql](./database-schema.sql)；實作時以 EF Cor
 
 ## 1. 部署與隔離
 
-- **不另建 MariaDB container**：沿用美達特的共用 MariaDB（Mac 為 `shared-mariadb`／`127.0.0.1:9529`，demo／VPS 為 `central-mariadb`），container 內以主機名稱 `mariadb` 連線，詳見 [system-architecture.md 第 9 節](./system-architecture.md#9-部署與資料庫連線沿用美達特-shared-db)。
-- 在共用 MariaDB 上只建立本系統自己的資料庫 `quote_platform` 與帳號 `quote_app`（只授權 `quote_platform.*`）；**不得**連線或授權任何美達特 `metat_*` 資料庫。API 不持有 root 密碼。
-- 備份只處理 `quote_` 開頭的資料庫；美達特的備份腳本只備 `metat_`，不會涵蓋本系統。
+- **不另建 MariaDB container**：使用主機上的共用 MariaDB（Mac 為 `shared-mariadb`／`127.0.0.1:9529`，demo／VPS 為 `central-mariadb`），container 內以主機名稱 `mariadb` 連線，詳見 [system-architecture.md 第 9 節](./system-architecture.md#9-部署與資料庫連線共用-mariadb)。
+- 在共用 MariaDB 上只建立本系統自己的資料庫 `quote_platform` 與帳號 `quote_app`（只授權 `quote_platform.*`）；**不得**連線或授權其他資料庫。API 不持有 root 密碼。
+- 備份只處理 `quote_` 開頭的資料庫；共用 MariaDB 上其他系統的備份不會涵蓋本系統。
 - 單一資料庫、多公司共用：所有業務表都有 `CompanyId`，由 JWT 的 `company_id` 決定範圍。
 - EF Core：業務 entity 實作 `ICompanyOwned`，`QuoteDbContext` 對其設定 Global Query Filter `e.CompanyId == scope.CompanyId`；`SaveChanges` 攔截器在新增時填入 `CompanyId`、修改時拒絕變更 `CompanyId`。
 - platform scope 的維運查詢要跨公司時，必須明確呼叫 `IgnoreQueryFilters()` 並寫 audit。
 
-## 2. 命名與型別慣例（沿用美達特）
+## 2. 命名與型別慣例
 
 | 項目 | 慣例 |
 |---|---|
@@ -115,13 +115,13 @@ erDiagram
 |---|---|
 | `users` | 登入帳號。`Account` 唯一；`SystemRoleId` 只指向 platform role；`AuthVersion` 為 token 撤銷版本；`FailedLoginCount`、`LockedUntil` 供登入鎖定 |
 | `refresh_tokens` | 只存 `TokenHash`（唯一）；`RevokedAt`、`ReplacedById` 支援輪替與重用偵測 |
-| `companies` | 公司（美達特 customers）。`Slug` 唯一；`RootAdminMembershipId` 指向受保護的主管理員；`IsRoleCrudConfigurationEnabled`、`IsRoleOptionConfigurationEnabled` 同美達特；`EnglishName`、`Phone`、`Address`、`LogoFileId` 印在報價單抬頭（公司參數頁維護，Logo 檔案存在 `{companyId}/logo/{fileId}`，不建 attachment） |
+| `companies` | 公司（登入租戶）。`Slug` 唯一；`RootAdminMembershipId` 指向受保護的主管理員；`IsRoleCrudConfigurationEnabled`、`IsRoleOptionConfigurationEnabled` 控制公司能否自訂角色的 CRUD 與子功能；`EnglishName`、`Phone`、`Address`、`LogoFileId` 印在報價單抬頭（公司參數頁維護，Logo 檔案存在 `{companyId}/logo/{fileId}`，不建 attachment） |
 | `company_settings` | 一對一：預設稅率、幣別、報價有效天數、預設條款（一條一行、不含編號）、PDF 表頭、會計年度起始月、報價單號規則 `QuoteNumberPattern`（預設 `Q{yyyy}{MM}-{seq:4}`） |
-| `departments` | 部門樹（美達特 tenants），`ParentId` 自關聯 |
+| `departments` | 部門樹，`ParentId` 自關聯 |
 | `department_closure` | PK(`AncestorId`,`DescendantId`)，`Depth = 0` 為自身；索引(`AncestorId`,`Depth`)、(`DescendantId`,`Depth`) |
 | `company_memberships` | 使用者在公司的身分。unique(`CompanyId`,`UserId`)；`DataScopeOverride` 可覆寫角色的資料範圍 |
 | `roles` | `CompanyId` 為空表示系統內建；`Scope`、`DataScope`；unique(`CompanyId`,`Code`)。NULL 不觸發 unique，系統內建角色的 `Code` 唯一由 Seeder 與 Service 保證 |
-| `permissions` | 權限目錄（同美達特 `PlatformPermission`）：`Code` 唯一、`ParentId` 樹、`RoutePath`、`IsMenu`、`SubFeaturesJson` |
+| `permissions` | 權限目錄：`Code` 唯一、`ParentId` 樹、`RoutePath`、`IsMenu`、`SubFeaturesJson` |
 | `role_permissions` | PK(`RoleId`,`PermissionId`)；`PerCreate/Read/Update/Delete`、`OptionsJson` |
 | `user_permissions` | 個人權限。unique(`CompanyId`,`UserId`,`PermissionId`,`Effect`)；`Effect` = grant／deny；`ExpiresAt` 支援臨時授權 |
 | `audit_logs` | `EntityType`、`EntityId`、`Action`、`BeforeJson`、`AfterJson`、`Ip`；索引(`CompanyId`,`EntityType`,`EntityId`)、(`CompanyId`,`CreatedAt`) |
@@ -186,7 +186,7 @@ erDiagram
 | 資料表 | 用途與主要約束 |
 |---|---|
 | `files` | 檔案 metadata，本體在 MinIO；`StorageKey` 唯一 |
-| `upload_sessions` | 同美達特 `media_upload_sessions`，chunk 清單只存在 file-server 的 manifest |
+| `upload_sessions` | 上傳 session（申請上傳到 file-server 回呼完成之間的狀態） |
 | `attachments` | 多型關聯：`OwnerType` = project／quote／order／warranty／invoice／client，`OwnerId` 為對應 Id；索引(`CompanyId`,`OwnerType`,`OwnerId`)。因為多型無法建 FK，由 Service 驗證 Owner 存在且在資料範圍內 |
 
 ### 4.7 虛擬辦公室

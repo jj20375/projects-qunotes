@@ -1,6 +1,6 @@
 /**
  * @file server.mjs
- * 專案報價管理系統的檔案服務（由美達特 media-server 精簡而來）。
+ * 專案報價管理系統的檔案服務。
  *
  * 職責：
  * - PUT /files/uploads/:fileId：以 API 簽發的上傳 token 接收檔案（單次串流，上限由 token 的 fileSize 決定），
@@ -9,7 +9,7 @@
  *
  * 安全邊界：
  * - 不連資料庫；可存取哪個檔案完全由 API 簽入 token 的 fileId 與 storageKey 決定，路徑參數只用來比對。
- * - 與美達特不同，不做分段上傳：專案附件多為數 MB 的掃描檔，單次上傳較簡單；需要時可沿用美達特的 upload-manifest。
+ * - 不做分段上傳：專案附件多為數 MB 的掃描檔，單次上傳較簡單；日後需要大檔時再加入分段上傳。
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';

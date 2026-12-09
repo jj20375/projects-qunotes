@@ -1,12 +1,12 @@
 # 專案報價管理系統 compose stack（不含 MariaDB）
 #
-# MariaDB 沿用主機上的共用 container（美達特的 shared-db／central-mariadb），
+# MariaDB 沿用主機上的共用 container（shared-db／central-mariadb），
 # 必須疊上 docker-compose.shared-db.yml 才能連到資料庫，所以不要直接下 docker compose：
 #   部署：./deploy/deploy.sh --environment=<development|demo|production>
 #   維運：./deploy/dc.sh ps | logs -f api（自動帶上 overlay 與 deploy/.env）
 # 各環境差異放在 deploy/.env.<環境>；流程見 deploy/DEPLOY-FLOW.md。
 #
-# 檔案本體由 file-server 存在 MinIO（獨立 bucket 與帳號，不與美達特共用）。
+# 檔案本體由 file-server 存在 MinIO（獨立 bucket 與帳號，不與其他系統共用）。
 name: quote-platform
 
 # Docker 預設的 json-file 日誌不會輪替，demo／正式機長期跑會把磁碟塞滿。

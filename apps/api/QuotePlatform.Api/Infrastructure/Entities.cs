@@ -87,7 +87,7 @@ public sealed class RefreshToken
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
-/// <summary>公司：登入租戶與資料隔離單位（美達特的商家）。</summary>
+/// <summary>公司：登入租戶與資料隔離單位。</summary>
 public sealed class Company
 {
     /// <summary>公司唯一識別碼。</summary>
@@ -164,7 +164,7 @@ public sealed class CompanySetting : ICompanyOwned
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
-/// <summary>部門樹節點（美達特的 tenants），決定資料範圍。</summary>
+/// <summary>部門樹節點，決定資料範圍。</summary>
 public sealed class Department : ICompanyOwned
 {
     /// <summary>部門唯一識別碼。</summary>
@@ -285,7 +285,7 @@ public sealed class Role
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
-/// <summary>權限目錄節點（同美達特 PlatformPermission）。</summary>
+/// <summary>權限目錄節點：資源代碼、樹狀階層、選單路由與子功能。</summary>
 public sealed class Permission
 {
     /// <summary>權限唯一識別碼。</summary>

@@ -8,7 +8,7 @@ namespace QuotePlatform.Api.Infrastructure;
 /// 可重複執行的 Seeder：權限目錄、系統角色、admin 系統帳號，以及（開發／展示環境）smoke 測試用的 demo 公司與對客戶展示用的 showcase 公司。
 /// </summary>
 /// <remarks>
-/// 與美達特不同，admin 密碼只在帳號不存在時設定，之後重跑 Seeder 不會把密碼改回預設值。
+/// admin 密碼只在帳號不存在時設定，之後重跑 Seeder 不會把密碼改回預設值。
 /// </remarks>
 public sealed class QuoteSeeder(QuoteDbContext db, CompanyProvisioner provisioner, CompanyContext companyContext, AuditService audit, ShowcaseSeeder showcase, ShowcaseComplexProject complexProject, IOptions<QuoteOptions> options, ILogger<QuoteSeeder> logger)
 {

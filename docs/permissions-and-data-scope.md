@@ -5,8 +5,8 @@
 | 名詞 | 說明 |
 |---|---|
 | 使用者（user） | 登入主體，同一帳號可屬於多間公司 |
-| 公司（company） | 登入租戶，資料隔離單位（美達特的商家） |
-| 部門（department） | 公司內的樹狀組織，決定資料範圍（美達特的商家節點） |
+| 公司（company） | 登入租戶，資料隔離單位 |
+| 部門（department） | 公司內的樹狀組織，決定資料範圍 |
 | 客戶（client） | 報價對象，只是資料，不登入 |
 | 權限（permission） | 資源 × CRUD action × 子功能 option |
 | 資料範圍（data scope） | 能對「哪些專案」操作 |
@@ -30,7 +30,7 @@
 
 ### 授權流程
 
-1. `POST /api/auth/login`：驗證帳密（沿用美達特 `LoginAttemptGuard` 鎖定與驗證碼）；系統帳號預設 platform scope，一般帳號預設第一個有效 membership。
+1. `POST /api/auth/login`：驗證帳密（`LoginAttemptGuard` 鎖定與驗證碼）；系統帳號預設 platform scope，一般帳號預設第一個有效 membership。
 2. 回傳 access token（30 分鐘）與 refresh token（14 天，HttpOnly cookie，資料庫只存 hash）。
 3. `POST /api/auth/refresh`：輪替 refresh token（舊 token 標記 `RevokedAt`、`ReplacedById`），以目前 scope 重新計算 grants。若偵測已撤銷的 refresh token 被重用，撤銷該使用者全部 refresh token。
 4. `GET /api/auth/scopes`、`POST /api/auth/scopes/select`：列出／切換公司，重新簽發 token。
@@ -40,7 +40,7 @@
 
 ## 3. 權限模型
 
-沿用美達特三層：
+權限分三層：
 
 ```json
 {
@@ -64,7 +64,7 @@
 - 以 action 與 option 為單位計算，例如角色有 `quotes:read,update`，個人禁止 `quotes:update`，結果只剩 `read`。
 - 禁止優先於加權。
 - 個人權限可設 `ExpiresAt`，做臨時授權（例如代理職務）。
-- 任何 company scope 的有效 grant 都不得超過系統角色 `company-admin`（沿用美達特 `CustomerRolePermissionCeilingRules`）。
+- 任何 company scope 的有效 grant 都不得超過系統角色 `company-admin`（`PermissionGrantRules.Restrict`）。
 - 授予個人權限需要 `company.users:update` + `assign_permission`，且授予者不得把自己沒有的權限給別人。
 
 ### 3.2 權限目錄（seed）
@@ -186,7 +186,7 @@
 
 ## 5. 後台 UI
 
-- `route-manifest.ts` 定義路由、required permission、action 與 options（沿用美達特）。
+- `route-manifest.ts` 定義路由、required permission、action 與 options。
 - 左側選單由 `GET /api/auth/menu` 依 `read` grants 產生。
 - `AuthGate`：沒有 token → 401 導向登入；權限不足 → 403 頁面。
 - `PermissionGate`：控制按鈕顯示。

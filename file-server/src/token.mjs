@@ -1,6 +1,6 @@
 /**
  * @file token.mjs
- * 檔案服務的存取 Token 驗證（沿用美達特 media-server）
+ * 檔案服務的存取 Token 驗證（格式須與 API 的 FileTokenService 一致）
  *
  * 職責說明：
  * 提供 verifyToken 函式用於檢驗與解密由 API 核發的 HMAC 簽章 Token（Infrastructure/FileTokenService.cs）。

@@ -90,7 +90,7 @@ if (quoteOptions.FileCallbackSecret.Length < 16 || quoteOptions.FileCallbackSecr
 var publicBasePath = quoteOptions.PublicBasePath.Trim().Trim('/');
 if (publicBasePath.Length > 0 && !System.Text.RegularExpressions.Regex.IsMatch(publicBasePath, "^[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*$"))
     throw new InvalidOperationException($"Quote__PublicBasePath 格式錯誤：{quoteOptions.PublicBasePath}（例如 /quote-platform/app，只能有英數字與 . _ ~ -）。");
-// 不提供預設連線字串：避免沒帶環境變數時誤連 Mac 上 3306 的 metat-vps-copy-db。
+// 不提供預設連線字串：避免沒帶環境變數時誤連 Mac 上 3306 的另一套資料庫。
 var connectionString = builder.Configuration.GetConnectionString("Quote");
 if (string.IsNullOrWhiteSpace(connectionString)) throw new InvalidOperationException("ConnectionStrings__Quote 未設定。");
 
@@ -238,7 +238,7 @@ app.MapControllers();
 // 長連線不會重新驗證 JWT；token 過期（含登出後仍有效的舊 token）時由伺服器關閉連線，前端以 accessTokenFactory 帶新 token 重連。
 app.MapHub<OfficeHub>(OfficeHub.Path, options => options.CloseOnAuthenticationExpiration = true);
 
-// migration／Seeder 只看明確的 opt-in 旗標，不綁 ASPNETCORE_ENVIRONMENT（沿用美達特的教訓）。
+// migration／Seeder 只看明確的 opt-in 旗標，不綁 ASPNETCORE_ENVIRONMENT，避免環境名稱設錯就在正式機自動改 schema 或重設資料。
 if (quoteOptions.MigrateOnStart || quoteOptions.BootstrapOnStart || seedOnly || resetDemo)
 {
     using var scope = app.Services.CreateScope();

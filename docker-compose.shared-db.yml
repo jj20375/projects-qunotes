@@ -1,4 +1,4 @@
-# 共用 MariaDB overlay（沿用美達特 docker-compose.shared-db.yml 的做法）
+# 共用 MariaDB overlay
 #
 # api 加入主機上共用 MariaDB 的 Docker network，以主機名稱 `mariadb` 連線：
 #   - Mac 開發機：shared-mariadb，network `shared-db`（container 在該 network 上的別名就是 mariadb）
@@ -13,7 +13,7 @@ services:
       - central-db
 
 volumes:
-  # 與美達特相同：正式環境 MinIO 資料落在 ${DATA_ROOT} 底下的具名目錄，可直接 rsync 備份。
+  # 正式環境 MinIO 資料落在 ${DATA_ROOT} 底下的具名目錄，可直接 rsync 備份。
   minio-data:
     driver: local
     driver_opts:

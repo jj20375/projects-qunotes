@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 在共用 MariaDB 上建立 quote_platform 資料庫與 quote_app 帳號（沿用美達特 deploy/ensure-shared-db.sh 的做法）。
+# 在共用 MariaDB 上建立 quote_platform 資料庫與 quote_app 帳號，可重複執行。
 #
 # 可重複執行：IF NOT EXISTS，並每次把 quote_app 密碼重設為 deploy/.env 的 DB_PASSWORD。
 # quote_app 只授權 quote_platform.*；root 密碼只在這支腳本使用，不交給 API container。

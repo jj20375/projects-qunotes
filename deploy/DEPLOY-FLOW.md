@@ -95,7 +95,7 @@ demo 機對外是 `https://<網域>/quote-platform/app/`：Windows 主機的 IIS
 
 1. `deploy/.env.demo`：`APP_BASE_PATH=/quote-platform/app`、`REFRESH_COOKIE_SECURE=true`、`WEB_BIND=0.0.0.0`。
 2. 在 demo 機部署：`./deploy/deploy.sh --environment=demo`（前端依前綴建置，cookie Path 也帶前綴）。
-3. IIS：在網站上「新增應用程式」，別名 `quote-platform`（只有這一段，`app` 由 web.config 的規則比對），實體路徑指向空資料夾（例如 `C:\inetpub\quote-platform-proxy`），放入 `deploy/iis/web.config`。前置需求寫在該檔開頭（URL Rewrite、ARR 的 Enable proxy、WebSocket 功能；美達特已用過同一台 IIS，通常都已具備）。
+3. IIS：在網站上「新增應用程式」，別名 `quote-platform`（只有這一段，`app` 由 web.config 的規則比對），實體路徑指向空資料夾（例如 `C:\inetpub\quote-platform-proxy`），放入 `deploy/iis/web.config`。前置需求寫在該檔開頭（URL Rewrite、ARR 的 Enable proxy、WebSocket 功能；同一台 IIS 若已有其他反向代理站台，通常都已具備）。
 4. 驗證：先在 VM 上 `curl -I http://127.0.0.1:8096/login` 確認容器回 200，再從瀏覽器開 `https://<網域>/quote-platform/app/` 登入、換頁、開附件、進虛擬辦公室。也測一次只輸入 `https://<網域>/quote-platform/`，應被帶到 `/quote-platform/app`。
 5. 真實 IP：照 `.env.demo` 的註解找出 IIS 主機的 IP，填進 `TRUSTED_PROXY_CIDR`（`<IP>/32`）後重新部署。
 
@@ -138,7 +138,7 @@ demo 機對外是 `https://<網域>/quote-platform/app/`：Windows 主機的 IIS
 
 ## 前置反向代理（HTTPS）
 
-web 容器只綁 `WEB_BIND:WEB_PORT`（預設 `127.0.0.1:8096`），由前面的 nginx 終止 TLS 後轉發。與美達特不同、需要特別交代的設定：
+web 容器只綁 `WEB_BIND:WEB_PORT`（預設 `127.0.0.1:8096`），由前面的 nginx 終止 TLS 後轉發。需要特別交代的設定：
 
 ```nginx
 client_max_body_size 20m;            # 檔案上傳上限
@@ -188,7 +188,7 @@ proxy_set_header X-Forwarded-Proto $scheme;
 | 症狀 | 常見原因 |
 |---|---|
 | 容器啟動即 `exec format error` | 映像不是 amd64。回開發機重跑 `export-images.sh`（它會在打包前擋下） |
-| `export-images.sh` 拉不到 `minio/minio`（Docker Hub 說倉庫不存在、quay 回 401） | MinIO 官方已不再公開發布映像。需要一份 amd64 版：從已打包過它的映像包（例如美達特的 `metat-images-*.tar.gz`，內含 `minio/minio:latest`）只取出該映像，改標成 `minio/minio:${MINIO_TAG}` 載入本機。不要整包 `docker load`，會覆蓋本機同名標籤。載入後 `export-images.sh` 會自動採用，只需做一次。 |
+| `export-images.sh` 拉不到 `minio/minio`（Docker Hub 說倉庫不存在、quay 回 401） | MinIO 官方已不再公開發布映像。需要一份 amd64 版：從其他已打包過它的映像包（內含 `minio/minio:latest`）只取出該映像，改標成 `minio/minio:${MINIO_TAG}` 載入本機。不要整包 `docker load`，會覆蓋本機同名標籤。載入後 `export-images.sh` 會自動採用，只需做一次。 |
 | 上傳附件或 Logo 回 500，訊息「檔案服務發生錯誤。」 | file-server 以 `node` 身分執行，暫存 volume 若由舊版映像以 root 建立就寫不進去。用新版映像重新部署通常會自動修正；`deploy.sh` 仍擋下時照它的提示刪除 `quote-platform_file-tmp` 後重跑 |
 | 經 IIS 開啟頁面但樣式全裂、Console 一堆 404 | `APP_BASE_PATH` 與 IIS 別名不一致，或改了 `APP_BASE_PATH` 卻沒重新執行 `deploy.sh` |
 | 經 IIS 登入成功，但一陣子後（或換頁時）被登出 | `REFRESH_COOKIE_SECURE=true` 卻用 http 存取，或 `APP_BASE_PATH` 與實際路徑不一致，瀏覽器沒把 refresh cookie 送回來 |

@@ -2,7 +2,7 @@
 -- 用途：作為 EF Core entity 與 migration 的設計依據；正式 schema 以 migration 為準。
 -- 適用：MariaDB 10.11+／11.x
 -- 慣例：Guid = CHAR(36)、UTC 時間 = DATETIME(6)、金額 = DECIMAL(18,2)、數量／單價 = DECIMAL(18,4)
--- 部署：建立在美達特共用 MariaDB（shared-mariadb／central-mariadb）上，不另建 container；
+-- 部署：建立在共用 MariaDB（shared-mariadb／central-mariadb）上，不另建 container；
 --       資料庫與 quote_app 帳號由 deploy/ensure-shared-db 建立，見 docs/system-architecture.md 第 9 節。
 
 CREATE DATABASE IF NOT EXISTS quote_platform

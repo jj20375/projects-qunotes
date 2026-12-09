@@ -1,17 +1,15 @@
 # 系統架構
 
-## 1. 設計來源與差異
+## 1. 設計重點
 
-本系統以美達特多站台管理系統（`../美達特官網`）為參考：
-
-| 項目 | 美達特 | 本系統 |
-|---|---|---|
-| 租戶 | 商家（customer），每商家一個 customer database | 公司（company），**共用單一資料庫**，每列 `CompanyId` 隔離 |
-| 商家節點樹 | `tenants` + `tenant_closure` | 轉為**部門樹** `departments` + `department_closure`，用於資料範圍 |
-| 商家資料 | 商家即登入租戶 | 拆出**客戶（client）**：報價對象資料，不登入 |
-| 權限 | 角色 × 資源 × CRUD × 子功能 | 沿用，並新增**個人權限**與**資料範圍** |
-| Token | access token 重簽 | access token + 可撤銷、可輪替的 refresh token |
-| 媒體 | media-server + MinIO | file-server（精簡版）+ **獨立** MinIO bucket |
+| 項目 | 設計 |
+|---|---|
+| 租戶 | 公司（company），**共用單一資料庫**，每列 `CompanyId` 隔離 |
+| 組織 | **部門樹** `departments` + `department_closure`，用於資料範圍 |
+| 客戶 | **客戶（client）**是報價對象資料，不登入 |
+| 權限 | 角色 × 資源 × CRUD × 子功能，另有**個人權限**與**資料範圍** |
+| Token | access token + 可撤銷、可輪替的 refresh token |
+| 檔案 | file-server + **獨立** MinIO bucket |
 
 ## 2. Repo 結構
 
@@ -53,8 +51,8 @@ flowchart LR
 |---|---|
 | Nginx | 單一入口：`/` 後台靜態檔、`/api` → API、`/files` → file-server |
 | API | JWT 驗證、授權、業務邏輯、PDF／Excel 產生、Dashboard 聚合。另提供 SignalR hub `/api/hubs/office`（虛擬辦公室），上線狀態只存在記憶體，限單一實例；多實例時需加 Redis backplane。 |
-| file-server | 沿用美達特 `media-server/src/token.mjs`、`upload-manifest.mjs`、`range.mjs` 的機制；API 簽發上傳／下載 token，file-server 只驗 token 不讀資料庫 |
-| MariaDB | **沿用美達特的共用 MariaDB**（`DB_MODE=shared`，見第 9 節）；本系統只用自己的資料庫 `quote_platform` 與帳號 `quote_app`，不碰任何 `metat_*` 庫 |
+| file-server | API 簽發上傳／下載 token，file-server 只驗 token 不讀資料庫；支援 Range 下載 |
+| MariaDB | **與主機上其他系統共用 MariaDB container**（`DB_MODE=shared`，見第 9 節）；本系統只用自己的資料庫 `quote_platform` 與帳號 `quote_app`，不碰其他資料庫 |
 | MinIO | 獨立 bucket `quote-files`、獨立 access key；物件 key：`{companyId}/{yyyy}/{MM}/{fileId}` |
 
 ## 4. 關鍵套件
@@ -62,23 +60,22 @@ flowchart LR
 - Excel 讀寫：ClosedXML 0.105（只支援 .xlsx；舊版 .xls 需先另存）
 - PDF：QuestPDF 2026.9（Community 授權，年營收低於 100 萬美元免費，超過需購買商業授權）。2026.9 起預設不讀系統字型且缺字型會直接報錯；目前開啟 `UseSystemFonts`，Docker 映像安裝 `fonts-noto-cjk`（Noto Sans CJK TC），Mac 開發機使用蘋方／黑體。也可用 `Quote__PdfFontDirectory` 指定放 .ttf／.otf 的目錄。QuestPDF 官方建議把字型檔隨程式部署；Noto Sans TC 為 SIL OFL 授權可再散布，但目前尚未下載放入 repo
 - 圖表：ECharts（vue-echarts）
-- 前端版本：Astro 7.4 + `@astrojs/vue` 7.1 + Vue 3.5.44 + Ant Design Vue 4.2 + TanStack Table 9.3（`@tanstack/vue-table`，表格狀態）+ TanStack Query，需要 **Node 24**（根目錄 `.nvmrc`）。比美達特的 Astro 5 新，因為 Astro 5.x 有多個已公告的安全性問題（`npm audit` 會列出），新專案直接從修正後的版本開始。
+- 前端版本：Astro 7.4 + `@astrojs/vue` 7.1 + Vue 3.5.44 + Ant Design Vue 4.2 + TanStack Table 9.3（`@tanstack/vue-table`，表格狀態）+ TanStack Query，需要 **Node 24**（根目錄 `.nvmrc`）。不使用 Astro 5.x，因為該版本有多個已公告的安全性問題（`npm audit` 會列出）。
 - `MySqlConnector` 明確鎖在 2.6.2：Pomelo 9.0.0 預設帶入的 2.4.0 有 GHSA-473q-m89c-ghf8。
 - OCR：Claude API（官方 C# SDK `Anthropic`，預設 `claude-opus-5-5`）或 Gemini API（REST `generateContent`，預設 `gemini-3.8-flash`），以 vision 讀圖片／PDF、structured output 回傳 JSON，接到與 Excel 匯入相同的預覽流程
 
-## 5. 可沿用的美達特程式
+## 5. 共用基礎元件
 
-| 美達特 | 用途 |
+| 元件 | 用途 |
 |---|---|
-| `apps/api/Platform.Api/Infrastructure/SecurityAndProvisioning.cs` 的 `RequestScope`、`JwtTokenService`、`PermissionGrantService`、`PermissionGrant` | scope 改為 `platform`／`company`，claim 改 `company_id`、`department_id`、`data_scope` |
-| `Infrastructure/PlatformSeeder.cs` | 權限目錄的 idempotent seed |
-| `Infrastructure/CustomerRolePermissionCeilingRules.cs` | 公司角色不得超過 `company-admin` 上限 |
+| `Infrastructure/RequestScope.cs`（`RequestScope`、`CompanyContext`） | 由 JWT claim（`company_id`、`department_id`、`data_scope`）組出本次請求的身分與範圍，scope 分 `platform`／`company` |
+| `Infrastructure/SecurityServices.cs`（`JwtTokenService`、`PermissionGrantService`、`AuditService`） | 簽發 token、計算有效權限、寫稽核紀錄 |
+| `Infrastructure/PermissionGrantRules.cs` | 角色、個人加權／禁止的合併規則，以及 `company-admin` 上限 |
+| `Infrastructure/PermissionCatalog.cs`、`QuoteSeeder.cs` | 權限目錄與可重複執行的 seed |
+| `Infrastructure/CompanyProvisioner.cs`（`DepartmentTree`） | 建立公司與維護部門樹 closure |
 | `Modules/Identity/LoginAttemptGuard.cs`、`LoginCaptchaService.cs` | 登入鎖定、驗證碼 |
-| `Modules/Common/Controllers/CustomerScopeControllerBase.cs` | 改為 `CompanyScopeControllerBase` |
-| `Modules/Platform/MerchantStructureService.cs` + `tenant_closure` | 轉為部門樹 |
-| `apps/web/src/apps/auth/components/AuthGate.vue`、`PermissionGate.vue`、`LoginPage.vue` | 前端授權 gate |
-| `apps/web/src/apps/cms/route-manifest.ts`、`layouts/CmsLayout.vue`、`src/shared/services/auth-service.ts`、`auth-session.ts` | 路由權限 manifest、版面、token 管理 |
-| `media-server/` | 精簡為 file-server |
+| `Modules/Common/ScopedControllerBase.cs` | Controller 共用的範圍檢查與 `ServiceResult` 回應 |
+| `apps/web/src/app/route-manifest.ts`、`shared/services/auth-service.ts` | 前端路由權限 manifest、token 管理 |
 
 ## 6. 主要流程
 
@@ -143,7 +140,7 @@ flowchart LR
 3. file-server 以共享密鑰回呼 API（`/api/internal/files/{id}/completed`），API 標示 `ready`；回呼失敗時 file-server 刪除剛存的檔案，不留孤兒檔。
 4. 下載時 API 再檢查一次權限，簽發 5 分鐘有效的下載連結（`/files/objects/{fileId}?token=…`），支援 Range 與中文檔名。
 
-與美達特 media-server 的差異：不做分段（chunk）上傳。專案附件多為數 MB 的掃描檔，單次上傳較簡單；token 格式、Range 與 storage 介面沿用美達特，需要時可再加入美達特的 upload-manifest 分段機制。
+不做分段（chunk）上傳：專案附件多為數 MB 的掃描檔，單次上傳較簡單；日後需要大檔時再加入分段上傳。
 
 ### 6.4 Dashboard
 
@@ -234,7 +231,6 @@ flowchart LR
 
 ### 6.8 部門虛擬辦公室
 
-- 規格：`docs/superpowers/specs/2026-11-03-virtual-office-design.md`。
 - `Modules/Office/`：`OfficeMapGenerator`（依部門成員產生地圖）、`OfficeRules`（移動、聊天範圍、頻率限制）、`PresenceTracker`（記憶體上線狀態）、`OfficeHub`（SignalR）、`OfficeSweeper`（每 5 秒處理閒置／離線，每 `Quote__OfficeAuthSweepSeconds` 秒比對 AuthVersion）。
 - hub 以 query `access_token` 驗證（僅此路徑），連線時要求 `office:read`；公司隔離靠群組 `company:{id}`、`office:{companyId}:{departmentId}`。hub 與背景巡檢沒有可靠的 HttpContext，資料庫存取前由 `OfficeService.UseCompany`（轉呼叫 `CompanyContext.UseCompany`）明確指定連線身分的公司。
 - 長連線不會每個請求重新驗證 JWT，由 `OfficeSweeper` 定期比對 `users.AuthVersion`、帳號、成員身分與公司狀態，並開啟 `CloseOnAuthenticationExpiration` 讓連線在 access token 到期時關閉。兩種結果：帳號、成員身分或公司停用 → 送 `ForceDisconnect`，前端登出且不重連；只有 `AuthVersion` 變動（改角色權限、部門等）→ 送 `ReauthRequired`，前端強制換發 token、重新讀取權限後重連，不登出（與 REST 收到 401 的行為一致）。
@@ -244,7 +240,6 @@ flowchart LR
 
 ### 6.9 專案跟進紀錄
 
-- 規格：`docs/superpowers/specs/2026-11-04-project-followups-design.md`。
 - `project_followups` 掛在專案下（電話、拜訪、會議、Email、訊息、其他），可見範圍完全繼承專案：主管依資料範圍看得到部屬專案的紀錄，判斷依據是專案所屬部門。寫入需要 `followups` CRUD 加專案寫入身分；已結案專案只能讀。
 - 每筆紀錄是「與客戶約好的一件事」：**主旨**寫要做的事，細節寫在內容；只有一個由使用者決定的時間點：**約定日期**（`NextFollowUpOn`，選填）。沒有「發生時間」，也沒有另外的「約定事項」欄位，記錄時間就是 `CreatedAt`。
 - **待辦狀態**：有約定日期的紀錄是待辦，`Status` 為 `pending` 待處理（到期後提醒，直到標為完成）或 `done` 已完成（記 `CompletedAt`／`CompletedBy`）；**沒有約定日期的只是單純記錄，`Status` 固定為 `done`、不提醒**。新增有日期的紀錄一律是待處理；改了約定日期代表重新排定，回到待處理；只改主旨等其他欄位不會把已完成的改回去；清掉日期就變成單純記錄。**一個專案可以同時有多筆待處理**，各自提醒、各自完成，新增一筆不會取消前面還沒做的。約定日期不限制早晚（補記已過去的約定會直接逾期），表單的日期選擇器只擋掉今天以前的日期防止選錯。
@@ -435,9 +430,9 @@ company scope（公司一律取自 JWT，路由不帶 companyId）
 5. ✅ **Dashboard**（2026-10-29 完成）：年／季／月業績（出貨、報價接受、接單、開票四種口徑，預設出貨，去年同期）、案件數與成交率、業務排行、帳務提醒（待補開／多開）、到期保固、公司參數（會計年度起始月）
 6. ✅ **圖像識別匯入**（2026-10-29 完成）：照片／掃描檔／PDF 經 Claude 或 Gemini 辨識後進入匯入預覽，原圖與明細並排核對
 
-## 9. 部署與資料庫連線（沿用美達特 shared-db）
+## 9. 部署與資料庫連線（共用 MariaDB）
 
-MariaDB 不自己起 container，沿用美達特 `docker-compose.shared-db.yml` 的做法：API 加入主機上共用 MariaDB 的 Docker network，用主機名稱 `mariadb` 連線。共用的是 **MariaDB 這個 container**，資料庫、帳號、MinIO、備份都各自獨立。
+MariaDB 不自己起 container，以 `docker-compose.shared-db.yml` 讓 API 加入主機上共用 MariaDB 的 Docker network，用主機名稱 `mariadb` 連線。共用的是 **MariaDB 這個 container**，資料庫、帳號、MinIO、備份都各自獨立。
 
 ### 9.1 各環境連到哪裡
 
@@ -453,7 +448,7 @@ MariaDB 不自己起 container，沿用美達特 `docker-compose.shared-db.yml` 
 Server=mariadb;Port=3306;Database=quote_platform;User=quote_app;Password=${DB_PASSWORD}
 ```
 
-Mac 本機直接跑 API 時改成 `Server=127.0.0.1;Port=9529;…`，設定放在根目錄 `.env.development-api.local`（不進版控，範本為 `.env.development-api.local.example`）。本機 `shared-mariadb` 上的 `quote_platform` 與 `quote_app` 已於 2026-10-29 建立；DDL 草稿匯入的表已清除，現在由 EF Core migration（`InitialIdentity`）管理 schema。注意 Mac 上還有一套 `metat-vps-copy-db`（`127.0.0.1:3306`），**不要連那套**；程式內不設 3306 的預設連線字串，沒帶環境變數就啟動失敗，避免連錯。
+Mac 本機直接跑 API 時改成 `Server=127.0.0.1;Port=9529;…`，設定放在根目錄 `.env.development-api.local`（不進版控，範本為 `.env.development-api.local.example`）。本機 `shared-mariadb` 上的 `quote_platform` 與 `quote_app` 已於 2026-10-29 建立；DDL 草稿匯入的表已清除，現在由 EF Core migration（`InitialIdentity`）管理 schema。注意 Mac 上 `127.0.0.1:3306` 是另一套資料庫，**不要連那套**；程式內不設 3306 的預設連線字串，沒帶環境變數就啟動失敗，避免連錯。
 
 ### 9.2 Compose 檔
 
@@ -475,7 +470,7 @@ Mac 本機直接跑 API 時改成 `Server=127.0.0.1;Port=9529;…`，設定放�
 
 web 容器是官方 nginx，不含前端檔案：`deploy.sh` 每次部署先用 `quote-platform-web-build`（Node、相依套件與原始碼）依 `APP_BASE_PATH` 產生靜態檔到 `web-dist` volume，再啟動 nginx 掛載它。前綴因此在目標機決定，同一份映像可用在任何環境。操作流程見 [deploy/DEPLOY-FLOW.md](../deploy/DEPLOY-FLOW.md)。
 
-`docker-compose.shared-db.yml` 的重點（照抄美達特的寫法）：
+`docker-compose.shared-db.yml` 的重點：
 
 ```yaml
 services:
@@ -491,11 +486,11 @@ networks:
     name: ${SHARED_DB_NETWORK:-mariadb-network}
 ```
 
-`DATA_ROOT` 底下用 `quote/` 子目錄，與美達特的 `metat/` 分開。
+`DATA_ROOT` 底下用 `quote/` 子目錄，與同主機其他系統的資料分開。
 
 ### 9.3 建立資料庫與帳號（ensure-shared-db）
 
-比照美達特 `deploy/ensure-shared-db.sh`，部署時以 root 執行一次，可重複執行：
+`deploy/ensure-shared-db.sh` 在部署時以 root 執行一次，可重複執行：
 
 ```sql
 CREATE DATABASE IF NOT EXISTS `quote_platform` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -505,14 +500,14 @@ GRANT ALL PRIVILEGES ON `quote_platform`.* TO 'quote_app'@'%';
 FLUSH PRIVILEGES;
 ```
 
-- 本系統是單一資料庫，**API 不需要 root**：root 密碼只給 ensure-shared-db 與備份／還原腳本用，不放進 API container 的環境變數。（美達特的 API 因為要動態建客戶庫才需要 root。）
-- migration 由 API 以 `quote_app` 身分套用，並維持美達特的 opt-in 旗標（`MigrateOnStart`、`BootstrapOnStart`）。compose 預設兩者皆為 `false`；有 schema 變更或新增權限時，用 `deploy.sh --migrate`／`--bootstrap` 單次開啟，API 就緒後腳本會以 `.env` 的設定重建 api，旗標不會殘留。
+- 本系統是單一資料庫，**API 不需要 root**：root 密碼只給 ensure-shared-db 與備份／還原腳本用，不放進 API container 的環境變數。
+- migration 由 API 以 `quote_app` 身分套用，並以 opt-in 旗標控制（`MigrateOnStart`、`BootstrapOnStart`）。compose 預設兩者皆為 `false`；有 schema 變更或新增權限時，用 `deploy.sh --migrate`／`--bootstrap` 單次開啟，API 就緒後腳本會以 `.env` 的設定重建 api，旗標不會殘留。
 
 ### 9.4 備份與隔離注意事項
 
-- 美達特的備份腳本**只備份 `metat_` 開頭的資料庫**，不會備到 `quote_platform`。本系統要有自己的備份腳本，只處理 `quote_` 開頭的庫與本系統的 MinIO，還原時也只 DROP `quote_` 開頭的庫。
-- 美達特在 shared 模式下 API 持有 root 密碼（美達特 `deploy/README.md`「已知限制」），技術上仍可讀寫 `quote_platform`。這是美達特那邊的待辦（改用只授權 `metat\_%` 的 provisioning 帳號），本系統無法單方面解決，先記為已知風險。
-- 共用 MariaDB 有資源限制（central-mariadb 為 0.5 CPU／512MB），兩個系統的負載會互相影響；Dashboard 聚合量大時優先改用月結快照表。
+- 共用 MariaDB 上其他系統的備份**不會涵蓋 `quote_platform`**。本系統有自己的備份腳本，只處理 `quote_` 開頭的庫與本系統的 MinIO，還原時也只 DROP `quote_` 開頭的庫。
+- 共用 MariaDB 上的其他系統若以 root 連線，技術上仍可讀寫 `quote_platform`；本系統無法單方面限制，記為已知風險。
+- 共用 MariaDB 有資源限制（central-mariadb 為 0.5 CPU／512MB），與其他系統的負載會互相影響；Dashboard 聚合量大時優先改用月結快照表。
 - 不得修改共用 stack 的 `mariadb`、`phpmyadmin`、`mariadb-network` 名稱。
 
 ### 9.5 使用者真實 IP
@@ -521,7 +516,7 @@ API 的 `ForwardedHeaders` 只信任一跳（Program.cs），所以由 web 容�
 
 ### 9.6 掛在其他網站的子路徑下（APP_BASE_PATH）
 
-demo 機只拿得到既有網域底下的一個路徑（IIS Application `https://<網域>/quote-platform/app/`），做法比照美達特的麻醉媒合 APP：由一個設定值 `APP_BASE_PATH` 決定前綴，留空就是根目錄部署，程式走同一條路徑。
+demo 機只拿得到既有網域底下的一個路徑（IIS Application `https://<網域>/quote-platform/app/`），由一個設定值 `APP_BASE_PATH` 決定前綴，留空就是根目錄部署，程式走同一條路徑。
 
 - **前置代理剝掉前綴**：IIS（`deploy/iis/web.config`，Application 別名 `quote-platform`，規則比對 `app/` 後轉發）在轉發前移除 `/quote-platform/app`，所以 VM 裡的 nginx、API、file-server 看到的路徑永遠不含前綴，路由與 nginx 設定都不必為前綴調整。
 - **前端**：`APP_BASE_PATH` 以 `QUOTE_BASE_PATH` 傳給 Astro 的 `base`，`_astro` 資源自動帶前綴；其餘交給瀏覽器的網址（API 請求、下載／上傳、SignalR、`location.assign`、`href`、public 圖檔）一律經 `src/shared/utils/base-path.ts` 的 `withBasePath()`。程式裡只寫邏輯路徑，拿 `location.pathname` 比對時先 `stripBasePath()`。新增連結或直接呼叫 `fetch` 時必須沿用這兩個函式。

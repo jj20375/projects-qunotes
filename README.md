@@ -2,7 +2,7 @@
 
 多公司共用的專案報價管理平台：以專案為中心，管理客戶、報價單、訂單、保固單與發票，並提供年度／季度／月度業績 Dashboard。
 
-架構參考美達特多站台管理系統（Metat Platform／ASURADA），沿用其 JWT、角色權限（資源 × CRUD × 子功能）、Seeder 與後台權限 gate 的設計；差異在於本系統**共用單一資料庫**，以每列 `CompanyId` 與 JWT 身分隔離各公司資料，並新增個人權限與資料範圍（Data Scope）。
+多家公司**共用單一資料庫**，以每列 `CompanyId` 與 JWT 身分隔離各公司資料；權限由角色權限（資源 × CRUD × 子功能）、個人權限與資料範圍（Data Scope）組成。
 
 ## 功能範圍
 
@@ -11,7 +11,7 @@
 - 專案：建立、指定專案成員、依狀態／時間／金額搜尋
 - 報價單：表單輸入、選擇客戶帶入、Excel 範本匯入、舊報價 Excel 匯入、PDF 列印、Excel 匯出、圖像識別輸入（照片、掃描檔、PDF）
 - 訂單、保固單、發票：每個專案可多筆，附檔上傳
-- 客戶管理（由美達特的商家機制轉化而來）
+- 客戶管理
 - 戰情 Dashboard：年度／季度／月度業績與案件數
 
 ## 技術棧
@@ -20,8 +20,8 @@
 |---|---|
 | API | ASP.NET Core 10 modular monolith、EF Core（Pomelo MariaDB）、JWT |
 | 前端 | Astro static + Vue 3 islands、Ant Design Vue、TanStack Query、TanStack Table、ECharts |
-| 檔案 | file-server（由美達特 media-server 精簡）+ MinIO |
-| 資料庫 | 沿用美達特共用 MariaDB container（shared-db），本系統只用 `quote_platform` 資料庫 |
+| 檔案 | file-server（Node.js）+ MinIO |
+| 資料庫 | 與主機上其他系統共用 MariaDB container（shared-db），本系統只用 `quote_platform` 資料庫 |
 
 ## 目前進度
 
