@@ -426,12 +426,30 @@ await step('部門新增、移動（closure 深度）與刪除規則', async () 
   assert.equal((await call('DELETE', `/api/admin/departments/${created.data.id}`, { token: demoAdmin.token })).status, 204);
 });
 
-await step('停用公司後該公司成員 token 立即失效', async () => {
+await step('停用公司後該公司成員 token 與公開報價分享連結立即失效', async () => {
   const testAdmin = await login(`t-admin-${suffix}`);
+  const client = await call('POST', '/api/clients', { token: testAdmin.token, body: { name: `停權測試客戶 ${suffix}` } });
+  assert.equal(client.status, 201, JSON.stringify(client.data));
+  const project = await call('POST', '/api/projects', { token: testAdmin.token, body: { name: `停權測試專案 ${suffix}`, clientId: client.data.id } });
+  assert.equal(project.status, 201, JSON.stringify(project.data));
+  const quote = await call('POST', `/api/projects/${project.data.id}/quotes`, {
+    token: testAdmin.token,
+    body: { title: '停權測試報價', items: [{ name: '維護服務', unit: '式', quantity: 1, unitPrice: 10000 }] },
+  });
+  assert.equal(quote.status, 201, JSON.stringify(quote.data));
+  assert.equal((await call('POST', `/api/quotes/${quote.data.id}/submit`, { token: testAdmin.token })).status, 200);
+  assert.equal((await call('POST', `/api/quotes/${quote.data.id}/approve`, { token: testAdmin.token })).status, 200);
+  const share = await call('POST', `/api/quotes/${quote.data.id}/share-links`, { token: testAdmin.token, body: { expireDays: 7, markAsSent: true } });
+  assert.equal(share.status, 201, JSON.stringify(share.data));
+  assert.equal((await call('POST', '/api/public/quotes/view', { body: { token: share.data.token } })).status, 200, '停權前公開報價連結可檢視');
+
   const suspended = await call('PATCH', `/api/platform/companies/${newCompanyId}`, { token: admin.token, body: { status: 'suspended' } });
   assert.equal(suspended.status, 200);
   assert.equal((await call('GET', '/api/auth/me', { token: testAdmin.token })).status, 401);
   assert.equal((await call('POST', '/api/auth/login', { body: { account: `t-admin-${suffix}`, password: seedPassword } })).status, 403);
+  assert.equal((await call('POST', '/api/public/quotes/view', { body: { token: share.data.token } })).status, 404, '停權後公開報價連結不可檢視');
+  assert.equal((await call('POST', '/api/public/quotes/pdf', { body: { token: share.data.token } })).status, 404, '停權後公開報價 PDF 不可下載');
+  assert.equal((await call('POST', '/api/public/quotes/respond', { body: { token: share.data.token, action: 'accept', responderName: '王採購' } })).status, 404, '停權後公開報價不可線上簽回');
 });
 
 await step('清理：停用這次建立的測試帳號（不讓公司通訊錄與成員下拉堆滿測試帳號）', async () => {

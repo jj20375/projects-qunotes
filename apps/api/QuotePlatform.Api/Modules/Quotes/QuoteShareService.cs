@@ -477,6 +477,11 @@ public sealed class QuoteShareService(
         if (link is null)
             return (false, null, ServiceResult<object>.NotFound("報價分享連結無效或已失效。"));
 
+        // 租戶公司停權後公開連結須一併失效，且在檢查撤銷與效期前攔截，避免對外透露單據與連結狀態。
+        var company = await db.Companies.AsNoTracking().SingleOrDefaultAsync(value => value.Id == link.CompanyId && value.Status == "active", cancellationToken);
+        if (company is null)
+            return (false, null, ServiceResult<object>.NotFound("報價分享連結無效或已失效。"));
+
         var now = DateTimeOffset.UtcNow;
         if (link.RevokedAt is not null)
             return (false, null, new ServiceResult<object>(StatusCodes.Status410Gone, null, "此報價連結已被業務窗口撤銷，請聯繫對方索取最新連結。"));
@@ -486,13 +491,12 @@ public sealed class QuoteShareService(
         // 驗證權杖有效後立即將目前請求鎖定在該連結所屬公司，確保後續所有 EF Core 查詢受公司隔離保護。
         companyContext.UseCompany(link.CompanyId);
 
-        var company = await db.Companies.AsNoTracking().SingleOrDefaultAsync(value => value.Id == link.CompanyId, cancellationToken);
         var quoteQuery = db.Quotes
             .Include(value => value.Items.OrderBy(item => item.SortOrder))
             .Include(value => value.PaymentSchedule.OrderBy(row => row.SortOrder))
             .Where(value => value.Id == link.QuoteId);
         var quote = await (track ? quoteQuery : quoteQuery.AsNoTracking()).SingleOrDefaultAsync(cancellationToken);
-        if (company is null || quote is null || !ShareableStatuses.Contains(quote.Status))
+        if (quote is null || !ShareableStatuses.Contains(quote.Status))
             return (false, null, ServiceResult<object>.NotFound("找不到可檢視的報價單。"));
 
         if (link.PinHash is not null)
