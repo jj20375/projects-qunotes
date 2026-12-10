@@ -3,18 +3,19 @@
  * 檔案本體儲存：本機檔案系統（開發）或 S3／MinIO（正式）。資料庫只存 metadata，不存檔案本體。
  *
  * 兩種 driver 介面相同：
- * - put(key, tempPath, contentType)：把已驗證的暫存檔移入儲存區
+ * - put(key, tempPath, contentType) → boolean：僅在物件尚不存在時寫入並回傳 true；已存在時不覆寫並回傳 false
  * - remove(key)
  * - open(key) → { size, stream(range?) } 或 null（不存在）
  */
-import { createReadStream } from 'node:fs';
-import { mkdir, rename, rm, stat } from 'node:fs/promises';
+import { constants as fsConstants, createReadStream } from 'node:fs';
+import { copyFile, link, mkdir, rm, stat } from 'node:fs/promises';
 import { dirname, resolve, sep } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { CreateBucketCommand, DeleteObjectCommand, GetObjectCommand, HeadBucketCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 
 /**
  * @param {{ driver: string, root: string, bucket: string, s3: { endpoint?: string, region: string, accessKey: string, secretKey: string } }} options
+ * @returns {{ driver: string, put: (key: string, tempPath: string, contentType?: string) => Promise<boolean>, remove: (key: string) => Promise<void>, open: (key: string) => Promise<{ size: number, stream: (range?: { start: number, end: number }) => import('node:stream').Readable } | null> }}
  */
 export function createStorage(options) {
   return options.driver === 's3' ? createS3Storage(options) : createFileSystemStorage(options.root);
@@ -35,7 +36,27 @@ function createFileSystemStorage(root) {
     async put(key, tempPath) {
       const target = localPath(key);
       await mkdir(dirname(target), { recursive: true });
-      await rename(tempPath, target);
+      // rename 在 POSIX 會靜默覆蓋既有檔案；改用 link（跨掛載點退回 COPYFILE_EXCL）確保目標已存在時原子性失敗，避免重送 token 覆蓋正式檔。
+      try {
+        await link(tempPath, target);
+      } catch (error) {
+        if (error?.code === 'EEXIST') {
+          await rm(tempPath, { force: true });
+          return false;
+        }
+        if (error?.code !== 'EXDEV') throw error;
+        try {
+          await copyFile(tempPath, target, fsConstants.COPYFILE_EXCL);
+        } catch (copyError) {
+          if (copyError?.code === 'EEXIST') {
+            await rm(tempPath, { force: true });
+            return false;
+          }
+          throw copyError;
+        }
+      }
+      await rm(tempPath, { force: true });
+      return true;
     },
     async remove(key) {
       await rm(localPath(key), { force: true });
@@ -76,9 +97,28 @@ function createS3Storage(options) {
     driver: 's3',
     async put(key, tempPath, contentType) {
       await ensureBucket();
+      try {
+        await client.send(new HeadObjectCommand({ Bucket: options.bucket, Key: key }));
+        await rm(tempPath, { force: true });
+        return false;
+      } catch (error) {
+        if (error?.name !== 'NotFound' && error?.$metadata?.httpStatusCode !== 404) throw error;
+      }
       const { size } = await stat(tempPath);
-      await client.send(new PutObjectCommand({ Bucket: options.bucket, Key: key, Body: createReadStream(tempPath), ContentLength: size, ContentType: contentType }));
+      const body = createReadStream(tempPath);
+      try {
+        // If-None-Match: * 在 MinIO／S3 端原子性拒絕覆寫，防範併發重送在 HeadObject 與 PutObject 之間撞檔。
+        await client.send(new PutObjectCommand({ Bucket: options.bucket, Key: key, Body: body, ContentLength: size, ContentType: contentType, IfNoneMatch: '*' }));
+      } catch (error) {
+        body.destroy();
+        if (error?.name === 'PreconditionFailed' || error?.$metadata?.httpStatusCode === 412) {
+          await rm(tempPath, { force: true });
+          return false;
+        }
+        throw error;
+      }
       await rm(tempPath, { force: true });
+      return true;
     },
     async remove(key) {
       await ensureBucket();

@@ -594,6 +594,20 @@ await step('檔案檢查：副檔名不在清單、超過 20MB、檔頭不符、
   const other = await call('POST', '/api/files/upload-sessions', { token: sales, body: { ownerType: 'order', ownerId: orderId, fileName: 'b.pdf', size: pdf.length } });
   const swapped = await fetch(`${fileUrl}${other.data.uploadUrl}`, { method: 'PUT', headers: { authorization: `Bearer ${session.data.token}` }, body: pdf });
   assert.equal(swapped.status, 401, '不能拿 A 檔的 token 上傳到 B 檔');
+  // 重放同一個有效上傳 token：不得覆寫或誤刪已生效的正式檔案。
+  const firstUpload = await fetch(`${fileUrl}${session.data.uploadUrl}`, { method: 'PUT', headers: { authorization: `Bearer ${session.data.token}` }, body: pdf });
+  assert.equal(firstUpload.status, 200);
+  const tamperedPdf = Buffer.concat([Buffer.from('%PDF-1.7\n%竄改重送內容\n'), Buffer.alloc(pdf.length - Buffer.byteLength('%PDF-1.7\n%竄改重送內容\n') - 7, 0x41), Buffer.from('\n%%EOF\n')]);
+  assert.equal(tamperedPdf.length, pdf.length);
+  const replayed = await fetch(`${fileUrl}${session.data.uploadUrl}`, { method: 'PUT', headers: { authorization: `Bearer ${session.data.token}` }, body: tamperedPdf });
+  assert.equal(replayed.status, 409, '已完成上傳的檔案不可被重送 token 覆寫');
+  const attachmentsAfterReplay = (await call('GET', `/api/attachments?ownerType=order&ownerId=${orderId}`, { token: sales })).data.items;
+  const uploadedA = attachmentsAfterReplay.find((item) => item.fileName === 'a.pdf');
+  assert.ok(uploadedA, 'a.pdf 應完成登記');
+  const downloadA = await call('GET', `/api/attachments/${uploadedA.id}/download`, { token: sales });
+  assert.equal(downloadA.status, 200);
+  assert.deepEqual(Buffer.from(await (await fetch(`${fileUrl}${downloadA.data.url}`)).arrayBuffer()), pdf, '重送失敗後原檔案內容仍完整保留');
+  assert.equal((await call('DELETE', `/api/attachments/${uploadedA.id}`, { token: sales })).status, 204);
   const list = (await call('GET', `/api/attachments?ownerType=order&ownerId=${orderId}`, { token: sales })).data;
   assert.equal(list.items.length, 1, '失敗或未完成的上傳不會出現在列表');
 });

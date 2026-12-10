@@ -92,7 +92,14 @@ async function notifyApi(token, size, sha256) {
   if (!response.ok) throw new Error(`API 回呼失敗（${response.status}）`);
 }
 
+const inFlightUploads = new Set();
+
 async function handleUpload(request, response, token) {
+  if (inFlightUploads.has(token.fileId)) {
+    request.resume();
+    return json(response, 409, { message: '檔案正在上傳處理中，請勿重複送出。' });
+  }
+  inFlightUploads.add(token.fileId);
   const tempDirectory = join(root, 'tmp');
   await mkdir(tempDirectory, { recursive: true });
   const tempPath = join(tempDirectory, `${token.fileId}-${randomUUID()}`);
@@ -114,7 +121,9 @@ async function handleUpload(request, response, token) {
     if (!matchesSignature(token.fileName, await readHead(tempPath))) return json(response, 415, { message: '檔案內容與副檔名不符。' });
 
     const sha256 = hash.digest('hex');
-    await storage.put(token.storageKey, tempPath, token.contentType);
+    // 上傳 token 在有效時間內重送時，不可覆寫既有物件，更不可因後續回呼 409 而誤刪已生效的正式檔案。
+    const created = await storage.put(token.storageKey, tempPath, token.contentType);
+    if (!created) return json(response, 409, { message: '檔案已完成上傳，不可重複寫入。' });
     try {
       await notifyApi(token, size, sha256);
     } catch (error) {
@@ -128,6 +137,7 @@ async function handleUpload(request, response, token) {
     if (error instanceof RangeError) return json(response, 413, { message: error.message });
     throw error;
   } finally {
+    inFlightUploads.delete(token.fileId);
     await rm(tempPath, { force: true });
   }
 }
